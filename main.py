@@ -699,6 +699,9 @@ class PowerTimerApp:
         self.selected_font_weight_label = tk.StringVar(value="보통")
         self.network_receive_enabled = tk.BooleanVar(value=False)
         self.network_auth_token = tk.StringVar(value="")
+        self._net_state_lock = threading.RLock()
+        self._cached_receive_enabled = False
+        self._cached_auth_token = ""
         self.grace_seconds_setting = tk.IntVar(value=10)
         self.grace_seconds_label = tk.StringVar(value="10초 (10 seconds)")
         self.force_close_enabled = tk.BooleanVar(value=True)
@@ -1277,14 +1280,20 @@ class PowerTimerApp:
             log_line = f"[{timestamp}] {event_text}\n"
             with open(HISTORY_FILE, "a", encoding="utf-8") as f:
                 f.write(log_line)
-            # If historical logger UI needs refreshing
+            # If historical logger UI needs refreshing (marshal off worker threads cleanly)
             if hasattr(self, "refresh_history_log_view"):
-                self.refresh_history_log_view()
-        except:
+                if threading.current_thread() is threading.main_thread():
+                    self.refresh_history_log_view()
+                elif hasattr(self, "root") and self.root:
+                    self.root.after(0, self.refresh_history_log_view)
+        except Exception:
             pass
-            
+
         if in_app_toast:
-            self.show_in_app_toast(event_text)
+            if threading.current_thread() is threading.main_thread():
+                self.show_in_app_toast(event_text)
+            elif hasattr(self, "root") and self.root:
+                self.root.after(0, lambda msg=event_text: self.show_in_app_toast(msg))
 
     # --------------------------------------------------------------------
     # 영구 스케줄 규칙 저장 및 로드
@@ -6765,9 +6774,13 @@ if __name__ == "__main__":
                     if hasattr(self, "selected_font_weight"):
                         self.selected_font_weight.set(data.get("selected_font_weight", "normal"))
                     if hasattr(self, "network_receive_enabled"):
-                        self.network_receive_enabled.set(data.get("network_receive_enabled", False))
+                        val_recv = bool(data.get("network_receive_enabled", False))
+                        self.network_receive_enabled.set(val_recv)
+                        self._cached_receive_enabled = val_recv
                     if hasattr(self, "network_auth_token"):
-                        self.network_auth_token.set(data.get("network_auth_token", ""))
+                        val_tok = str(data.get("network_auth_token", "") or "")
+                        self.network_auth_token.set(val_tok)
+                        self._cached_auth_token = val_tok
                     if hasattr(self, "force_close_enabled"):
                         self.force_close_enabled.set(data.get("force_close_enabled", True))
                     if hasattr(self, "idle_lock_enabled"):
@@ -6791,8 +6804,113 @@ if __name__ == "__main__":
         # Ensure self.root topmost attribute is always False as Always on Top is now handled by the mini window
         self.root.attributes('-topmost', False)
 
+    def _sync_cached_network_state(self):
+        lock = getattr(self, "_net_state_lock", None)
+        def _sync():
+            if hasattr(self, "network_receive_enabled"):
+                self._cached_receive_enabled = bool(self.network_receive_enabled.get())
+            if hasattr(self, "network_auth_token"):
+                self._cached_auth_token = str(self.network_auth_token.get() or "").strip()
+        if lock:
+            with lock:
+                _sync()
+        else:
+            _sync()
+
+    def _get_cached_network_state(self):
+        lock = getattr(self, "_net_state_lock", None)
+        def _read():
+            if threading.current_thread() is threading.main_thread():
+                recv_on = bool(self.network_receive_enabled.get()) if hasattr(self, "network_receive_enabled") else bool(getattr(self, "_cached_receive_enabled", False))
+                tok_val = (self.network_auth_token.get() or "").strip() if hasattr(self, "network_auth_token") else str(getattr(self, "_cached_auth_token", "")).strip()
+                self._cached_receive_enabled = recv_on
+                self._cached_auth_token = tok_val
+                return recv_on, tok_val
+            recv_on = getattr(self, "_cached_receive_enabled", None)
+            tok_val = getattr(self, "_cached_auth_token", None)
+            if recv_on is None:
+                recv_on = bool(self.network_receive_enabled.get()) if hasattr(self, "network_receive_enabled") else False
+            if tok_val is None:
+                tok_val = (self.network_auth_token.get() or "").strip() if hasattr(self, "network_auth_token") else ""
+            return bool(recv_on), str(tok_val).strip()
+        if lock:
+            with lock:
+                return _read()
+        return _read()
+
+    def _apply_remote_token_update(self, new_tok):
+        clean_tok = str(new_tok or "").strip()
+        lock = getattr(self, "_net_state_lock", None)
+        if lock:
+            with lock:
+                self._cached_auth_token = clean_tok
+        else:
+            self._cached_auth_token = clean_tok
+
+        def _ui_sync():
+            try:
+                if hasattr(self, "network_auth_token"):
+                    self.network_auth_token.set(clean_tok)
+                self.save_settings()
+                if hasattr(self, "entry_auth_token") and self.entry_auth_token.winfo_exists():
+                    self.entry_auth_token.delete(0, tk.END)
+                    self.entry_auth_token.insert(0, clean_tok)
+            except Exception:
+                pass
+
+        if threading.current_thread() is threading.main_thread():
+            _ui_sync()
+        elif hasattr(self, "root") and self.root:
+            self.root.after(0, _ui_sync)
+        else:
+            _ui_sync()
+
+    def _safe_exit_after_remote_power(self):
+        try:
+            if getattr(self, "tray_icon", None):
+                self.tray_icon.stop()
+                self.tray_icon = None
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "root") and self.root:
+                self.root.destroy()
+        except Exception:
+            pass
+        sys.exit(0)
+
+    def _is_payload_for_this_host(self, target_ip):
+        t = str(target_ip or "").strip().lower()
+        if t in ("", "*", "all", "255.255.255.255", "127.0.0.1", "localhost"):
+            return True
+        local_ids = {"127.0.0.1", "localhost"}
+        try:
+            hn = socket.gethostname().strip().lower()
+            if hn:
+                local_ids.add(hn)
+            fqdn = socket.getfqdn().strip().lower()
+            if fqdn:
+                local_ids.add(fqdn)
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                addr = str(info[4][0]).strip().lower()
+                if addr:
+                    local_ids.add(addr)
+        except Exception:
+            pass
+        try:
+            s_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s_probe.connect(("8.8.8.8", 80))
+            ip_probe = str(s_probe.getsockname()[0]).strip().lower()
+            s_probe.close()
+            if ip_probe:
+                local_ids.add(ip_probe)
+        except Exception:
+            pass
+        return t in local_ids
+
     def save_settings(self):
         try:
+            self._sync_cached_network_state()
             data = {
                 "always_on_top": self.always_on_top.get(),
                 "minimize_to_tray": self.minimize_to_tray.get(),
@@ -6836,7 +6954,7 @@ if __name__ == "__main__":
             self.network_server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 self.network_server_socket.bind(("0.0.0.0", 9988))
-                self.network_server_socket.listen(5)
+                self.network_server_socket.listen(16)
                 self.log_event("네트워크 수신 서버 시작: 포트 9988에서 원격 스케줄 규칙 대기 중..." if self.lang == "ko" else "Network receiver server started: Listening for remote schedule rules on port 9988...")
             except Exception as e:
                 self.log_event(f"네트워크 수신 서버 바인딩 실패: {e}" if self.lang == "ko" else f"Network receiver server bind failed: {e}")
@@ -6863,6 +6981,7 @@ if __name__ == "__main__":
             self.log_event("네트워크 수신 서버 정지" if self.lang == "ko" else "Network receiver server stopped")
 
     def toggle_network_receive(self):
+        self._sync_cached_network_state()
         self.save_settings()
         if self.network_receive_enabled.get():
             self.log_event("원격 예약 수신 기능 활성화" if self.lang == "ko" else "Remote schedule receiver enabled")
@@ -6874,10 +6993,20 @@ if __name__ == "__main__":
         네트워크(인바운드 TCP 또는 아웃바운드 방화벽 우회 동기화 채널)로부터
         수신된 명령 페이로드를 처리하고 응답 딕셔너리를 반환합니다.
         """
-        server_token = self.network_auth_token.get().strip() if hasattr(self, "network_auth_token") else ""
-        client_token = payload.get("auth_token", "").strip()
-        master_key_input = payload.get("master_key", "").strip()
+        recv_enabled, server_token = self._get_cached_network_state()
+        client_token = str(payload.get("auth_token", "") or "").strip()
+        master_key_input = str(payload.get("master_key", "") or "").strip()
         action = payload.get("action", "register_schedule")
+
+        # 대상 IP 스코핑 검사 (다중 PC 환경 브로드캐스트 오작동 차단)
+        target_ip = str(payload.get("target_ip", "") or "").strip()
+        if target_ip and not self._is_payload_for_this_host(target_ip):
+            return {
+                "success": False,
+                "ignored": True,
+                "message": f"Ignored payload addressed to different host ({target_ip})",
+                "device": socket.gethostname() if "socket" in globals() else "PowerPC"
+            }
 
         # 관리자 토큰 분실 대비: 마스터 비상 복구 키 권한 검증
         master_actual = get_master_recovery_key()
@@ -6909,14 +7038,7 @@ if __name__ == "__main__":
                 }
 
             new_tok = payload.get("new_token", "").strip()
-            self.network_auth_token.set(new_tok)
-            self.save_settings()
-            if hasattr(self, "entry_auth_token") and self.entry_auth_token.winfo_exists():
-                try:
-                    self.entry_auth_token.delete(0, tk.END)
-                    self.entry_auth_token.insert(0, new_tok)
-                except:
-                    pass
+            self._apply_remote_token_update(new_tok)
             tok_desc = f"'{new_tok}'" if new_tok else "(초기화/공백 상태)"
             msg = f"마스터 복구 키 인증 성공: 보안 토큰이 {tok_desc}으로 강제 재설정되었습니다." if self.lang == "ko" else f"Master key verified: Security token reset to {tok_desc}."
             self.log_event(f"🚨 [비상 복구] 마스터 복구 키를 통해 보안 토큰이 원격으로 재설정되었습니다 ({client_ip}) -> {tok_desc}")
@@ -6959,14 +7081,7 @@ if __name__ == "__main__":
                 self.log_event(f"보안 토큰 갱신 거부 ({client_ip}): 기존 토큰 불일치")
                 return {"success": False, "message": err_msg}
 
-            self.network_auth_token.set(new_tok)
-            self.save_settings()
-            if hasattr(self, "entry_auth_token") and self.entry_auth_token.winfo_exists():
-                try:
-                    self.entry_auth_token.delete(0, tk.END)
-                    self.entry_auth_token.insert(0, new_tok)
-                except:
-                    pass
+            self._apply_remote_token_update(new_tok)
             msg = f"보안 인증 토큰이 원격 관리자({client_ip})로부터 수신되어 클라이언트에 자동 적용되었습니다." if self.lang == "ko" else f"Security token received and saved from remote admin ({client_ip})."
             self.log_event(msg)
             return {
@@ -6983,9 +7098,19 @@ if __name__ == "__main__":
 
         # 3. 원격 스케줄 전체 삭제 (초기화) 명령
         if action == "clear_schedules":
-            self.rules = []
-            self.save_rules()
-            self.root.after(0, self.render_rules_list)
+            lock = getattr(self, "_net_state_lock", None)
+            if lock:
+                with lock:
+                    self.rules = []
+            else:
+                self.rules = []
+            if threading.current_thread() is threading.main_thread():
+                self.save_rules()
+                self.render_rules_list()
+            elif hasattr(self, "root") and self.root:
+                self.root.after(0, lambda: (self.save_rules(), self.render_rules_list()))
+            else:
+                self.save_rules()
             msg = f"외부 관리자({client_ip})의 요청으로 모든 예약 규칙이 원격 초기화되었습니다." if self.lang == "ko" else f"All schedule rules cleared by remote admin ({client_ip})."
             self.log_event(msg)
             return {"success": True, "message": msg, "count": 0}
@@ -6993,14 +7118,17 @@ if __name__ == "__main__":
         # 4. 원격 상태 조회 명령
         if action == "query_status":
             timer_running = bool(getattr(self, "timer_running", False))
+            timer_paused = bool(getattr(self, "timer_paused", False))
             rem_sec = int(getattr(self, "remaining_seconds", 0)) if timer_running else 0
             return {
                 "success": True,
                 "count": len(getattr(self, "rules", [])),
-                "receiver_active": True,
+                "receiver_active": recv_enabled,
+                "receiver_enabled": recv_enabled,
                 "device": socket.gethostname() if "socket" in globals() else "PowerPC",
                 "mac": get_local_mac(),
                 "timer_running": timer_running,
+                "timer_paused": timer_paused,
                 "remaining_seconds": rem_sec,
                 "active_mode": getattr(self, "mode", "shutdown") if timer_running else ""
             }
@@ -7018,9 +7146,9 @@ if __name__ == "__main__":
                 "device": socket.gethostname() if "socket" in globals() else "PowerPC"
             }
 
-        # 5-1. 원격 즉시 전원 실행 명령 (immediate_power) - shutdown / reboot / sleep / screenoff / lock / alarm
+        # 5-1. 원격 즉시 전원 실행 명령 (immediate_power) - shutdown / reboot / sleep / screenoff / lock / logout / alarm
         if action == "immediate_power":
-            if hasattr(self, "network_receive_enabled") and not self.network_receive_enabled.get():
+            if not recv_enabled:
                 msg = "클라이언트의 '원격 예약 수신' 옵션이 해제되어 있어 즉시 전원 제어 명령을 거부합니다." if self.lang == "ko" else "Remote receiver is disabled on client. Immediate power command rejected."
                 self.log_event(f"네트워크 즉시 실행 거부 ({client_ip}): 원격 수신 옵션 꺼짐")
                 return {"success": False, "message": msg}
@@ -7038,6 +7166,9 @@ if __name__ == "__main__":
             elif power_cmd in ["lock", "화면잠금", "화면 잠금"]:
                 norm_cmd = "lock"
                 cmd_kr, cmd_en = "화면 잠금", "Lock"
+            elif power_cmd in ["logout", "logoff", "signout", "sign_out", "로그아웃"]:
+                norm_cmd = "logout"
+                cmd_kr, cmd_en = "로그아웃", "Sign Out"
             elif power_cmd in ["alarm", "알람", "긴급알람", "긴급 알람"]:
                 norm_cmd = "alarm"
                 cmd_kr, cmd_en = "비상 알람", "Alarm"
@@ -7061,7 +7192,8 @@ if __name__ == "__main__":
                 time.sleep(1.2)  # 네트워크 ACK 응답 패킷 전송 완료 대기
                 if norm_cmd == "alarm":
                     alarm_title = f"원격 알람 ({client_ip})" if self.lang == "ko" else f"Remote Alarm ({client_ip})"
-                    self.root.after(0, lambda: self.trigger_alarm_popup(alarm_title))
+                    if hasattr(self, "root") and self.root:
+                        self.root.after(0, lambda: self.trigger_alarm_popup(alarm_title))
                     return
                 if norm_cmd == "screenoff":
                     if native_bridge:
@@ -7082,6 +7214,17 @@ if __name__ == "__main__":
                             return
                     os.system("rundll32.exe powrprof.dll,SetSuspendState 0,1,0")
                     return
+                if norm_cmd == "logout":
+                    if native_bridge:
+                        native_bridge.pre_shutdown_sync()
+                        if native_bridge.execute_logoff(force=bool(force)):
+                            if hasattr(self, "root") and self.root:
+                                self.root.after(0, self._safe_exit_after_remote_power)
+                            return
+                    os.system(f"shutdown /l{f_param}")
+                    if hasattr(self, "root") and self.root:
+                        self.root.after(0, self._safe_exit_after_remote_power)
+                    return
 
                 if native_bridge:
                     native_bridge.pre_shutdown_sync()
@@ -7090,33 +7233,29 @@ if __name__ == "__main__":
                         force=bool(force),
                         timeout_sec=grace,
                     ):
-                        try:
-                            self.root.destroy()
-                        except Exception:
-                            pass
-                        sys.exit(0)
+                        if hasattr(self, "root") and self.root:
+                            self.root.after(0, self._safe_exit_after_remote_power)
+                        return
 
                 if norm_cmd == "reboot":
                     os.system(f"shutdown /r{f_param} /t {grace}")
                 else:
                     os.system(f"shutdown /s{f_param} /t {grace}")
-                try:
-                    self.root.destroy()
-                except Exception:
-                    pass
-                sys.exit(0)
+                if hasattr(self, "root") and self.root:
+                    self.root.after(0, self._safe_exit_after_remote_power)
 
             threading.Thread(target=_execute_immediate_worker, daemon=True).start()
 
             return {
                 "success": True,
                 "message": msg,
+                "power_cmd": norm_cmd,
                 "device": socket.gethostname() if "socket" in globals() else "PowerPC"
             }
 
         # 6. 스케줄 등록 명령 (기본)
         # 클라이언트의 '원격 예약 수신' 옵션이 해제되어 있는 경우 스케줄 등록만 제한 (보안 토큰은 정상 수신/저장 완료)
-        if hasattr(self, "network_receive_enabled") and not self.network_receive_enabled.get():
+        if not recv_enabled:
             msg = "클라이언트의 '원격 예약 수신' 옵션이 해제되어 있어 스케줄을 등록할 수 없습니다. (보안 토큰 전송은 정상 완료되었습니다.)" if self.lang == "ko" else "Remote schedule receiver is disabled on client. (Security token was received and applied successfully.)"
             self.log_event(f"네트워크 예약 등록 거부 ({client_ip}): 원격 수신 옵션 꺼짐")
             return {"success": False, "message": msg}
@@ -7149,40 +7288,257 @@ if __name__ == "__main__":
             "last_executed": ""
         }
 
-        rules = list(getattr(self, "rules", []))
-        if overwrite:
-            rules = [new_rule]
-            msg = f"기존 규칙이 삭제되고 {client_ip}로부터 새 규칙이 성공적으로 덮어쓰기 등록되었습니다." if self.lang == "ko" else f"Existing rules deleted and a new rule from {client_ip} was successfully overwritten."
-        else:
-            rules.append(new_rule)
-            msg = f"외부 컴퓨터({client_ip})로부터 새로운 원격 예약 규칙이 추가 등록되었습니다." if self.lang == "ko" else f"A new remote schedule rule has been successfully appended from {client_ip}."
+        lock = getattr(self, "_net_state_lock", None)
+        def _apply_rules():
+            rules = list(getattr(self, "rules", []))
+            if overwrite:
+                rules = [new_rule]
+                m = f"기존 규칙이 삭제되고 {client_ip}로부터 새 규칙이 성공적으로 덮어쓰기 등록되었습니다." if self.lang == "ko" else f"Existing rules deleted and a new rule from {client_ip} was successfully overwritten."
+            else:
+                rules.append(new_rule)
+                m = f"외부 컴퓨터({client_ip})로부터 새로운 원격 예약 규칙이 추가 등록되었습니다." if self.lang == "ko" else f"A new remote schedule rule has been successfully appended from {client_ip}."
+            self.rules = rules
+            return rules, m
 
-        self.rules = rules
-        self.save_rules()
-        self.root.after(0, self.render_rules_list)
+        if lock:
+            with lock:
+                rules, msg = _apply_rules()
+        else:
+            rules, msg = _apply_rules()
+
+        if threading.current_thread() is threading.main_thread():
+            self.save_rules()
+            self.render_rules_list()
+        elif hasattr(self, "root") and self.root:
+            self.root.after(0, lambda: (self.save_rules(), self.render_rules_list()))
+        else:
+            self.save_rules()
 
         if new_rule.get("pre_command"):
             self.log_event(f"🛡️ [보안 감사] 원격 예약에 사전 실행 명령어 포함됨 ({client_ip}): '{new_rule['pre_command']}'")
 
         self.log_event(f"네트워크 원격 예약 등록 성공: {label} ({time_str}, 모드: {mode})" if self.lang == "ko" else f"Network remote schedule registered: {label} ({time_str}, mode: {mode})")
 
-        from tkinter import messagebox
-        self.root.after(0, lambda: messagebox.showinfo(
-            "네트워크 예약 등록" if self.lang == "ko" else "Network Schedule Registered",
-            f"{msg}\n\n"
-            f"규칙명: {label}\n"
-            f"시간: {time_str} ({mode})\n"
-            f"현재 총 등록 규칙: {len(rules)}개"
-        ))
+        if hasattr(self, "root") and self.root:
+            self.root.after(
+                0,
+                lambda m=msg, lb=label, ts=time_str, md=mode, cnt=len(rules), wm=new_rule.get("warning_message", ""): self.show_network_rule_notification_modal(
+                    msg=m,
+                    label=lb,
+                    time_str=ts,
+                    mode=md,
+                    total_count=cnt,
+                    warning_message=wm,
+                    auto_close_sec=30,
+                ),
+            )
         return {"success": True, "message": msg, "count": len(rules)}
+
+    def show_network_rule_notification_modal(
+        self,
+        msg,
+        label,
+        time_str,
+        mode,
+        total_count,
+        warning_message="",
+        auto_close_sec=30,
+    ):
+        """네트워크 스케줄러로부터 수신된 규칙 알림 창을 표시하고 30초 후 자동으로 닫습니다."""
+        if not hasattr(self, "root") or not self.root:
+            return
+
+        # 이전 알림창 및 타이머가 남아 있으면 안전하게 정리 (다중 규칙 일괄 배포 시 창 겹침 방지)
+        if hasattr(self, "_net_rule_modal_timer_id") and self._net_rule_modal_timer_id:
+            try:
+                self.root.after_cancel(self._net_rule_modal_timer_id)
+            except Exception:
+                pass
+            self._net_rule_modal_timer_id = None
+
+        if hasattr(self, "net_rule_modal") and self.net_rule_modal:
+            try:
+                if self.net_rule_modal.winfo_exists():
+                    self.net_rule_modal.destroy()
+            except Exception:
+                pass
+            self.net_rule_modal = None
+
+        is_ko = getattr(self, "lang", "ko") == "ko"
+        modal = tk.Toplevel(self.root)
+        self.net_rule_modal = modal
+        modal.title("📡 네트워크 예약 등록" if is_ko else "📡 Network Schedule Registered")
+        modal.configure(bg=DARK_BG)
+        modal.resizable(False, False)
+        modal.attributes("-topmost", True)
+
+        def safe_close_net_modal(event=None):
+            if hasattr(self, "_net_rule_modal_timer_id") and self._net_rule_modal_timer_id:
+                try:
+                    self.root.after_cancel(self._net_rule_modal_timer_id)
+                except Exception:
+                    pass
+                self._net_rule_modal_timer_id = None
+            if hasattr(self, "net_rule_modal") and self.net_rule_modal:
+                try:
+                    if self.net_rule_modal.winfo_exists():
+                        self.net_rule_modal.destroy()
+                except Exception:
+                    pass
+                self.net_rule_modal = None
+
+        modal.protocol("WM_DELETE_WINDOW", safe_close_net_modal)
+        modal.bind("<Escape>", safe_close_net_modal)
+
+        # 상단 포인트 바
+        tk.Frame(modal, bg=ACCENT_BLUE, height=4).pack(fill="x", side="top")
+
+        # 헤더
+        frm_hdr = tk.Frame(modal, bg=DARK_BG)
+        frm_hdr.pack(fill="x", padx=14, pady=(10, 4))
+
+        tk.Label(
+            frm_hdr,
+            text="📡 네트워크 예약 규칙 수신 알림" if is_ko else "📡 Remote Schedule Rule Received",
+            font=("Arial", 10, "bold"),
+            fg=ACCENT_BLUE,
+            bg=DARK_BG,
+        ).pack(side="left")
+
+        tk.Button(
+            frm_hdr,
+            text="✕",
+            font=("Arial", 10, "bold"),
+            bg=DARK_BG,
+            fg="#9ca3af",
+            activebackground=DARK_CARD,
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=5,
+            pady=0,
+            cursor="hand2",
+            command=safe_close_net_modal,
+        ).pack(side="right")
+
+        # 본문 안내문
+        tk.Label(
+            modal,
+            text=msg,
+            font=("Arial", 9),
+            fg=TEXT_COLOR,
+            bg=DARK_BG,
+            wraplength=390,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(2, 8))
+
+        # 상세 규칙 카드
+        card = tk.Frame(modal, bg=DARK_CARD, padx=12, pady=8)
+        card.pack(fill="x", padx=14, pady=(0, 8))
+
+        sub_fg = getattr(self, "current_subtext", CURRENT_SUBTEXT)
+        detail_lines = [
+            (f"규칙명: {label}" if is_ko else f"Rule: {label}", TEXT_COLOR, ("Arial", 10, "bold")),
+            (f"시간 / 동작: {time_str} ({mode})" if is_ko else f"Time / Mode: {time_str} ({mode})", sub_fg, ("Arial", 9)),
+            (f"현재 총 등록 규칙: {total_count}개" if is_ko else f"Total Registered Rules: {total_count}", ACCENT_BLUE, ("Arial", 9, "bold")),
+        ]
+        if warning_message:
+            detail_lines.append((f"사전 경고문: {warning_message}" if is_ko else f"Warning Text: {warning_message}", sub_fg, ("Arial", 8)))
+
+        for txt, fg_col, fnt in detail_lines:
+            tk.Label(
+                card,
+                text=txt,
+                font=fnt,
+                fg=fg_col,
+                bg=DARK_CARD,
+                wraplength=366,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", pady=1)
+
+        # 하단 30초 자동 닫기 버튼
+        init_sec = max(1, int(auto_close_sec))
+        btn_close = tk.Button(
+            modal,
+            text=f"확인 / 닫기 ({init_sec}초 후 자동 닫힘)" if is_ko else f"OK / Close (Auto-close in {init_sec}s)",
+            font=("Arial", 10, "bold"),
+            bg=ACCENT_BLUE,
+            fg="white",
+            relief="flat",
+            pady=6,
+            cursor="hand2",
+            command=safe_close_net_modal,
+        )
+        btn_close.pack(fill="x", padx=14, pady=(2, 12))
+
+        # 우측 하단 작업표시줄 위 배치
+        try:
+            modal.update_idletasks()
+            w = 420
+            req_h = max(210, modal.winfo_reqheight() + 4)
+            sw = modal.winfo_screenwidth()
+            sh = modal.winfo_screenheight()
+            rx = max(10, sw - w - 24)
+            ry = max(10, sh - req_h - 56)
+            modal.geometry(f"{w}x{req_h}+{rx}+{ry}")
+        except Exception:
+            pass
+
+        countdown_secs = [init_sec]
+
+        def tick_auto_close():
+            if not hasattr(self, "net_rule_modal") or not self.net_rule_modal:
+                return
+            try:
+                if not self.net_rule_modal.winfo_exists():
+                    return
+            except Exception:
+                return
+
+            countdown_secs[0] -= 1
+            if countdown_secs[0] <= 0:
+                safe_close_net_modal()
+            else:
+                try:
+                    rem = countdown_secs[0]
+                    btn_close.configure(
+                        text=f"확인 / 닫기 ({rem}초 후 자동 닫힘)" if is_ko else f"OK / Close (Auto-close in {rem}s)"
+                    )
+                    self._net_rule_modal_timer_id = self.root.after(1000, tick_auto_close)
+                except Exception:
+                    safe_close_net_modal()
+
+        self._net_rule_modal_timer_id = self.root.after(1000, tick_auto_close)
 
     def handle_network_client(self, conn, addr):
         try:
             conn.settimeout(5.0)
-            data = conn.recv(4096)
-            if not data:
-                return
-            payload = json.loads(data.decode("utf-8"))
+            chunks = []
+            total_bytes = 0
+            payload = None
+            while total_bytes < 65536:
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total_bytes += len(chunk)
+                try:
+                    raw_text = b"".join(chunks).decode("utf-8")
+                    payload = json.loads(raw_text)
+                    break
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    if total_bytes >= 65536:
+                        raise
+                    continue
+            if payload is None:
+                if not chunks:
+                    return
+                payload = json.loads(b"".join(chunks).decode("utf-8"))
             response = self.process_network_payload(payload, client_ip=addr[0])
             conn.sendall(json.dumps(response, ensure_ascii=False).encode("utf-8"))
         except Exception as e:
@@ -7244,31 +7600,38 @@ if __name__ == "__main__":
                         except:
                             pass
 
+                        recv_enabled, cached_tok = self._get_cached_network_state()
                         timer_running = bool(getattr(self, "timer_running", False))
+                        timer_paused = bool(getattr(self, "timer_paused", False))
                         poll_packet = {
                             "type": "client_sync_poll",
                             "client_ip": local_ip,
                             "hostname": socket.gethostname() if "socket" in globals() else "PowerPC",
                             "mac": get_local_mac(),
-                            "has_token": bool(self.network_auth_token.get().strip()) if hasattr(self, "network_auth_token") else False,
+                            "has_token": bool(cached_tok),
+                            "receiver_enabled": recv_enabled,
                             "rules_count": len(getattr(self, "rules", [])),
                             "timer_running": timer_running,
+                            "timer_paused": timer_paused,
                             "remaining_seconds": int(getattr(self, "remaining_seconds", 0)) if timer_running else 0,
                             "active_mode": getattr(self, "mode", "shutdown") if timer_running else ""
                         }
-                        data_bytes = json.dumps(poll_packet).encode("utf-8")
-                        
-                        # 순수 창작 NetBeaconEngine 고속 브로드캐스트 우선 가동
+                        payload_json = json.dumps(poll_packet)
+                        data_bytes = payload_json.encode("utf-8")
+
+                        # 순수 창작 NetBeaconEngine 고속 브로드캐스트 우선 가동 (중복 브로드캐스트 방지)
+                        native_bcast_ok = False
                         if native_bridge and native_bridge.is_beacon_engine_loaded():
                             try:
-                                native_bridge.send_beacon_broadcast(9986, json.dumps(poll_packet))
+                                native_bcast_ok = bool(native_bridge.send_beacon_broadcast(9986, payload_json))
+                            except Exception:
+                                native_bcast_ok = False
+
+                        if not native_bcast_ok:
+                            try:
+                                sock.sendto(data_bytes, ("<broadcast>", 9986))
                             except Exception:
                                 pass
-
-                        try:
-                            sock.sendto(data_bytes, ("<broadcast>", 9986))
-                        except Exception:
-                            pass
                         try:
                             sock.sendto(data_bytes, ("127.0.0.1", 9986))
                         except Exception:
@@ -7282,11 +7645,18 @@ if __name__ == "__main__":
                     if not recv_data:
                         continue
                     payload = json.loads(recv_data.decode("utf-8"))
+                    # target_ip가 지정된 브로드캐스트 패킷이면 자기 IP/호스트명과 일치할 때만 처리 (타 PC 오작동 차단)
+                    target_ip = str(payload.get("target_ip", "") or "").strip()
+                    if target_ip and not self._is_payload_for_this_host(target_ip):
+                        continue
                     action = payload.get("action")
                     if action in ["set_token", "verify_token", "immediate_power", "register_schedule", "clear_schedules", "query_status", "emergency_reset_token", "query_token"]:
                         # 명령 처리 수행
                         resp = self.process_network_payload(payload, client_ip=addr[0])
+                        if resp.get("ignored"):
+                            continue
                         resp["reply_to"] = action
+                        resp["target_ip"] = target_ip or addr[0]
                         # 관리자 스케줄러로 처리 결과 ACK 즉시 회신
                         sock.sendto(json.dumps(resp, ensure_ascii=False).encode("utf-8"), addr)
                 except socket.timeout:

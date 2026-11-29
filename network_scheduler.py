@@ -890,17 +890,12 @@ def start_scheduler_sync_hub():
                     pass
 
         if "reply_to" in msg or "success" in msg:
-            c_ip = addr[0]
+            c_ip = str(msg.get("target_ip") or addr[0])
             with PENDING_LOCK:
-                if c_ip in PENDING_RESPONSES:
-                    PENDING_RESPONSES[c_ip]["resp"] = msg
-                    PENDING_RESPONSES[c_ip]["event"].set()
-                else:
-                    for pending_ip, p_data in list(PENDING_RESPONSES.items()):
-                        if not p_data["event"].is_set():
-                            p_data["resp"] = msg
-                            p_data["event"].set()
-                            break
+                entry = PENDING_RESPONSES.get(c_ip) or PENDING_RESPONSES.get(addr[0])
+                if entry and not entry["event"].is_set():
+                    entry["resp"] = msg
+                    entry["event"].set()
 
     if native_bridge and native_bridge.is_beacon_engine_loaded():
         if native_bridge.start_beacon_listener(9986):
@@ -947,8 +942,31 @@ def start_scheduler_sync_hub():
     threading.Thread(target=hub_worker, daemon=True).start()
 
 
+def _sign_envelope(payload_dict):
+    """ScheduleCrypto HMAC-SHA256 디지털 서명을 적용한 페이로드 사본 반환."""
+    env = dict(payload_dict)
+    if "signature" not in env and native_bridge:
+        try:
+            raw_to_sign = json.dumps(
+                {k: v for k, v in env.items() if k != "signature"},
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            sig = native_bridge.generate_schedule_hmac(raw_to_sign)
+            if sig:
+                env["signature"] = sig
+        except Exception:
+            pass
+    return env
+
+
 def send_via_bypass_channel(ip, payload):
-    """방화벽 차단 시 역방향 UDP 및 브로드캐스트 채널을 통해 전송합니다."""
+    """방화벽 차단 시 역방향 UDP 및 target_ip 스코핑 브로드캐스트 채널을 통해 전송합니다."""
+    env = dict(payload)
+    if not env.get("target_ip"):
+        env["target_ip"] = ip
+    env = _sign_envelope(env)
+
     evt = threading.Event()
     with PENDING_LOCK:
         PENDING_RESPONSES[ip] = {"resp": None, "event": evt}
@@ -958,41 +976,34 @@ def send_via_bypass_channel(ip, payload):
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     sock.settimeout(2.0)
 
-    if "signature" not in payload and native_bridge:
-        try:
-            raw_to_sign = json.dumps(
-                {k: v for k, v in payload.items() if k != "signature"},
-                sort_keys=True,
-                ensure_ascii=False,
-            )
-            payload["signature"] = native_bridge.generate_schedule_hmac(raw_to_sign)
-        except Exception:
-            pass
-
-    data_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    payload_str = json.dumps(env, ensure_ascii=False)
+    data_bytes = payload_str.encode("utf-8")
 
     target_addr = (ip, 9985)
     if ip in DISCOVERED_CLIENTS and "addr" in DISCOVERED_CLIENTS[ip]:
         target_addr = DISCOVERED_CLIENTS[ip]["addr"]
 
+    native_direct_ok = False
+    native_bcast_ok = False
     if native_bridge and native_bridge.is_beacon_engine_loaded():
         try:
-            payload_str = json.dumps(payload, ensure_ascii=False)
-            native_bridge.send_beacon_direct(ip, target_addr[1], payload_str)
+            native_direct_ok = bool(native_bridge.send_beacon_direct(ip, target_addr[1], payload_str))
             if target_addr[1] != 9985:
                 native_bridge.send_beacon_direct(ip, 9985, payload_str)
             if ip not in ["127.0.0.1", "localhost"]:
-                native_bridge.send_beacon_broadcast(9985, payload_str)
+                native_bcast_ok = bool(native_bridge.send_beacon_broadcast(9985, payload_str))
         except Exception:
             pass
 
     try:
-        sock.sendto(data_bytes, target_addr)
-        if target_addr[1] != 9985:
-            sock.sendto(data_bytes, (ip, 9985))
+        if not native_direct_ok:
+            sock.sendto(data_bytes, target_addr)
+            if target_addr[1] != 9985:
+                sock.sendto(data_bytes, (ip, 9985))
         if ip in ["127.0.0.1", "localhost"]:
-            sock.sendto(data_bytes, ("127.0.0.1", 9985))
-        else:
+            if not native_direct_ok:
+                sock.sendto(data_bytes, ("127.0.0.1", 9985))
+        elif not native_bcast_ok:
             sock.sendto(data_bytes, ("<broadcast>", 9985))
     except Exception:
         pass
@@ -1002,13 +1013,15 @@ def send_via_bypass_channel(ip, payload):
         if resp_data:
             resp = json.loads(resp_data.decode("utf-8"))
             sock.close()
+            with PENDING_LOCK:
+                PENDING_RESPONSES.pop(ip, None)
             msg = resp.get("message", "OK")
             resp["message"] = f"{msg} (UDP Bypass)"
             return resp
     except Exception:
         pass
 
-    signaled = evt.wait(timeout=0.3)
+    signaled = evt.wait(timeout=0.35)
     sock.close()
 
     with PENDING_LOCK:
@@ -1027,36 +1040,71 @@ def send_via_bypass_channel(ip, payload):
 
 
 def send_payload_over_network(ip, port, payload, tcp_timeout=1.1):
-    """지정된 원격 IP/Port로 JSON 페이로드를 전송하고 응답 ACK 및 지연시간(ms)을 반환합니다."""
+    """지정된 원격 IP/Port로 서명된 JSON 페이로드를 전송하고 응답 ACK 및 지연시간(ms)을 반환합니다."""
     t0 = time.monotonic()
-    raw_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    env = dict(payload)
+    if not env.get("target_ip"):
+        env["target_ip"] = ip
+    env = _sign_envelope(env)
+    raw_bytes = json.dumps(env, ensure_ascii=False).encode("utf-8")
 
     # 1순위: CommanderTcpDispatcherNative.dll (논블로킹 select 타임아웃 C 소켓)
     if native_bridge and native_bridge.is_commander_dispatcher_loaded():
         try:
             ack_bytes = native_bridge.send_payload_with_ack(ip, port, raw_bytes, int(tcp_timeout * 1000))
-            if ack_bytes:
-                resp = json.loads(ack_bytes.decode("utf-8"))
-                resp["latency_ms"] = max(1, int((time.monotonic() - t0) * 1000))
-                return resp
+            if ack_bytes is not None:
+                if len(ack_bytes) > 0:
+                    resp = json.loads(ack_bytes.decode("utf-8"))
+                    resp["latency_ms"] = max(1, int((time.monotonic() - t0) * 1000))
+                    return resp
+                # TCP 연결 및 전송이 성공했으면 UDP 브로드캐스트로 중복 실행하지 않음
+                return {
+                    "success": True,
+                    "message": "Delivered via TCP 9988 (empty ACK)",
+                    "latency_ms": max(1, int((time.monotonic() - t0) * 1000)),
+                }
         except Exception:
             pass
     else:
+        sock = None
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(tcp_timeout)
             sock.connect((ip, port))
             sock.sendall(raw_bytes)
-            resp_data = sock.recv(4096)
-            sock.close()
-            if resp_data:
-                resp = json.loads(resp_data.decode("utf-8"))
+            chunks = []
+            total = 0
+            while total < 65536:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                try:
+                    resp = json.loads(b"".join(chunks).decode("utf-8"))
+                    resp["latency_ms"] = max(1, int((time.monotonic() - t0) * 1000))
+                    return resp
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+            if chunks:
+                resp = json.loads(b"".join(chunks).decode("utf-8"))
                 resp["latency_ms"] = max(1, int((time.monotonic() - t0) * 1000))
                 return resp
+            return {
+                "success": True,
+                "message": "Delivered via TCP 9988 (empty ACK)",
+                "latency_ms": max(1, int((time.monotonic() - t0) * 1000)),
+            }
         except Exception:
             pass
+        finally:
+            if sock:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
 
-    resp = send_via_bypass_channel(ip, payload)
+    resp = send_via_bypass_channel(ip, env)
     resp["latency_ms"] = max(1, int((time.monotonic() - t0) * 1000))
     return resp
 
@@ -3132,6 +3180,7 @@ class NetworkSchedulerApp:
                     "status": "online",
                     "rules_count": info.get("rules_count", cur.get("rules_count", 0)),
                     "timer_running": info.get("timer_running", cur.get("timer_running", False)),
+                    "timer_paused": info.get("timer_paused", cur.get("timer_paused", False)),
                     "remaining_seconds": info.get("remaining_seconds", cur.get("remaining_seconds", 0)),
                     "active_mode": info.get("active_mode", cur.get("active_mode", "")),
                     "last_ack": datetime.now().strftime("%H:%M:%S"),
@@ -3674,10 +3723,28 @@ class NetworkSchedulerApp:
 
         def worker():
             resp = send_immediate_power_action(ip, port, power_cmd=action_type, force=True, grace_period_sec=3, auth_token=auth_token)
-            if resp.get("success"):
-                self.log_append(f"✅ [{ip}] {action_type} -> OK")
-            else:
-                self.log_append(f"❌ [{ip}] {action_type} -> {resp.get('message', 'Error')}")
+            def _ui_update():
+                cur = self.pc_live_telemetry.get(ip, {})
+                if resp.get("success"):
+                    cur.update({
+                        "status": "offline" if action_type in ("shutdown", "sleep") else "online",
+                        "latency_ms": resp.get("latency_ms", cur.get("latency_ms", 1)),
+                        "last_ack": f"{action_type} OK",
+                        "last_err": "",
+                    })
+                    self.pc_live_telemetry[ip] = cur
+                    self.log_append(f"✅ [{ip}] {action_type} -> OK")
+                else:
+                    err = resp.get("message", "Error")
+                    cur.update({
+                        "status": "failed",
+                        "last_err": err,
+                    })
+                    self.pc_live_telemetry[ip] = cur
+                    self.log_append(f"❌ [{ip}] {action_type} -> {err}")
+                self.refresh_pc_roster_view()
+
+            self.root.after(0, _ui_update)
 
         threading.Thread(target=worker, daemon=True).start()
 

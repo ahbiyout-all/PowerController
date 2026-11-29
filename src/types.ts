@@ -25,6 +25,31 @@ export type ExplorerFolder = 'timer' | 'scheduler' | 'network' | 'packager' | 'c
 
 export type LabDeviceStatus = 'online' | 'offline' | 'failed';
 
+export type RemoteCommandAction =
+  | 'shutdown'
+  | 'reboot'
+  | 'restart'
+  | 'sleep'
+  | 'screenoff'
+  | 'lock'
+  | 'logout'
+  | 'alarm';
+
+export interface HostControlCommand {
+  kind: 'power' | 'profile' | 'poll' | 'clear';
+  cmd?: string;
+  authToken?: string;
+  masterKey?: string;
+  rulesAdded?: number;
+}
+
+export interface HostControlBridge {
+  networkReceiveEnabled: boolean;
+  hostAuthToken: string;
+  masterRecoveryKey: string;
+  onExecuteHostCommand: (command: HostControlCommand) => { ok: boolean; message: string };
+}
+
 export interface LabDevice {
   ip: string;
   seatNo: string;
@@ -39,6 +64,7 @@ export interface LabDevice {
   latencyMs?: number;
   rulesCount: number;
   timerRunning?: boolean;
+  timerPaused?: boolean;
   remainingSeconds?: number;
   activeMode?: string;
   lastAck?: string;

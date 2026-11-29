@@ -42,6 +42,15 @@
   - `PowerCoreNative.c`, `SysPowerHook.c`, `NetBeaconEngine.c`, `DisplayDdcNative.dll`, `LowLevelInputIdleNative.dll`, `DiskFlushNative.dll`: `PowerCoreNative` `DLL_PROCESS_DETACH` `lpvReserved == NULL` 가드로 프로세스 종료 데드락 방지, `SysPowerHook` 타임아웃/초기화 실패 시 워커 스레드 핸들 누수 및 `g_WorkerThreadId` 정리, `inet_pton` 전환, `SendMessageTimeoutW` 데드락 방지, 동적 프로세스 트리 확장·사이클 가드, VESA min/max 정규화 및 `NativeGetHardwareBrightness` 구현, 32비트 롤오버 오차 제거.
 - **통합 빌드 및 브리지 일원화**: `native_bridge.py`(`encrypt_schedule_payload` 내 섀도우 `import os` 제거, `set_hardware_brightness` 및 Core Audio·Idle 래퍼 완비), `main.py`, `network_scheduler.py`, `schedule_share_builder.py`(무음 프로세스 종료 연계), `installer.py`, `build.bat`, `PowerController.iss`, `scripts/build_packages.py`, `scriptGenerators.ts`에 12대 DLL 컴파일·번들·호출 파이프라인 완비 및 `docs/pure_custom_dll_architecture.md` · `docs/dll_specification.md` 상세 기술 등록.
 
+### 🔗 7. 메인 컨트롤러 · 네트워크 스케줄러 · 디바이스컨트롤 3자 연결성 전수 점검 및 수정
+- **소켓·UDP 바이패스·C++ TCP ACK 경로 통합 수정**:
+  - `main.py`: `_net_state_lock` 락 기반 스레드 안전 원격 상태 캐싱(`receiver_enabled`, `auth_token`) 및 `on_token_change` 자동 영구 저장, `log_event()`/`messagebox`/Tk 위젯 갱신 `root.after(0, ...)` 마샬링, `handle_network_client()` 루프 분할 수신(최대 64KB), UDP 9985 `target_ip` 호스트 필터링·에코, `immediate_power` `logout` 분기 및 안전한 원격 종료(`_safe_exit_after_remote_power`), `query_status`/`client_sync_poll` 내 `timer_paused`/`receiver_enabled` 필드 추가, **원격 규칙 수신 알림창(`show_network_rule_notification_modal`) 30초 카운트다운 자동 닫힘 및 비차단 교체 전환**.
+  - `native/commander_tcp_dispatcher.cpp`: `NativeSendRuleCommandWithAck` 다중 세그먼트 `recv()` 루프 보완으로 대용량 JSON ACK 절단 방지.
+  - `network_scheduler.py`: `_handle_incoming_beacon`의 `PENDING_RESPONSES` `target_ip` 엄격 매칭으로 50대 병렬 응답 교차 혼선 제거, `target_ip`·HMAC-SHA256 `signature` 사전 봉인, 중복 브로드캐스트 송신 제거, `timer_paused` 텔레메트리 추적 및 `on_context_menu_power` 메인 스레드 마샬링 적용.
+- **프론트엔드 3중 제어 허브 상태 통합 (`App.tsx`, `DesktopAppView.tsx`, `LabNetworkFleetPanel.tsx`, `types.ts`)**:
+  - 웹(`Lab Fleet 50`) · 데스크톱(`PowerNetworkScheduler.exe`) · 개별 제어판(`DeviceController.exe`) 간 50대 로스터(`labDevices`), 선택 IP, 실시간 콘솔 로그, 좌석 `#01`(호스트 PC) 타이머 상태(`timerPaused` 포함) 단일 상태 동기화.
+  - `HostControlBridge` 연동 및 양방향 보안 토큰/TCP 9988 수신 허용 잠금(`hostAuthToken`, `schedulerAuthToken`, `masterRecoveryKey`) 제어 바인딩(비제어 `defaultValue` 제거), `DeviceController.exe` 오프라인 PC 오판 방지·WOL 기상·로그아웃·검색/상태 필터·원클릭 창 전환 추가.
+
 ---
 
 ## [v2.9.1] - 2026-10-09 (GitHub 릴리스 자동화, 실시간 자동 업데이트 및 크로스 플랫폼 패키징)

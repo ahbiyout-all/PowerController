@@ -41,7 +41,15 @@ import {
   Volume1,
   Check
 } from 'lucide-react';
-import { APP_VERSION, LabDevice, SoundTheme, ThemeType } from '../types';
+import {
+  APP_VERSION,
+  HostControlBridge,
+  HostControlCommand,
+  LabDevice,
+  LabDeviceStatus,
+  SoundTheme,
+  ThemeType,
+} from '../types';
 import { soundEngine, SOUND_THEMES } from '../utils/soundEngine';
 import { UpdateModal } from './GitHubUpdateBanner';
 import BatteryHistoryChart from './BatteryHistoryChart';
@@ -79,6 +87,24 @@ interface DesktopAppViewProps {
   onSoundFeedbackChange?: (enabled: boolean) => void;
   theme?: ThemeType;
   onThemeChange?: (theme: ThemeType) => void;
+  activeApp?: DesktopWindowType;
+  onActiveAppChange?: (app: DesktopWindowType) => void;
+  labDevices?: LabDevice[];
+  onLabDevicesChange?: React.Dispatch<React.SetStateAction<LabDevice[]>>;
+  selectedIps?: string[];
+  onSelectedIpsChange?: React.Dispatch<React.SetStateAction<string[]>>;
+  remoteControlLogs?: string[];
+  onAppendRemoteLog?: (line: string) => void;
+  onClearRemoteLogs?: () => void;
+  networkReceive?: boolean;
+  onNetworkReceiveChange?: (enabled: boolean) => void;
+  hostAuthToken?: string;
+  onHostAuthTokenChange?: (token: string) => void;
+  schedulerAuthToken?: string;
+  onSchedulerAuthTokenChange?: (token: string) => void;
+  masterRecoveryKey?: string;
+  onMasterRecoveryKeyChange?: (key: string) => void;
+  hostControl?: HostControlBridge;
 }
 
 interface ScheduleRuleItem {
@@ -110,7 +136,25 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   soundFeedbackEnabled: propSoundFeedbackEnabled,
   onSoundFeedbackChange,
   theme: propTheme,
-  onThemeChange
+  onThemeChange,
+  activeApp: propActiveApp,
+  onActiveAppChange,
+  labDevices: propLabDevices,
+  onLabDevicesChange,
+  selectedIps: propSelectedIps,
+  onSelectedIpsChange,
+  remoteControlLogs: propRemoteControlLogs,
+  onAppendRemoteLog,
+  onClearRemoteLogs,
+  networkReceive: propNetworkReceive,
+  onNetworkReceiveChange,
+  hostAuthToken: propHostAuthToken,
+  onHostAuthTokenChange,
+  schedulerAuthToken: propSchedulerAuthToken,
+  onSchedulerAuthTokenChange,
+  masterRecoveryKey: propMasterRecoveryKey,
+  onMasterRecoveryKeyChange,
+  hostControl: propHostControl,
 }) => {
   const [currentLang, setCurrentLang] = useState<AppLang>(() => propLang || getInitialLanguage().lang);
   const [internalLangSource, setInternalLangSource] = useState<'auto' | 'manual'>(() => propLangSource || getInitialLanguage().source);
@@ -221,8 +265,13 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     : isGray ? 'border-[#475569]'
     : isWhite ? 'border-[#cbd5e1]'
     : 'border-[#c8bcaa]';
-  // Active desktop program
-  const [activeApp, setActiveApp] = useState<DesktopWindowType>('main');
+  // Active desktop program (controlled when passed from App.tsx)
+  const [internalActiveApp, setInternalActiveApp] = useState<DesktopWindowType>('main');
+  const activeApp = propActiveApp ?? internalActiveApp;
+  const setActiveApp = (nextApp: DesktopWindowType) => {
+    setInternalActiveApp(nextApp);
+    onActiveAppChange?.(nextApp);
+  };
 
   // Window frame states
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
@@ -248,7 +297,32 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   const [bootToTray, setBootToTray] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [forceClose, setForceClose] = useState(true);
-  const [networkReceive, setNetworkReceive] = useState(true);
+  const [internalNetworkReceive, setInternalNetworkReceive] = useState(true);
+  const networkReceive = propNetworkReceive ?? internalNetworkReceive;
+  const setNetworkReceive = (enabled: boolean) => {
+    setInternalNetworkReceive(enabled);
+    onNetworkReceiveChange?.(enabled);
+  };
+  const [internalHostAuthToken, setInternalHostAuthToken] = useState<string>('CisnetMasterToken2026');
+  const hostAuthToken = propHostAuthToken ?? internalHostAuthToken;
+  const setHostAuthToken = (token: string) => {
+    setInternalHostAuthToken(token);
+    onHostAuthTokenChange?.(token);
+  };
+  const [internalSchedulerAuthToken, setInternalSchedulerAuthToken] = useState<string>('CisnetMasterToken2026');
+  const schedulerAuthToken = propSchedulerAuthToken ?? internalSchedulerAuthToken;
+  const setSchedulerAuthToken = (token: string) => {
+    setInternalSchedulerAuthToken(token);
+    onSchedulerAuthTokenChange?.(token);
+  };
+  const [internalMasterRecoveryKey, setInternalMasterRecoveryKey] = useState<string>('PowerRescue#2026!Admin');
+  const masterRecoveryKey = propMasterRecoveryKey ?? internalMasterRecoveryKey;
+  const setMasterRecoveryKey = (key: string) => {
+    setInternalMasterRecoveryKey(key);
+    onMasterRecoveryKeyChange?.(key);
+  };
+  const [deviceFilterQuery, setDeviceFilterQuery] = useState('');
+  const [deviceStatusFilter, setDeviceStatusFilter] = useState<'all' | 'online' | 'offline' | 'failed'>('all');
   const [powerSavingToggle, setPowerSavingToggle] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('power_saving_mode');
@@ -557,14 +631,118 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   // Logs
   const [logs, setLogs] = useState<string[]>(() => buildDefaultLogs(currentLang));
 
-  // Network Scheduler / 50-PC Lab Fleet states
-  const [labDevices, setLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
-  const [selectedDeviceIPs, setSelectedDeviceIPs] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
-  const [remoteControlLogs, setRemoteControlLogs] = useState<string[]>(() => [
+  // Network Scheduler / 50-PC Lab Fleet states (shared when lifted to App.tsx)
+  const [internalLabDevices, setInternalLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
+  const [internalSelectedDeviceIPs, setInternalSelectedDeviceIPs] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
+  const [internalRemoteControlLogs, setInternalRemoteControlLogs] = useState<string[]>(() => [
     currentLang === 'en'
       ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (awaiting command dispatch)`
       : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine] 원격 제어판 초기화 완료 (선택된 디바이스 대상 명령 송출 대기 중)`
   ]);
+
+  const labDevices = propLabDevices ?? internalLabDevices;
+  const setLabDevices = onLabDevicesChange ?? setInternalLabDevices;
+  const selectedDeviceIPs = propSelectedIps ?? internalSelectedDeviceIPs;
+  const setSelectedDeviceIPs = onSelectedIpsChange ?? setInternalSelectedDeviceIPs;
+  const remoteControlLogs = propRemoteControlLogs ?? internalRemoteControlLogs;
+
+  const appendRemoteLog = (line: string) => {
+    if (onAppendRemoteLog) {
+      onAppendRemoteLog(line);
+    } else {
+      setInternalRemoteControlLogs(prev => [line, ...prev.slice(0, 59)]);
+    }
+  };
+
+  const clearRemoteLogs = () => {
+    if (onClearRemoteLogs) {
+      onClearRemoteLogs();
+    } else {
+      setInternalRemoteControlLogs([
+        `[${new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR')}] ${L('콘솔 로그가 초기화되었습니다.', 'Console logs cleared.')}`
+      ]);
+    }
+  };
+
+  // Keep Seat #01 (Host PC) synced with PowerController.exe live countdown/mode
+  useEffect(() => {
+    setLabDevices(prev =>
+      prev.map(d =>
+        d.isSelf
+          ? {
+              ...d,
+              timerRunning: isTimerRunning,
+              timerPaused: false,
+              remainingSeconds: isTimerRunning ? remainingSeconds : 0,
+              activeMode: isTimerRunning ? powerMode : undefined,
+            }
+          : d
+      )
+    );
+  }, [isTimerRunning, remainingSeconds, powerMode]);
+
+  const effectiveHostControl: HostControlBridge = {
+    networkReceiveEnabled: networkReceive,
+    hostAuthToken,
+    masterRecoveryKey,
+    onExecuteHostCommand: (command: HostControlCommand) => {
+      if (propHostControl) {
+        const res = propHostControl.onExecuteHostCommand(command);
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          `[${ts}] ${res.ok ? '📡' : '🔒'} [Host TCP 9988] ${res.message}`,
+          ...prev.slice(0, 49),
+        ]);
+        if (res.ok && command.kind === 'power') {
+          const rawCmd = (command.cmd || 'alarm').toLowerCase();
+          if (rawCmd === 'lock') {
+            setIsDesktopLocked(true);
+          } else {
+            const mapped =
+              rawCmd === 'reboot' || rawCmd === 'restart'
+                ? 'restart'
+                : rawCmd === 'sleep'
+                ? 'sleep'
+                : rawCmd === 'screenoff'
+                ? 'screenoff'
+                : rawCmd === 'logout'
+                ? 'logout'
+                : rawCmd === 'shutdown'
+                ? 'shutdown'
+                : 'alarm';
+            setPowerMode(mapped);
+            if (mapped !== 'alarm') {
+              setIsTimerRunning(false);
+            }
+          }
+        }
+        return res;
+      }
+
+      // Standalone DesktopAppView fallback when used without App.tsx bridge
+      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+      if (command.kind !== 'poll' && !networkReceive) {
+        const msg = L('호스트 TCP 9988 원격 수신이 비활성화되어 거부됨', 'Host TCP 9988 receiver disabled');
+        setLogs(prev => [`[${ts}] 🚫 ${msg}`, ...prev.slice(0, 49)]);
+        return { ok: false, message: msg };
+      }
+      const tokenMatches =
+        !hostAuthToken ||
+        command.authToken === hostAuthToken ||
+        (command.masterKey && command.masterKey === masterRecoveryKey);
+      if (command.kind !== 'poll' && !tokenMatches) {
+        const msg = L('보안 인증 토큰 불일치로 거부됨', 'Auth token mismatch rejected');
+        setLogs(prev => [`[${ts}] 🔒 ${msg}`, ...prev.slice(0, 49)]);
+        return { ok: false, message: msg };
+      }
+      if (command.kind === 'poll') {
+        return { ok: true, message: L('호스트 텔레메트리 동기화 완료', 'Host telemetry synced') };
+      }
+      const msg = L(`호스트 PC 원격 명령 [${command.cmd || command.kind}] 수신 완료`, `Host PC command [${command.cmd || command.kind}] accepted`);
+      setLogs(prev => [`[${ts}] 📡 ${msg}`, ...prev.slice(0, 49)]);
+      return { ok: true, message: msg };
+    },
+  };
 
   // Synchronize default preset rules & default log strings when language changes
   useEffect(() => {
@@ -586,16 +764,18 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       }
       return prev;
     });
-    setRemoteControlLogs(prev => {
-      if (prev.length === 1 && prev[0].includes('[NetBeaconEngine]')) {
-        return [
-          currentLang === 'en'
-            ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (awaiting command dispatch)`
-            : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine] 원격 제어판 초기화 완료 (선택된 디바이스 대상 명령 송출 대기 중)`
-        ];
-      }
-      return prev;
-    });
+    if (!propRemoteControlLogs) {
+      setInternalRemoteControlLogs(prev => {
+        if (prev.length === 1 && prev[0].includes('[NetBeaconEngine]')) {
+          return [
+            currentLang === 'en'
+              ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (awaiting command dispatch)`
+              : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine] 원격 제어판 초기화 완료 (선택된 디바이스 대상 명령 송출 대기 중)`
+          ];
+        }
+        return prev;
+      });
+    }
   }, [currentLang]);
 
   // Countdown effect (pure interval decrement; audio & completion handled outside state updater)
@@ -1157,7 +1337,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 </div>
 
                 {/* Row 4 */}
-                <div className={`flex items-center justify-between pt-0.5 border-t ${subtleDivider}`}>
+                <div className={`flex flex-wrap items-center justify-between gap-2 pt-1 border-t ${subtleDivider}`}>
                   <label className={`flex items-center gap-2 cursor-pointer font-bold ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
                     <input
                       type="checkbox"
@@ -1167,7 +1347,47 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                     />
                     <span>{L('📡 원격 예약 수신 허용 (포트 9988)', '📡 Remote Receiver (Port 9988)')}</span>
                   </label>
-                  <span className={`text-[11px] ${secondaryText}`}>{L('보안 토큰 활성', 'Token Active')}</span>
+                  <span
+                    className={`text-[10.5px] font-bold px-2 py-0.5 rounded border ${
+                      !networkReceive
+                        ? isLight ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        : hostAuthToken
+                        ? isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : isLight ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    {!networkReceive
+                      ? L('⛔ 수신 차단', '⛔ Locked')
+                      : hostAuthToken
+                      ? L('🔒 보안 토큰 활성', '🔒 Token Active')
+                      : L('🔓 토큰 미설정 (개방)', '🔓 Open (No Token)')}
+                  </span>
+                </div>
+
+                {/* Row 5: Quick Jump to Connected Remote Tools */}
+                <div className={`grid grid-cols-2 gap-1.5 pt-1 border-t ${subtleDivider}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveApp('network');
+                      playSoundEffect('buttonClick');
+                    }}
+                    className={`py-1.5 px-2 rounded text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${subtleBtnBg}`}
+                  >
+                    <Wifi className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{L('🏫 50대 네트워크 스케줄러', '🏫 Lab Scheduler (50 PCs)')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveApp('devices');
+                      playSoundEffect('buttonClick');
+                    }}
+                    className={`py-1.5 px-2 rounded text-[11px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors ${subtleBtnBg}`}
+                  >
+                    <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{L('🖥️ 개별 디바이스 제어판', '🖥️ Device Controller')}</span>
+                  </button>
                 </div>
               </div>
 
@@ -1819,27 +2039,103 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             <div className="p-4 space-y-3 text-xs">
               {/* Section 1: Administrator Recovery Key & Token */}
               <div className={`border p-2.5 rounded space-y-2 ${panelBg}`}>
-                <div className="flex items-center justify-between font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
                   <span className={primaryText}>
                     {L('🔑 관리자 보안 인증 & 비상 복구 키 (ScheduleCrypto)', '🔑 Admin Auth & Recovery Key (ScheduleCrypto)')}
                   </span>
-                  <span className={`text-[10px] font-mono ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                    HMAC-SHA256 Signed
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                        !networkReceive
+                          ? isLight ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                          : !hostAuthToken || schedulerAuthToken === hostAuthToken
+                          ? isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : isLight ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {!networkReceive
+                        ? L('⛔ Host TCP 9988 잠김', '⛔ Host 9988 Locked')
+                        : !hostAuthToken || schedulerAuthToken === hostAuthToken
+                        ? L('✓ 호스트 토큰 일치 (HMAC OK)', '✓ Host Token Matched (HMAC OK)')
+                        : L('⚠ 호스트 토큰 불일치', '⚠ Token Mismatch with Host')}
+                    </span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="password"
-                    defaultValue="PowerRescue#2026!Admin"
+                    value={masterRecoveryKey}
+                    onChange={(e) => setMasterRecoveryKey(e.target.value)}
                     placeholder={L('마스터 복구 키', 'Master Recovery Key')}
                     className={`border px-2.5 py-1 rounded font-mono ${inputFieldBg}`}
                   />
                   <input
                     type="text"
-                    defaultValue="CisnetMasterToken2026"
+                    value={schedulerAuthToken}
+                    onChange={(e) => setSchedulerAuthToken(e.target.value)}
                     placeholder={L('사내 보안 인증 토큰', 'Network Security Token')}
                     className={`border px-2.5 py-1 rounded font-mono ${inputFieldBg}`}
                   />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const matched = !hostAuthToken || schedulerAuthToken === hostAuthToken;
+                      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+                      if (!networkReceive) {
+                        appendRemoteLog(`[${ts}] [AUTH] Host TCP 9988 receiver disabled -> blocked`);
+                        showInAppToast(L('⚠️ 호스트 PC의 9988 수신 허용 옵션이 꺼져 있습니다.', '⚠️ Host PC TCP 9988 receiver is disabled.'));
+                        return;
+                      }
+                      if (matched) {
+                        playSoundEffect('actionSuccess');
+                        appendRemoteLog(`[${ts}] [AUTH] HMAC-SHA256 Token Verified with Host PC (#01) [OK]`);
+                        showInAppToast(L('✓ 호스트 PC와 보안 토큰이 정상 일치합니다.', '✓ Security token verified with Host PC.'));
+                      } else {
+                        playSoundEffect('warningTick');
+                        appendRemoteLog(`[${ts}] [AUTH] Token mismatch! Scheduler='${schedulerAuthToken || '(empty)'}' vs Host Token [ERR]`);
+                        showInAppToast(L('❌ 호스트 PC 보안 토큰과 일치하지 않습니다. 동기화 또는 비상 초기화를 실행하세요.', '❌ Token mismatch with Host PC.'));
+                      }
+                    }}
+                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold cursor-pointer"
+                  >
+                    {L('🔍 토큰 연동 검증', '🔍 Verify Token')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchedulerAuthToken(hostAuthToken);
+                      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+                      appendRemoteLog(`[${ts}] [SYNC] Scheduler token synced from Host PC Settings [OK]`);
+                      playSoundEffect('actionSuccess');
+                      showInAppToast(L('🔄 호스트 설정의 보안 토큰을 스케줄러에 동기화했습니다.', '🔄 Synced security token from Host Settings.'));
+                    }}
+                    className={`px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer ${subtleBtnBg}`}
+                  >
+                    {L('🔄 호스트 토큰 가져오기', '🔄 Pull Host Token')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+                      if (masterRecoveryKey !== 'PowerRescue#2026!Admin') {
+                        playSoundEffect('warningTick');
+                        appendRemoteLog(`[${ts}] [RESCUE] Invalid Master Recovery Key rejected [ERR]`);
+                        showInAppToast(L('❌ 마스터 비상 복구 키가 올바르지 않습니다.', '❌ Invalid Master Recovery Key.'));
+                        return;
+                      }
+                      const nextToken = schedulerAuthToken.trim() || 'CisnetMasterToken2026';
+                      setHostAuthToken(nextToken);
+                      setSchedulerAuthToken(nextToken);
+                      appendRemoteLog(`[${ts}] [RESCUE] Emergency Token Reset applied to Host PC (${nextToken}) [OK]`);
+                      playSoundEffect('actionSuccess');
+                      showInAppToast(L('🛡️ 마스터 복구 키 인증 성공: 호스트 PC 보안 토큰이 재설정되었습니다.', '🛡️ Emergency token reset applied to Host PC.'));
+                    }}
+                    className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold cursor-pointer"
+                  >
+                    {L('🛡️ 마스터 키로 비상 토큰 재설정', '🛡️ Emergency Reset Token')}
+                  </button>
                 </div>
               </div>
 
@@ -1851,6 +2147,14 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 onDevicesChange={setLabDevices}
                 selectedIps={selectedDeviceIPs}
                 onSelectedIpsChange={setSelectedDeviceIPs}
+                consoleLogs={remoteControlLogs}
+                onAppendConsoleLog={appendRemoteLog}
+                onClearConsoleLogs={clearRemoteLogs}
+                authToken={schedulerAuthToken}
+                masterKey={masterRecoveryKey}
+                hostControl={effectiveHostControl}
+                onOpenDeviceController={() => setActiveApp('devices')}
+                onOpenMainController={() => setActiveApp('main')}
                 onToast={(msg) => showInAppToast(msg)}
                 onPlaySound={(kind) => playSoundEffect(kind)}
               />
@@ -1931,6 +2235,22 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               {/* Action Button */}
               <button
                 onClick={() => {
+                  const injectedRules: ScheduleRuleItem[] = [
+                    { id: 'shared-1', name: L('🏢 정시 퇴근 자동 종료 (공유)', '🏢 Office EOD Shutdown (Shared)'), mode: 'shutdown', time: '18:30', days: isEn ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] : ['월', '화', '수', '목', '금'], enabled: true, forceClose: true },
+                    { id: 'shared-2', name: L('🌙 야간 심야 자동 종료 (공유)', '🌙 Midnight Auto Shutdown (Shared)'), mode: 'shutdown', time: '23:30', days: [L('매일', 'Daily')], enabled: true, forceClose: true },
+                    { id: 'shared-3', name: L('🔄 월요일 아침 정기 리부팅 (공유)', '🔄 Monday Reboot (Shared)'), mode: 'restart', time: '08:30', days: [L('월', 'Mon')], enabled: true, forceClose: true },
+                  ];
+                  setRules(prev => {
+                    const existingIds = new Set(prev.map(r => r.id));
+                    const fresh = injectedRules.filter(r => !existingIds.has(r.id));
+                    return fresh.length > 0 ? [...prev, ...fresh] : prev;
+                  });
+                  const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+                  setLogs(prev => [
+                    `[${ts}] 📦 [ApplySharedSchedules] ${L('표준 공유 스케줄 3건 주입 완료', 'Injected 3 shared schedule rules')}`,
+                    ...prev.slice(0, 49),
+                  ]);
+                  setLabDevices(prev => prev.map(d => d.isSelf ? { ...d, rulesCount: d.rulesCount + 3, lastAck: 'Injected +3' } : d));
                   playSoundEffect('actionSuccess');
                   showInAppToast(
                     L(
@@ -1969,12 +2289,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <div className={`flex items-center gap-1 ${secondaryText}`}>
                 <button
                   type="button"
+                  onClick={() => setActiveApp('main')}
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${subtleBtnBg}`}
+                >
+                  {L('🎛️ 메인 컨트롤러', '🎛️ Main Controller')}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveApp('network')}
-                  className={`mr-2 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${
+                  className={`mr-1 px-2 py-0.5 rounded text-[11px] font-bold border cursor-pointer ${
                     isLight ? 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100' : 'bg-blue-500/20 text-blue-300 border-blue-500/40 hover:bg-blue-500/30'
                   }`}
                 >
-                  {L('🏫 50대 관제 그리드 열기', '🏫 Open 50-PC Grid')}
+                  {L('🏫 50대 관제 그리드', '🏫 50-PC Grid')}
                 </button>
                 <button
                   onClick={() => setIsWindowMaximized(!isWindowMaximized)}
@@ -1992,7 +2319,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               </div>
             </div>
 
-            <div className="p-4 space-y-3.5 text-xs">
+            <div className="p-4 space-y-3 text-xs">
               <div className={`border p-3 rounded flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${isLight ? 'bg-blue-50 border-blue-300' : 'bg-blue-950/30 border-blue-500/40'}`}>
                 <div>
                   <div className={`font-bold flex items-center gap-1.5 ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
@@ -2001,45 +2328,144 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   </div>
                   <div className={`text-[11px] mt-0.5 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
                     {L(
-                      '컴퓨터실 전체 등록 좌석(50대)별로 전원 종료(Shutdown), 재시작(Restart), 절전(Sleep), 화면 끄기, 알람을 즉시 실행할 수 있습니다.',
-                      'Trigger immediate Shutdown, Restart, Sleep, Screen Off, or Alarm on any individual registered PC across the lab.'
+                      '오프라인 PC는 WOL 매직 패킷으로 먼저 기상해야 하며, 호스트 PC(#01)는 포트 9988 수신 허용 및 보안 토큰 검증을 통과해야 제어됩니다.',
+                      'Offline PCs must be woken via WOL first; Host PC (#01) enforces TCP 9988 listener & security token verification.'
                     )}
                   </div>
                 </div>
-                <div className={`text-[11px] font-mono font-bold whitespace-nowrap ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                  {L('온라인', 'Online')}: {labDevices.filter(d => d.status === 'online').length} / {labDevices.length}
+                <div className="text-right space-y-0.5 whitespace-nowrap">
+                  <div className={`text-[11px] font-mono font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                    {L('온라인', 'Online')}: {labDevices.filter(d => d.status === 'online').length} / {labDevices.length}
+                  </div>
+                  <div className={`text-[10px] font-mono ${!networkReceive ? 'text-rose-400' : !hostAuthToken || schedulerAuthToken === hostAuthToken ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    {!networkReceive
+                      ? L('Host 9988 차단', 'Host 9988 Locked')
+                      : !hostAuthToken || schedulerAuthToken === hostAuthToken
+                      ? L('Token: HMAC OK', 'Token: HMAC OK')
+                      : L('Token 불일치', 'Token Mismatch')}
+                  </div>
                 </div>
               </div>
 
+              {/* Filter & Search Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={deviceFilterQuery}
+                  onChange={(e) => setDeviceFilterQuery(e.target.value)}
+                  placeholder={L('좌석 번호, IP, 호스트명 검색...', 'Search seat, IP, or hostname...')}
+                  className={`flex-1 min-w-[160px] border rounded px-2.5 py-1 text-xs ${inputFieldBg}`}
+                />
+                {(['all', 'online', 'offline', 'failed'] as const).map(st => {
+                  const count = st === 'all' ? labDevices.length : labDevices.filter(d => d.status === st).length;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setDeviceStatusFilter(st)}
+                      className={`px-2 py-1 rounded text-[11px] font-bold border cursor-pointer whitespace-nowrap ${
+                        deviceStatusFilter === st
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : subtleBtnBg
+                      }`}
+                    >
+                      {st === 'all' ? L('전체', 'All') : st === 'online' ? L('온라인', 'Online') : st === 'offline' ? L('오프라인', 'Offline') : L('실패', 'Failed')} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Individual Device Cards List */}
-              <div className="space-y-2 max-h-[52vh] overflow-y-auto pr-1">
-                {labDevices.map((pc) => {
+              <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">
+                {labDevices
+                  .filter(pc => {
+                    if (deviceStatusFilter !== 'all' && pc.status !== deviceStatusFilter) return false;
+                    const q = deviceFilterQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      pc.ip.toLowerCase().includes(q) ||
+                      pc.hostname.toLowerCase().includes(q) ||
+                      pc.seatNo.toLowerCase().includes(q) ||
+                      pc.group.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((pc) => {
                   const statusLabel =
                     pc.status === 'online'
                       ? L('온라인', 'Online')
                       : pc.status === 'offline'
                       ? L('오프라인', 'Offline')
-                      : pc.status === 'waking'
-                      ? L('기상중', 'Waking')
-                      : L('오류', 'Error');
+                      : L('오류', 'Failed');
                   const statusBadgeCls =
                     pc.status === 'online'
                       ? isLight ? 'bg-emerald-100 text-emerald-800' : 'bg-emerald-500/20 text-emerald-300'
-                      : pc.status === 'waking'
-                      ? isLight ? 'bg-amber-100 text-amber-800' : 'bg-amber-500/20 text-amber-300'
+                      : pc.status === 'failed'
+                      ? isLight ? 'bg-red-100 text-red-800' : 'bg-red-500/20 text-red-400'
                       : isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-700/60 text-slate-300';
 
+                  const wakeOfflineDevice = () => {
+                    const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+                    if (!pc.mac) {
+                      appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) MAC missing [ERR]`);
+                      showInAppToast(L('⚠️ MAC 주소가 등록되어 있지 않아 WOL을 전송할 수 없습니다.', '⚠️ Missing MAC address for WOL.'));
+                      return;
+                    }
+                    playSoundEffect('actionSuccess');
+                    appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) Magic Packet (${pc.mac}) [OK]`);
+                    setLabDevices(prev =>
+                      prev.map(d =>
+                        d.ip === pc.ip
+                          ? { ...d, status: 'online', latencyMs: 3, lastAck: 'WOL OK', lastError: undefined }
+                          : d
+                      )
+                    );
+                    showInAppToast(L(`⚡ [#${pc.seatNo} ${pc.hostname}] WOL 매직 패킷으로 기상 완료!`, `⚡ [#${pc.seatNo} ${pc.hostname}] woken via WOL!`));
+                  };
+
                   const triggerDeviceCmd = (
-                    actionKey: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'alarm',
+                    actionKey: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm',
                     koTag: string,
                     enTag: string,
                     toastMsg: string,
                     sound: 'actionSuccess' | 'timerAlarm' = 'actionSuccess'
                   ) => {
-                    playSoundEffect(sound);
                     const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-                    const msg = `[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [OK]`;
-                    setRemoteControlLogs(prev => [msg, ...prev.slice(0, 49)]);
+
+                    if (pc.status === 'offline') {
+                      playSoundEffect('warningTick');
+                      const errText = L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)');
+                      appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [ERR: ${errText}]`);
+                      setLabDevices(prev =>
+                        prev.map(d =>
+                          d.ip === pc.ip ? { ...d, status: 'failed' as LabDeviceStatus, lastError: errText } : d
+                        )
+                      );
+                      showInAppToast(L(`⚠️ [#${pc.seatNo} ${pc.hostname}] 오프라인 상태입니다. 먼저 ⚡ WOL 기상을 실행하세요.`, `⚠️ [#${pc.seatNo}] is offline. Wake via WOL first.`));
+                      return;
+                    }
+
+                    if (pc.isSelf) {
+                      const hostRes = effectiveHostControl.onExecuteHostCommand({
+                        kind: 'power',
+                        cmd: actionKey,
+                        authToken: schedulerAuthToken,
+                        masterKey: masterRecoveryKey,
+                      });
+                      if (!hostRes.ok) {
+                        playSoundEffect('warningTick');
+                        appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [ERR: ${hostRes.message}]`);
+                        setLabDevices(prev =>
+                          prev.map(d =>
+                            d.ip === pc.ip ? { ...d, status: 'failed' as LabDeviceStatus, lastError: hostRes.message } : d
+                          )
+                        );
+                        showInAppToast(`🔒 ${hostRes.message}`);
+                        return;
+                      }
+                    }
+
+                    playSoundEffect(sound);
+                    appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [OK]`);
                     setLabDevices(prev =>
                       prev.map(d =>
                         d.ip === pc.ip
@@ -2047,6 +2473,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                               ...d,
                               status: actionKey === 'shutdown' || actionKey === 'sleep' ? 'offline' : 'online',
                               lastAck: `${enTag} ACK`,
+                              lastError: undefined,
                             }
                           : d
                       )
@@ -2075,6 +2502,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${statusBadgeCls}`}>
                               {statusLabel}
                             </span>
+                            {pc.timerRunning && (pc.remainingSeconds || 0) > 0 && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold bg-blue-500/20 text-blue-400">
+                                ⏳ {Math.floor((pc.remainingSeconds || 0) / 60)}m
+                              </span>
+                            )}
                             {pc.rulesCount > 0 && (
                               <span className={`text-[10px] font-mono ${secondaryText}`}>
                                 ({pc.rulesCount} {L('규칙', 'rules')})
@@ -2084,11 +2516,26 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                           <div className={`text-[10.5px] font-mono mt-0.5 truncate ${secondaryText}`}>
                             {pc.ip} · MAC {pc.mac} · {pc.group}
                           </div>
+                          {pc.lastError && (
+                            <div className="text-[10px] text-rose-400 font-semibold truncate">
+                              ⚠ {pc.lastError}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      {/* Individual Control Action Buttons ('Shutdown', 'Restart', 'Sleep', 'Screen Off', 'Alarm') */}
+                      {/* Individual Control Action Buttons ('WOL', 'Shutdown', 'Restart', 'Sleep', 'Screen Off', 'Logout', 'Alarm') */}
                       <div className="flex items-center gap-1 w-full sm:w-auto justify-end flex-wrap shrink-0">
+                        {pc.status !== 'online' && (
+                          <button
+                            onClick={wakeOfflineDevice}
+                            className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] shadow flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                            title={L('WOL 매직 패킷으로 이 PC 켜기', 'Wake this PC via WOL magic packet')}
+                          >
+                            <Zap className="w-3 h-3" />
+                            <span>{L('WOL 기상', 'WOL Wake')}</span>
+                          </button>
+                        )}
                         <button
                           onClick={() =>
                             triggerDeviceCmd(
@@ -2152,6 +2599,21 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                         <button
                           onClick={() =>
                             triggerDeviceCmd(
+                              'logout',
+                              '로그아웃',
+                              'Logout',
+                              L(`🚪 [#${pc.seatNo} ${pc.hostname}] PC 세션을 로그아웃했습니다.`, `🚪 Sign-out sent to [#${pc.seatNo} ${pc.hostname}].`)
+                            )
+                          }
+                          className="px-2 py-1 bg-cyan-700 hover:bg-cyan-600 text-white rounded font-bold text-[11px] shadow flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                          title={L('이 PC 사용자 계정 로그아웃', 'Sign out active user session')}
+                        >
+                          <LogOut className="w-3 h-3" />
+                          <span>{L('로그아웃', 'Logout')}</span>
+                        </button>
+                        <button
+                          onClick={() =>
+                            triggerDeviceCmd(
                               'alarm',
                               '비상 알람',
                               'Alarm',
@@ -2176,9 +2638,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 <div className={`font-bold flex items-center justify-between pb-1 border-b ${subtleDivider} ${secondaryText}`}>
                   <span>{L('📋 개별 디바이스 원격 제어 실시간 실행 콘솔', '📋 Per-Device Remote Execution Console')}</span>
                   <button
-                    onClick={() => setRemoteControlLogs([
-                      `[${new Date().toLocaleTimeString()}] ${L('콘솔 로그가 초기화되었습니다.', 'Console logs cleared.')}`
-                    ])}
+                    onClick={clearRemoteLogs}
                     className={`cursor-pointer ${isLight ? 'text-slate-600 hover:text-slate-900' : 'text-slate-400 hover:text-slate-200'}`}
                   >
                     {L('지우기', 'Clear')}
@@ -2314,8 +2774,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 <div className="flex items-center gap-2 pt-1">
                   <span className={secondaryText}>{L('네트워크 보안 토큰:', 'Security Auth Token:')}</span>
                   <input
-                    type="password"
-                    defaultValue="MySecretToken#123"
+                    type="text"
+                    value={hostAuthToken}
+                    onChange={(e) => setHostAuthToken(e.target.value)}
+                    placeholder={L('비워두면 토큰 없이 수신', 'Empty = Open Access')}
                     className={`border px-2 py-1 rounded font-mono flex-1 text-xs ${inputFieldBg}`}
                   />
                 </div>

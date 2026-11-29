@@ -18,8 +18,10 @@ import {
   Square,
   Upload,
   Zap,
+  Cpu,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { LabDevice, LabDeviceStatus, LabScheduleProfile, ThemeType } from '../types';
+import { HostControlBridge, LabDevice, LabDeviceStatus, LabScheduleProfile, ThemeType } from '../types';
 import { AppLang } from '../utils/i18n';
 
 export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
@@ -297,6 +299,14 @@ export interface LabNetworkFleetPanelProps {
   onDevicesChange?: React.Dispatch<React.SetStateAction<LabDevice[]>>;
   selectedIps?: string[];
   onSelectedIpsChange?: React.Dispatch<React.SetStateAction<string[]>>;
+  consoleLogs?: string[];
+  onAppendConsoleLog?: (line: string) => void;
+  onClearConsoleLogs?: () => void;
+  authToken?: string;
+  masterKey?: string;
+  hostControl?: HostControlBridge;
+  onOpenDeviceController?: () => void;
+  onOpenMainController?: () => void;
   onToast?: (msg: string, type?: 'success' | 'info' | 'error') => void;
   onPlaySound?: (kind: 'buttonClick' | 'actionSuccess' | 'timerAlarm') => void;
   onTargetIpsSync?: (ipsJoined: string) => void;
@@ -309,6 +319,14 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   onDevicesChange,
   selectedIps: controlledSelectedIps,
   onSelectedIpsChange,
+  consoleLogs: controlledConsoleLogs,
+  onAppendConsoleLog,
+  onClearConsoleLogs,
+  authToken = '',
+  masterKey = '',
+  hostControl,
+  onOpenDeviceController,
+  onOpenMainController,
   onToast,
   onPlaySound,
   onTargetIpsSync,
@@ -351,12 +369,13 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   const [sortBy, setSortBy] = useState<'seatNo' | 'ip' | 'status' | 'rulesCount'>('seatNo');
   const [sortDesc, setSortDesc] = useState(false);
 
-  // Live Console Logs
-  const [consoleLogs, setConsoleLogs] = useState<string[]>(() => [
+  // Live Console Logs (uses lifted logs when provided)
+  const [internalConsoleLogs, setInternalConsoleLogs] = useState<string[]>(() => [
     isEn
       ? `[${new Date().toLocaleTimeString('en-US')}] Lab Control Tower ready (50-PC seat map · Parallel worker · Staggered WOL).`
       : `[${new Date().toLocaleTimeString('ko-KR')}] 50대 컴퓨터실 통합 관제 타워 준비 완료 (병렬 전송 · 좌석 그리드 · 순차 WOL 지원).`,
   ]);
+  const consoleLogs = controlledConsoleLogs ?? internalConsoleLogs;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -368,7 +387,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       setDevices(prev => {
         let changed = false;
         const next = prev.map(d => {
-          if (d.timerRunning && d.remainingSeconds && d.remainingSeconds > 0) {
+          // Host PC (isSelf) timer is synchronized directly from Main Controller
+          if (!d.isSelf && d.timerRunning && !d.timerPaused && d.remainingSeconds && d.remainingSeconds > 0) {
             changed = true;
             const nextRem = d.remainingSeconds - 1;
             return { ...d, remainingSeconds: nextRem, timerRunning: nextRem > 0 };
@@ -396,8 +416,12 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   }, [selectedIps, onTargetIpsSync]);
 
   const appendLog = (line: string) => {
+    if (onAppendConsoleLog) {
+      onAppendConsoleLog(line);
+      return;
+    }
     const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR', { hour12: false });
-    setConsoleLogs(prev => [`[${ts}] ${line}`, ...prev.slice(0, 49)]);
+    setInternalConsoleLogs(prev => [`[${ts}] ${line}`, ...prev.slice(0, 49)]);
   };
 
   const groups = useMemo(() => {
@@ -465,16 +489,43 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       await new Promise(res => setTimeout(res, 110));
 
       const waveSucceeded: string[] = [];
-      const waveFailed: string[] = [];
+      const waveFailed: Record<string, string> = {};
 
       wave.forEach(ip => {
         const dev = devices.find(d => d.ip === ip);
-        // On initial dispatch, offline hosts fail TCP reachability; on Retry Failed, give a realistic recovery chance or recover if forced online
-        const shouldFail = !opts.isRetry ? dev?.status === 'offline' : false;
+        if (dev?.isSelf && hostControl) {
+          if (dev.status === 'offline' && opts.kind !== 'poll') {
+            fail += 1;
+            waveFailed[ip] = L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)');
+            newFailed.push(ip);
+            done += 1;
+            return;
+          }
+          const res = hostControl.onExecuteHostCommand({
+            kind: opts.kind,
+            cmd: opts.cmd,
+            authToken,
+            masterKey,
+            rulesAdded: opts.rulesAdded,
+          });
+          done += 1;
+          if (!res.ok) {
+            fail += 1;
+            waveFailed[ip] = res.message;
+            newFailed.push(ip);
+          } else {
+            ok += 1;
+            waveSucceeded.push(ip);
+          }
+          return;
+        }
+
+        // On initial dispatch, offline hosts fail TCP reachability; on Retry Failed, non-host failed seats can recover if woken
+        const shouldFail = !opts.isRetry ? dev?.status === 'offline' : dev?.status === 'offline';
         done += 1;
         if (shouldFail) {
           fail += 1;
-          waveFailed.push(ip);
+          waveFailed[ip] = L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)');
           newFailed.push(ip);
         } else {
           ok += 1;
@@ -484,12 +535,12 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
 
       setDevices(prev =>
         prev.map(d => {
-          if (waveFailed.includes(d.ip)) {
+          if (waveFailed[d.ip]) {
             return {
               ...d,
               status: 'failed',
-              lastError: L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)'),
-              lastAck: 'ERR Timeout',
+              lastError: waveFailed[d.ip],
+              lastAck: 'ERR',
             };
           }
           if (waveSucceeded.includes(d.ip)) {
@@ -499,14 +550,15 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 : opts.kind === 'clear'
                 ? 0
                 : d.rulesCount;
+            const powersOff = opts.kind === 'power' && (opts.cmd === 'shutdown' || opts.cmd === 'sleep');
             return {
               ...d,
-              status: 'online',
+              status: powersOff ? 'offline' : 'online',
               rulesCount: nextRules,
-              latencyMs: d.latencyMs || 3,
+              latencyMs: powersOff ? undefined : d.latencyMs || 3,
               lastError: undefined,
               lastAck: `${label} OK`,
-              ...(opts.cmd === 'sleep' ? { activeMode: 'sleep' } : {}),
+              ...(powersOff ? { timerRunning: false, remainingSeconds: 0, activeMode: opts.cmd } : {}),
             };
           }
           return d;
@@ -761,6 +813,28 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>{L('CSV 저장', 'CSV Export')}</span>
             </button>
+            {onOpenDeviceController && (
+              <button
+                type="button"
+                onClick={onOpenDeviceController}
+                className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                title={L('DeviceController.exe 개별 제어 창으로 전환', 'Open DeviceController.exe per-PC panel')}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>{L('개별 제어(DeviceController)', 'DeviceController')}</span>
+              </button>
+            )}
+            {onOpenMainController && (
+              <button
+                type="button"
+                onClick={onOpenMainController}
+                className={`px-2.5 py-1.5 rounded border font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+                title={L('메인 컨트롤러(PowerController)로 전환', 'Open Main PowerController')}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" />
+                <span>{L('메인 컨트롤러', 'Main Controller')}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1058,7 +1132,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                   </div>
                   <div className={`text-[9px] font-mono tabular-nums truncate ${subText}`}>
                     {pc.timerRunning && pc.remainingSeconds
-                      ? `⏱ ${formatTimerShort(pc.remainingSeconds)}`
+                      ? `${pc.timerPaused ? '⏸' : '⏱'} ${formatTimerShort(pc.remainingSeconds)}`
                       : `R:${pc.rulesCount} · ${pc.latencyMs ? `${pc.latencyMs}ms` : '-'}`}
                   </div>
                 </button>
@@ -1289,7 +1363,13 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           <span>{L('📋 50대 병렬 전송 · TCP 9988 ACK 실시간 콘솔', '📋 Parallel Dispatch · TCP 9988 ACK Console')}</span>
           <button
             type="button"
-            onClick={() => setConsoleLogs([])}
+            onClick={() => {
+              if (onClearConsoleLogs) {
+                onClearConsoleLogs();
+              } else {
+                setInternalConsoleLogs([]);
+              }
+            }}
             className="hover:underline cursor-pointer"
           >
             {L('비우기', 'Clear')}

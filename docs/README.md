@@ -17,6 +17,7 @@
 | **순수 창작 DLL 명세서 (DLL Specification)** | [`dll_specification.md`](./dll_specification.md) | 12대 순수 창작 DLL C ABI 인터페이스, `PowerExecNative` 및 파이썬 바인딩 명세 |
 | **순수 창작 DLL 아키텍처 (DLL Architecture)** | [`pure_custom_dll_architecture.md`](./pure_custom_dll_architecture.md) | 12대 순수 창작 네이티브 C/C++ DLL 아키텍처, 동작 원리, 전수 감사 수정 및 컴파일 매트릭스 |
 | **보안 가이드라인 (Security Guidelines)** | [`security_guidelines.md`](./security_guidelines.md) | 네트워크 통신 아키텍처, 취약점 대응 이력, 사내망 운영 보안 지침 및 토큰 복구 절차 |
+| **네트워크 스케줄러 프로토콜 명세 (AI-Ready)** | [`network_scheduler_protocol.md`](./network_scheduler_protocol.md) | TCP 9988·UDP 9986/9985·WOL 포트 규격, 와이어 프레이밍, HMAC-SHA256 서명, JSON 스키마 및 Python/TS 참조 구현 |
 | **작업 로그 및 로드맵 (WorkLog)** | [`WorkLog.md`](./WorkLog.md) | 일자별 개발 기록, 최적화 작업 내역 및 로드맵 완수 기록 |
 | **데스크톱 문제 해결 가이드** | [`desktop_troubleshooting_guide.md`](./desktop_troubleshooting_guide.md) | 데스크톱 앱 변경사항 미반영 원인 분석, APPDATA 저장소 분리, `build.bat` 컴파일 절차 |
 | **강제 종료 가이드 (Force Close Guide)** | [`force_close_guide.md`](./force_close_guide.md) | 실행 중인 프로그램 강제 종료 플래그(`/f`) 동작 원리, 기본 활성화 정책 및 안전 수칙 |

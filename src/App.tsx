@@ -47,7 +47,17 @@ import {
   BatteryLow,
   Zap
 } from 'lucide-react';
-import { PowerMode, TimerState, ThemeType, SoundTheme, ExplorerFolder, LabDevice, APP_VERSION } from './types';
+import {
+  PowerMode,
+  TimerState,
+  ThemeType,
+  SoundTheme,
+  ExplorerFolder,
+  LabDevice,
+  HostControlBridge,
+  HostControlCommand,
+  APP_VERSION,
+} from './types';
 import { soundEngine, SOUND_THEMES } from './utils/soundEngine';
 import CommandCopier from './components/CommandCopier';
 import FavoritesManager from './components/FavoritesManager';
@@ -56,7 +66,7 @@ import PackagerGuide from './components/PackagerGuide';
 import AdvancedScheduler from './components/AdvancedScheduler';
 import CompactWidget, { CompactWidgetDesign } from './components/CompactWidget';
 import StartupTodayTasksModal from './components/StartupTodayTasksModal';
-import DesktopAppView from './components/DesktopAppView';
+import DesktopAppView, { DesktopWindowType } from './components/DesktopAppView';
 import { LabNetworkFleetPanel, generate50LabPreset } from './components/LabNetworkFleetPanel';
 import { GitHubUpdateBanner } from './components/GitHubUpdateBanner';
 import BatteryHistoryChart from './components/BatteryHistoryChart';
@@ -89,6 +99,8 @@ interface DraftSettingsState {
   forceCloseEnabled: boolean;
   idleLockEnabled: boolean;
   idleLockMinutes: number;
+  networkReceiveEnabled: boolean;
+  hostAuthToken: string;
 }
 
 export default function App() {
@@ -432,8 +444,51 @@ export default function App() {
   const [historyIndex, setHistoryIndex] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentTimeText, setCurrentTimeText] = useState<string>('');
+  const [desktopActiveWindow, setDesktopActiveWindow] = useState<DesktopWindowType>('main');
   const [labDevices, setLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
   const [selectedLabIps, setSelectedLabIps] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
+
+  // Unified Remote Network Security & Console State (shared across Main Controller, Network Scheduler, DeviceController)
+  const [networkReceiveEnabled, setNetworkReceiveEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('power_network_receive_enabled');
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [hostAuthToken, setHostAuthToken] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('power_host_auth_token');
+      return saved !== null ? saved : 'CisnetMasterToken2026';
+    } catch {
+      return 'CisnetMasterToken2026';
+    }
+  });
+  const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('power_scheduler_auth_token');
+      return saved !== null ? saved : 'CisnetMasterToken2026';
+    } catch {
+      return 'CisnetMasterToken2026';
+    }
+  });
+  const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('PowerRescue#2026!Admin');
+  const [remoteControlLogs, setRemoteControlLogs] = useState<string[]>(() => [
+    initialLang === 'en'
+      ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (TCP 9988 / UDP 9986 linked)`
+      : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine] 원격 제어판 초기화 완료 (TCP 9988 / UDP 9986 연동 대기 중)`
+  ]);
+
+  const appendRemoteControlLog = (line: string) => {
+    setRemoteControlLogs(prev => [line, ...prev.slice(0, 59)]);
+  };
+
+  const clearRemoteControlLogs = () => {
+    setRemoteControlLogs([
+      `[${new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR')}] ${lang === 'en' ? 'Console logs cleared.' : '콘솔 로그가 초기화되었습니다.'}`
+    ]);
+  };
 
   // Core Timer logic
   const [powerMode, setPowerMode] = useState<PowerMode>('shutdown');
@@ -466,6 +521,148 @@ export default function App() {
 
   const triggerNotification = (message: string, type: 'info' | 'error' | 'success' = 'info') => {
     setNotification({ message, type });
+  };
+
+  // Live Seat #01 (Host PC) Telemetry Sync from Web Main Controller
+  useEffect(() => {
+    if (viewMode !== 'web') return;
+    const isRunningOrPaused = timerState === 'running' || timerState === 'paused';
+    setLabDevices(prev =>
+      prev.map(d =>
+        d.isSelf
+          ? {
+              ...d,
+              timerRunning: isRunningOrPaused,
+              timerPaused: timerState === 'paused',
+              remainingSeconds: isRunningOrPaused ? secondsRemaining : 0,
+              activeMode: isRunningOrPaused ? powerMode : undefined,
+            }
+          : d
+      )
+    );
+  }, [viewMode, timerState, secondsRemaining, powerMode]);
+
+  const handleNetworkReceiveChange = (enabled: boolean) => {
+    setNetworkReceiveEnabled(enabled);
+    try {
+      localStorage.setItem('power_network_receive_enabled', String(enabled));
+    } catch {}
+    addLog(
+      lang === 'en'
+        ? `Remote command receiver (TCP 9988) ${enabled ? 'enabled' : 'disabled'}.`
+        : `원격 명령 수신 서버 (TCP 9988) ${enabled ? '활성화됨' : '비활성화됨'}.`
+    );
+  };
+
+  const handleHostAuthTokenChange = (token: string) => {
+    setHostAuthToken(token);
+    try {
+      localStorage.setItem('power_host_auth_token', token);
+    } catch {}
+  };
+
+  const handleSchedulerAuthTokenChange = (token: string) => {
+    setSchedulerAuthToken(token);
+    try {
+      localStorage.setItem('power_scheduler_auth_token', token);
+    } catch {}
+  };
+
+  const handleExecuteHostCommand = (command: HostControlCommand): { ok: boolean; message: string } => {
+    if (command.kind !== 'poll' && !networkReceiveEnabled) {
+      const msg = lang === 'en'
+        ? 'Host TCP 9988 receiver is disabled (locked)'
+        : '호스트 TCP 9988 원격 수신이 비활성화되어 거부됨';
+      addLog(`🚫 [TCP 9988] ${msg}`);
+      return { ok: false, message: msg };
+    }
+
+    const tokenMatches =
+      !hostAuthToken ||
+      command.authToken === hostAuthToken ||
+      (command.masterKey && command.masterKey === masterRecoveryKey);
+
+    if (command.kind !== 'poll' && !tokenMatches) {
+      const msg = lang === 'en'
+        ? 'HMAC / Auth token mismatch rejected by Host PC'
+        : '보안 인증 토큰 불일치로 호스트 PC에서 거부됨';
+      addLog(`🔒 [TCP 9988] ${msg}`);
+      return { ok: false, message: msg };
+    }
+
+    if (command.kind === 'poll') {
+      return {
+        ok: true,
+        message: networkReceiveEnabled
+          ? (lang === 'en' ? 'Host telemetry synced (9988 ON)' : '호스트 텔레메트리 동기화 (9988 ON)')
+          : (lang === 'en' ? 'Host telemetry synced (9988 OFF)' : '호스트 텔레메트리 동기화 (9988 OFF)'),
+      };
+    }
+
+    if (command.kind === 'profile') {
+      const added = command.rulesAdded ?? 1;
+      if (soundEnabled) soundEngine.play(soundTheme, 'actionSuccess');
+      const msg = lang === 'en'
+        ? `Remote profile synced (+${added} rules merged on Host PC)`
+        : `원격 스케줄 프로필 수신 (+${added}개 규칙 호스트 PC 반영)`;
+      addLog(`📡 [TCP 9988] ${msg}`);
+      return { ok: true, message: msg };
+    }
+
+    if (command.kind === 'clear') {
+      if (soundEnabled) soundEngine.play(soundTheme, 'buttonClick');
+      const msg = lang === 'en'
+        ? 'Remote rules cleared on Host PC'
+        : '호스트 PC 원격 스케줄 규칙 초기화 완료';
+      addLog(`🧹 [TCP 9988] ${msg}`);
+      return { ok: true, message: msg };
+    }
+
+    // Immediate power command on Host PC
+    const rawCmd = (command.cmd || 'alarm').toLowerCase();
+    const mappedMode: PowerMode =
+      rawCmd === 'reboot' || rawCmd === 'restart'
+        ? 'restart'
+        : rawCmd === 'sleep'
+        ? 'sleep'
+        : rawCmd === 'screenoff'
+        ? 'screenoff'
+        : rawCmd === 'logout'
+        ? 'logout'
+        : rawCmd === 'shutdown'
+        ? 'shutdown'
+        : 'alarm';
+
+    if (rawCmd === 'lock') {
+      setIsDesktopLocked(true);
+      if (soundEnabled) soundEngine.play(soundTheme, 'warningTick');
+      const msg = lang === 'en' ? 'Remote session lock executed on Host PC' : '호스트 PC 원격 화면 잠금 실행됨';
+      addLog(`🔒 [TCP 9988] ${msg}`);
+      return { ok: true, message: msg };
+    }
+
+    setPowerMode(mappedMode);
+    if (mappedMode === 'alarm') {
+      if (soundEnabled) soundEngine.play(soundTheme, 'timerAlarm');
+      const msg = lang === 'en' ? 'Remote emergency alarm sounded on Host PC' : '호스트 PC 원격 비상 알람 경보 울림';
+      addLog(`🚨 [TCP 9988] ${msg}`);
+      return { ok: true, message: msg };
+    }
+
+    setTimerState('idle');
+    if (soundEnabled) soundEngine.play(soundTheme, 'actionSuccess');
+    const msg = lang === 'en'
+      ? `Remote command [${mappedMode}] ACK received by Host PC`
+      : `호스트 PC 원격 명령 [${getPowerModeKorean(mappedMode)}] 수신 및 실행 ACK`;
+    addLog(`📡 [TCP 9988] ${msg}`);
+    return { ok: true, message: msg };
+  };
+
+  const hostControlBridge: HostControlBridge = {
+    networkReceiveEnabled,
+    hostAuthToken,
+    masterRecoveryKey,
+    onExecuteHostCommand: handleExecuteHostCommand,
   };
 
   // Real-time System Telemetry from Backend API
@@ -967,7 +1164,9 @@ export default function App() {
       timerFontSize,
       forceCloseEnabled,
       idleLockEnabled,
-      idleLockMinutes
+      idleLockMinutes,
+      networkReceiveEnabled,
+      hostAuthToken
     });
     setIsSettingsOpen(true);
   };
@@ -1062,6 +1261,12 @@ export default function App() {
     if (draftSettings.idleLockMinutes !== idleLockMinutes) {
       setIdleLockMinutes(draftSettings.idleLockMinutes);
       localStorage.setItem('power_idle_lock_minutes', draftSettings.idleLockMinutes.toString());
+    }
+    if (draftSettings.networkReceiveEnabled !== networkReceiveEnabled) {
+      handleNetworkReceiveChange(draftSettings.networkReceiveEnabled);
+    }
+    if (draftSettings.hostAuthToken !== hostAuthToken) {
+      handleHostAuthTokenChange(draftSettings.hostAuthToken);
     }
 
     addLog(lang === 'en' ? 'Settings preferences applied and saved successfully.' : '환경 설정이 성공적으로 저장 및 적용되었습니다.');
@@ -1745,6 +1950,24 @@ export default function App() {
           onLangChange={handleLangChange}
           langSource={langSource}
           onResetLangAuto={handleResetLangAuto}
+          activeApp={desktopActiveWindow}
+          onActiveAppChange={setDesktopActiveWindow}
+          labDevices={labDevices}
+          onLabDevicesChange={setLabDevices}
+          selectedIps={selectedLabIps}
+          onSelectedIpsChange={setSelectedLabIps}
+          remoteControlLogs={remoteControlLogs}
+          onAppendRemoteLog={appendRemoteControlLog}
+          onClearRemoteLogs={clearRemoteControlLogs}
+          networkReceive={networkReceiveEnabled}
+          onNetworkReceiveChange={handleNetworkReceiveChange}
+          hostAuthToken={hostAuthToken}
+          onHostAuthTokenChange={handleHostAuthTokenChange}
+          schedulerAuthToken={schedulerAuthToken}
+          onSchedulerAuthTokenChange={handleSchedulerAuthTokenChange}
+          masterRecoveryKey={masterRecoveryKey}
+          onMasterRecoveryKeyChange={setMasterRecoveryKey}
+          hostControl={hostControlBridge}
         />
 
         {/* License Modal Portal */}
@@ -2835,6 +3058,17 @@ Copyright (c) 2026 AhBiYout
                   onDevicesChange={setLabDevices}
                   selectedIps={selectedLabIps}
                   onSelectedIpsChange={setSelectedLabIps}
+                  consoleLogs={remoteControlLogs}
+                  onAppendConsoleLog={appendRemoteControlLog}
+                  onClearConsoleLogs={clearRemoteControlLogs}
+                  authToken={schedulerAuthToken}
+                  masterKey={masterRecoveryKey}
+                  hostControl={hostControlBridge}
+                  onOpenDeviceController={() => {
+                    setDesktopActiveWindow('devices');
+                    setViewMode('desktop');
+                  }}
+                  onOpenMainController={() => setActiveFolder('timer')}
                   onToast={(msg, type) => triggerNotification(msg, type || 'info')}
                   onPlaySound={(kind) => {
                     if (soundFeedbackEnabled || kind !== 'buttonClick') {
@@ -3757,6 +3991,34 @@ Copyright (c) 2026 AhBiYout
                       <option value="15">15{lang === 'en' ? ' minutes' : '분'}</option>
                       <option value="30">30{lang === 'en' ? ' minutes' : '분'}</option>
                     </select>
+                  </div>
+                </div>
+
+                {/* 8. Network Remote Security (TCP 9988 & Host Auth Token) */}
+                <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13.5px] font-bold text-cyan-400 flex items-center gap-1">📡 {lang === 'en' ? 'Network Remote Security (TCP 9988)' : '네트워크 원격 제어 보안 (TCP 9988)'}</span>
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={draftSettings.networkReceiveEnabled}
+                        onChange={(e) => setDraftSettings({ ...draftSettings, networkReceiveEnabled: e.target.checked })}
+                        className="sr-only peer"
+                      />
+                      <div className="relative w-7 h-4 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-cyan-600"></div>
+                    </label>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[12px] text-gray-400">
+                      {lang === 'en' ? 'Host Security Auth Token (ScheduleCrypto HMAC)' : '호스트 보안 인증 토큰 (ScheduleCrypto HMAC 검증용)'}
+                    </span>
+                    <input
+                      type="text"
+                      value={draftSettings.hostAuthToken}
+                      onChange={(e) => setDraftSettings({ ...draftSettings, hostAuthToken: e.target.value })}
+                      placeholder={lang === 'en' ? 'Empty = Open Access' : '비워두면 토큰 없이 개방'}
+                      className="w-full bg-gray-800 text-gray-200 text-xs font-mono rounded px-2.5 py-1.5 border border-gray-700 focus:outline-none focus:border-cyan-500"
+                    />
                   </div>
                 </div>
               </div>

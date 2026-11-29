@@ -171,13 +171,15 @@ DISPATCHER_API int NativeSendRuleCommandWithAck(
 
     int ackBytes = 0;
     if (out_ack_buf && max_ack_len > 1) {
-        int recvd = recv(s, out_ack_buf, max_ack_len - 1, 0);
-        if (recvd > 0) {
-            out_ack_buf[recvd] = '\0';
-            ackBytes = recvd;
-        } else {
-            out_ack_buf[0] = '\0';
+        while (ackBytes < max_ack_len - 1) {
+            int recvd = recv(s, out_ack_buf + ackBytes, (max_ack_len - 1) - ackBytes, 0);
+            if (recvd > 0) {
+                ackBytes += recvd;
+            } else {
+                break;
+            }
         }
+        out_ack_buf[ackBytes] = '\0';
     }
 
     closesocket(s);
