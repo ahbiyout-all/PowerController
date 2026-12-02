@@ -537,7 +537,8 @@ std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
 std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_ui_url) {
     if (configured_ui_url.rfind("http://", 0) == 0 ||
         configured_ui_url.rfind("https://", 0) == 0 ||
-        configured_ui_url.rfind("file://", 0) == 0) {
+        configured_ui_url.rfind("file://", 0) == 0 ||
+        configured_ui_url.rfind("data:", 0) == 0) {
         return configured_ui_url;
     }
 
@@ -556,6 +557,10 @@ std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_
         base_dir / cfg_path,
         base_dir / "dist" / "index.html",
         base_dir / "index.html",
+        base_dir / ".." / "dist" / "index.html",
+        base_dir / ".." / ".." / "dist" / "index.html",
+        std::filesystem::current_path(ec) / "dist" / "index.html",
+        std::filesystem::current_path(ec) / "index.html",
         cfg_path,
         std::filesystem::path("index.html"),
     };
@@ -565,8 +570,15 @@ std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_
             break;
         }
     }
-    if (candidate.empty()) {
-        candidate = cfg_path;
+    if (candidate.empty() || !std::filesystem::exists(candidate, ec)) {
+        return "data:text/html;charset=utf-8,"
+               "<html><body style=\"background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center;\">"
+               "<div style=\"background:#1e293b;padding:32px;border-radius:12px;box-shadow:0 10px 25px rgba(0,0,0,0.5);max-width:500px;\">"
+               "<h2 style=\"color:#38bdf8;margin-top:0;\">PowerController v3.0 UI Asset Missing</h2>"
+               "<p style=\"color:#94a3b8;font-size:14px;line-height:1.5;\">Could not locate <b>dist/index.html</b> next to <code>PowerController.exe</code>.</p>"
+               "<p style=\"color:#cbd5e1;font-size:13px;background:#0f172a;padding:12px;border-radius:8px;margin:16px 0;\">Please ensure the <code>dist/</code> folder is located in the same directory as the executable, or run <code>npm run build</code>.</p>"
+               "<p style=\"color:#64748b;font-size:12px;margin:0;\">Executable Directory: " + exe_dir + "</p>"
+               "</div></body></html>";
     }
 
     std::filesystem::path abs_path = std::filesystem::weakly_canonical(candidate, ec);
