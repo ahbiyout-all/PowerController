@@ -312,7 +312,7 @@ public:
                 wv3->Release();
             }
 
-            std::string nav_uri = state_->target_uri;
+            std::string nav_uri = toUtf8(state_->target_uri.c_str());
             if (nav_uri.rfind("file://", 0) == 0) {
                 size_t idx = nav_uri.find("dist/");
                 if (idx != std::string::npos) {
