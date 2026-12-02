@@ -55,6 +55,8 @@ jobs:
           nuget install Microsoft.Web.WebView2 -OutputDirectory cpp/third_party/_wv2_pkg -ExcludeVersion
           cp -r cpp/third_party/_wv2_pkg/Microsoft.Web.WebView2/* cpp/third_party/webview2/
           rm -rf cpp/third_party/_wv2_pkg
+          test -f cpp/third_party/webview2/build/native/include/WebView2.h
+          test -f cpp/third_party/webview2/build/native/x64/WebView2Loader.dll
 
       - name: Build Web Application
         shell: bash
@@ -69,18 +71,22 @@ jobs:
       - name: Gather Clean Release Assets (Installer ONLY)
         shell: bash
         run: |
+          set -euo pipefail
+          test -s dist/PowerController.exe
+          test -s dist/PowerNetworkScheduler.exe
+          test -s dist/index.html
           mkdir -p release_assets
           # Collect ONLY official setup installer .exe
           cp -v build_output/pc/PowerController_Setup_*.exe release_assets/ 2>/dev/null || true
-          
-          # Fallback check
-          if [ -d "dist" ]; then
-            cp -v dist/PowerController_Setup_*.exe release_assets/ 2>/dev/null || true
+
+          if ! ls release_assets/PowerController_Setup_*.exe >/dev/null 2>&1; then
+            echo "[ERR] Official Setup Installer was not generated!"
+            exit 1
           fi
 
           echo "================================================================"
-          echo "Release Assets ready for upload (Official Installer ONLY):"
-          ls -lh release_assets/
+          echo "Verified Staged Binaries & Release Assets:"
+          ls -lh dist/PowerController.exe dist/PowerNetworkScheduler.exe dist/index.html release_assets/
           echo "================================================================"
 
       - name: Determine Dynamic Version Tag

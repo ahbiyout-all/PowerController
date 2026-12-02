@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   const port = parseInt(env.VITE_PORT || env.PORT || '3000', 10);
 
   return {
+    base: './',
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

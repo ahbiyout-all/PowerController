@@ -9,9 +9,15 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
@@ -50,6 +56,14 @@ std::string toUtf8(const wchar_t* wide) {
     WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), n, nullptr, nullptr);
     return out;
 }
+
+std::filesystem::path fsPathFromUtf8(const std::string& utf8) {
+    return std::filesystem::path(toWide(utf8));
+}
+
+std::string fsPathToUtf8(const std::filesystem::path& p) {
+    return toUtf8(p.c_str());
+}
 #endif
 }  // namespace
 
@@ -74,7 +88,7 @@ void NativeHardwareSuite::loadAvailableDlls() {
     auto tryLoad = [this, &exe_dir](const wchar_t* name, void*& slot) {
         HMODULE mod = nullptr;
         if (!exe_dir.empty()) {
-            std::filesystem::path full = std::filesystem::path(exe_dir) / std::filesystem::path(name);
+            std::filesystem::path full = fsPathFromUtf8(exe_dir) / std::filesystem::path(name);
             mod = LoadLibraryW(full.c_str());
         }
         if (!mod) {
@@ -492,9 +506,9 @@ std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
     std::error_code ec;
     std::string exe_dir = executableDirectory();
     if (!exe_dir.empty()) {
-        std::filesystem::path portable = std::filesystem::path(exe_dir) / filename;
+        std::filesystem::path portable = fsPathFromUtf8(exe_dir) / fsPathFromUtf8(filename);
         if (std::filesystem::exists(portable, ec)) {
-            return portable.string();
+            return fsPathToUtf8(portable);
         }
     }
 
@@ -502,14 +516,14 @@ std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
     DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
     std::filesystem::path base;
     if (len > 0 && len < MAX_PATH) {
-        base = std::filesystem::path(local_app) / "PowerController";
+        base = std::filesystem::path(local_app) / L"PowerController";
     } else if (!exe_dir.empty()) {
-        base = std::filesystem::path(exe_dir);
+        base = fsPathFromUtf8(exe_dir);
     } else {
         base = std::filesystem::current_path(ec);
     }
     std::filesystem::create_directories(base, ec);
-    return (base / filename).string();
+    return fsPathToUtf8(base / fsPathFromUtf8(filename));
 #else
     return filename;
 #endif
@@ -525,12 +539,19 @@ std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_
     std::error_code ec;
     std::filesystem::path candidate;
     std::string exe_dir = executableDirectory();
+#ifdef _WIN32
+    std::filesystem::path base_dir = exe_dir.empty() ? std::filesystem::path{} : fsPathFromUtf8(exe_dir);
+    std::filesystem::path cfg_path = fsPathFromUtf8(configured_ui_url);
+#else
+    std::filesystem::path base_dir = exe_dir.empty() ? std::filesystem::path{} : std::filesystem::path(exe_dir);
+    std::filesystem::path cfg_path = std::filesystem::path(configured_ui_url);
+#endif
 
     const std::vector<std::filesystem::path> probes = {
-        std::filesystem::path(exe_dir) / configured_ui_url,
-        std::filesystem::path(exe_dir) / "dist" / "index.html",
-        std::filesystem::path(exe_dir) / "index.html",
-        std::filesystem::path(configured_ui_url),
+        base_dir / cfg_path,
+        base_dir / "dist" / "index.html",
+        base_dir / "index.html",
+        cfg_path,
         std::filesystem::path("index.html"),
     };
     for (const auto& probe : probes) {
@@ -540,11 +561,17 @@ std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_
         }
     }
     if (candidate.empty()) {
-        candidate = std::filesystem::path(configured_ui_url);
+        candidate = cfg_path;
     }
 
     std::filesystem::path abs_path = std::filesystem::weakly_canonical(candidate, ec);
-    std::string p = (ec ? candidate : abs_path).generic_string();
+    const std::filesystem::path& chosen = ec ? candidate : abs_path;
+#ifdef _WIN32
+    std::string p = fsPathToUtf8(chosen);
+    std::replace(p.begin(), p.end(), '\\', '/');
+#else
+    std::string p = chosen.generic_string();
+#endif
     if (!p.empty() && p[0] != '/') {
         return "file:///" + p;
     }
@@ -934,7 +961,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     std::string exe_dir = executableDirectory();
     HMODULE wv2 = nullptr;
     if (!exe_dir.empty()) {
-        std::filesystem::path loader = std::filesystem::path(exe_dir) / "WebView2Loader.dll";
+        std::filesystem::path loader = fsPathFromUtf8(exe_dir) / L"WebView2Loader.dll";
         wv2 = LoadLibraryW(loader.c_str());
     }
     if (!wv2) {

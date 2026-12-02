@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -14,7 +15,30 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
+
+std::filesystem::path utf8RulePath(const std::string& p) {
+#ifdef _WIN32
+    if (p.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, p.c_str(), static_cast<int>(p.size()), nullptr, 0);
+    if (n > 0) {
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, p.c_str(), static_cast<int>(p.size()), w.data(), n);
+        return std::filesystem::path(w);
+    }
+#endif
+    return std::filesystem::path(p);
+}
 
 struct ClientRule {
     std::string rule_name;
@@ -33,7 +57,7 @@ struct ClientAgentState {
 };
 
 void saveRulesToFile(const ClientAgentState& state) {
-    std::ofstream out(state.rules_file, std::ios::trunc);
+    std::ofstream out(utf8RulePath(state.rules_file), std::ios::trunc);
     if (!out) return;
     out << "[\n";
     for (size_t i = 0; i < state.rules.size(); ++i) {
@@ -48,7 +72,7 @@ void saveRulesToFile(const ClientAgentState& state) {
 }
 
 void loadRulesFromFile(ClientAgentState& state) {
-    std::ifstream in(state.rules_file);
+    std::ifstream in(utf8RulePath(state.rules_file));
     if (!in) return;
     std::string line;
     while (std::getline(in, line)) {

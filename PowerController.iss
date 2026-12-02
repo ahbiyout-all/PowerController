@@ -84,19 +84,12 @@ Name: "startupicon"; Description: "{cm:CreateStartupIcon}"; GroupDescription: "{
 
 [Files]
 ; -------------------------------------------------------------------------------
-; 1. Unpacked Multi-File distribution (PyInstaller --onedir 폴더 풀림 개별 파일 및 내부 디렉터리 트리 일체)
+; 1. Commercial v3.0 C++20 Win32 + WebView2 Binaries (필수 바이너리 - 누락 시 빌드 즉시 중단)
 ; -------------------------------------------------------------------------------
-Source: "dist\PowerController\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
-
-; -------------------------------------------------------------------------------
-; 2. Standalone Executable Binaries (단일 파일 빌드 모드 지원)
-; -------------------------------------------------------------------------------
-Source: "dist\PowerController.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\PowerNetworkScheduler\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
-Source: "dist\PowerNetworkScheduler.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\ApplySharedSchedules.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "dist\PowerController.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\PowerNetworkScheduler.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion
+Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

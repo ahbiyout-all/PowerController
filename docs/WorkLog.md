@@ -50,6 +50,9 @@
 3. **프론트엔드 브리지 및 CI/버전 SSOT 동기화 완성 (`App.tsx`, `.github/workflows/release.yml`, `scripts/*`)**:
    - `App.tsx`의 `handleResetToTrialLicense` / `handleReplayGuardTest`에 C++ WebView2 `reset_to_trial` / `simulate_replay_test` RPC 연동.
    - `.github/workflows/release.yml`에 `Microsoft.Web.WebView2` NuGet SDK 자동 설치 단계 추가 및 `sync_version.py`, `clean_github_release_assets.py`, `version_*.txt` SSOT `v3.0.0` 일괄 동기화.
+4. **설치 후 `CreateProcess 실패; 코드 2` 근본 원인 해결 (`CMakeLists.txt`, `PowerController.iss`, `build_packages.py`, `release.yml`)**:
+   - MSVC `NOMINMAX`·`WIN32_LEAN_AND_MEAN` 전처리기 추가(`std::max`/`std::min` 충돌 방지), Windows 한글 경로 UTF-8/Wide(`MultiByteToWideChar`) 처리 및 `vite.config.ts` 상대 경로 `base: './'` 설정 적용.
+   - `PowerController.iss` 핵심 바이너리 `skipifsourcedoesntexist` 제거 및 `scripts/build_packages.py`·`release.yml`의 컴파일·테스트·실행파일·인스톨러 검증 게이트(실패 시 비정상 종료 강제) 적용.
 
 ---
 

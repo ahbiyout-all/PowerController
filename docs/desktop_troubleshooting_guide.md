@@ -29,6 +29,15 @@
 
 ---
 
+### 🔴 원인 4: 설치 완료 후 `CreateProcess 실패; 코드 2. 지정된 파일을 찾을 수 없습니다.` (`PowerController.exe` 누락) (v3.0.0 해결)
+* **상황**:
+  * Visual Studio MSVC 컴파일 시 `<windows.h>`의 `min`/`max` 매크로가 C++20 `std::max`/`std::min`과 충돌하여 바이너리 빌드가 중단되거나, Inno Setup(`PowerController.iss`)에 `skipifsourcedoesntexist`가 지정되어 C++ 실행 파일이 빠져 있어도 설치 프로그램이 오류 없이 생성되던 문제가 있었습니다.
+* **영구 해결 조치**:
+  * `cpp/CMakeLists.txt` 및 모든 Windows C++ 소스에 `NOMINMAX` · `WIN32_LEAN_AND_MEAN` 전처리기 정의 및 한글 경로 UTF-8 안전 변환(`MultiByteToWideChar`)을 적용했습니다.
+  * `PowerController.iss`에서 핵심 실행 파일(`PowerController.exe`, `PowerNetworkScheduler.exe`, `dist/index.html`, `dist/assets/*`)의 `skipifsourcedoesntexist` 플래그를 제거하고, `scripts/build_packages.py`와 GitHub Actions(`release.yml`)가 컴파일·스테이징·인스톨러 산출물을 0바이트/누락 없이 강제 검증하도록 보완했습니다.
+
+---
+
 ## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.0 적용 완료)
 
 ### ✅ 해결책 A: `%LOCALAPPDATA%\PowerController\` 안전 저장소 격리 (`writableDataPath` & `executableDirectory`)

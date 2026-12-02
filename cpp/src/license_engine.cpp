@@ -6,12 +6,18 @@
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <vector>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <iphlpapi.h>
 #pragma comment(lib, "iphlpapi.lib")
@@ -327,8 +333,23 @@ QuotaCheckResult LicenseEngine::enforceSeatQuota(size_t requested_seats) const {
     return res;
 }
 
+namespace {
+std::filesystem::path utf8FsPath(const std::string& path) {
+#ifdef _WIN32
+    if (path.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()), nullptr, 0);
+    if (n > 0) {
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()), w.data(), n);
+        return std::filesystem::path(w);
+    }
+#endif
+    return std::filesystem::path(path);
+}
+}  // namespace
+
 bool LicenseEngine::saveToFile(const std::string& path) const {
-    std::ofstream out(path, std::ios::trunc);
+    std::ofstream out(utf8FsPath(path), std::ios::trunc);
     if (!out) return false;
     out << "{\"license_key\": \"" << jsonEscape(active_license_.license_key) << "\", "
         << "\"hwid\": \"" << jsonEscape(local_hwid_) << "\"}\n";
@@ -336,7 +357,7 @@ bool LicenseEngine::saveToFile(const std::string& path) const {
 }
 
 bool LicenseEngine::loadFromFile(const std::string& path) {
-    std::ifstream in(path);
+    std::ifstream in(utf8FsPath(path));
     if (!in) return false;
     std::ostringstream ss;
     ss << in.rdbuf();

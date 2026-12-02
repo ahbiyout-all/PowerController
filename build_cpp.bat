@@ -35,7 +35,12 @@ if errorlevel 1 (
 
 echo [4/4] Staging Commercial v3.0 Binaries into dist\ ...
 copy /Y build_cpp\Release\PowerController.exe dist\PowerController.exe >nul
+if errorlevel 1 exit /b 1
 copy /Y build_cpp\Release\PowerNetworkScheduler.exe dist\PowerNetworkScheduler.exe >nul
+if errorlevel 1 exit /b 1
+if exist cpp\third_party\webview2\build\native\x64\WebView2Loader.dll (
+    copy /Y cpp\third_party\webview2\build\native\x64\WebView2Loader.dll dist\WebView2Loader.dll >nul
+)
 
 echo [OK] Build complete:
 echo   - dist\PowerController.exe (C++20 Win32+WebView2 Commercial Client)

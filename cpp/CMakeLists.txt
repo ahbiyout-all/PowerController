@@ -17,7 +17,7 @@ target_include_directories(pc_v3_core PUBLIC
 )
 
 if (WIN32)
-    target_compile_definitions(pc_v3_core PRIVATE UNICODE _UNICODE)
+    target_compile_definitions(pc_v3_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
     # Optional Microsoft.Web.WebView2 NuGet/SDK headers (resolved via WEBVIEW2_SDK_DIR or cpp/third_party/webview2)
     set(WEBVIEW2_CANDIDATE_DIRS
@@ -55,8 +55,8 @@ target_link_libraries(PowerNetworkScheduler PRIVATE pc_v3_core)
 
 # Note: WIN32 flag on Windows uses WinMain unless mainCRTStartup is set; preserve standard main() entry point for portable CLI + GUI flags (--headless / --tray / --startup)
 if (MSVC)
-    set_target_properties(PowerController PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
-    set_target_properties(PowerNetworkScheduler PROPERTIES LINK_FLAGS "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
+    target_link_options(PowerController PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+    target_link_options(PowerNetworkScheduler PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
 elseif (MINGW)
     target_link_options(PowerController PRIVATE -mwindows)
     target_link_options(PowerNetworkScheduler PRIVATE -mwindows)
