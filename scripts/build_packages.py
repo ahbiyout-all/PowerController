@@ -151,6 +151,7 @@ def build_cpp_binaries():
                 "cpp/src/crypto_v3.cpp",
                 "cpp/src/license_engine.cpp",
                 "cpp/src/net_v3_transport.cpp",
+                "cpp/src/self_updater.cpp",
                 "cpp/src/win32_webview2_host.cpp",
             ]
             win_defs = ["-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX"]
@@ -158,7 +159,7 @@ def build_cpp_binaries():
             inc_flags = ["-Icpp/include"]
             if os.path.exists(os.path.join(wv2_inc, "WebView2.h")):
                 inc_flags.append(f"-I{wv2_inc}")
-            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-mwindows"]
+            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-lwinhttp", "-mwindows"]
             for target_exe, app_src in (
                 ("PowerController.exe", "cpp/apps/power_controller_main.cpp"),
                 ("PowerNetworkScheduler.exe", "cpp/apps/network_scheduler_main.cpp"),

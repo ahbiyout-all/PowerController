@@ -151,6 +151,10 @@ Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerContro
 ; 프로그램 바로 실행 옵션 (완료 페이지 체크박스)
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent
 
+; 셀프 업데이트(/SILENT /relaunch=1) 완료 후 실행 중이던 앱 자동 재시작
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldAutoRelaunchApp('PowerController.exe')
+Filename: "{app}\PowerNetworkScheduler.exe"; Flags: nowait; Check: ShouldAutoRelaunchApp('PowerNetworkScheduler.exe')
+
 [UninstallRun]
 ; 프로그램 삭제 시 등록된 방화벽 규칙 모두 정리 (기본 및 버전 표기 규칙, RunOnceId 지정으로 재실행 중복 방지 및 컴파일 경고 제거)
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePCI"
@@ -186,6 +190,19 @@ var
 function IsKoreanUI(): Boolean;
 begin
   Result := (ActiveLanguage = 'korean');
+end;
+
+function ShouldAutoRelaunchApp(const AppExeName: String): Boolean;
+var
+  ReqApp: String;
+begin
+  Result := False;
+  if not WizardSilent() then
+    Exit;
+  if ExpandConstant('{param:relaunch|0}') <> '1' then
+    Exit;
+  ReqApp := ExpandConstant('{param:relaunchapp|PowerController.exe}');
+  Result := (CompareText(ReqApp, AppExeName) = 0);
 end;
 
 // ===============================================================================

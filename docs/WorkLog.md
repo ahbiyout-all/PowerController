@@ -53,6 +53,9 @@
 4. **설치 후 `CreateProcess 실패; 코드 2` 근본 원인 해결 (`CMakeLists.txt`, `PowerController.iss`, `build_packages.py`, `release.yml`)**:
    - MSVC `NOMINMAX`·`WIN32_LEAN_AND_MEAN` 전처리기 추가(`std::max`/`std::min` 충돌 방지), Windows 한글 경로 UTF-8/Wide(`MultiByteToWideChar`) 처리 및 `vite.config.ts` 상대 경로 `base: './'` 설정 적용.
    - `PowerController.iss` 핵심 바이너리 `skipifsourcedoesntexist` 제거 및 `scripts/build_packages.py`·`release.yml`의 컴파일·테스트·실행파일·인스톨러 검증 게이트(실패 시 비정상 종료 강제) 적용.
+5. **사용자 확인 후 셀프 업데이트 구조(`SelfUpdater`) 완성 (`self_updater.cpp`, `win32_webview2_host.cpp`, `GitHubUpdateBanner.tsx`, `PowerController.iss`)**:
+   - WinHTTP 기반 GitHub Releases 최신 버전 조회, HTTPS 공식 호스트 화이트리스트/파일명 새니타이징/PE `MZ`+SHA-256 무결성 검증, WebView2 2단계 사용자 확인 및 Win32 폴백 확인 창(`MessageBoxW`) 적용.
+   - 승인 시 `%LOCALAPPDATA%\PowerController\updates\`에 저장 후 `ShellExecuteExW`(`runas`)로 `/SILENT /relaunch=1 /relaunchapp=...` 인스톨러를 실행하고 앱을 안전 종료하여 업데이트 완료 후 자동 재시작되도록 구성.
 
 ---
 

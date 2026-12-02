@@ -17,6 +17,7 @@ enum class AppRole {
 struct WebHostConfig {
     AppRole role = AppRole::ClientAgent;
     std::string app_title = "PowerController v3.0 Commercial";
+    std::string app_version = "3.0.0";
     std::string ui_url = "dist/index.html";
     std::string license_file = "powercontroller_v3.lic";
     std::string site_secret = "CisnetMasterToken2026";
@@ -82,6 +83,9 @@ public:
     // JSON-RPC bridge handler shared between WebView2 postMessage and unit tests
     std::string handleWebRpcMessage(const std::string& rpc_json);
 
+    // True once perform_self_update launched the setup binary and requested clean exit
+    bool updateExitRequested() const { return update_exit_requested_; }
+
     // Win32 native auto-closing 30-second rule notification modal
     static void showRuleNotificationModal30s(
         const std::string& rule_name,
@@ -98,6 +102,10 @@ private:
     NetV3Transport& transport_;
     NativeHardwareSuite& hardware_;
     CustomRpcCallback custom_rpc_cb_;
+    bool update_exit_requested_ = false;
+#ifdef _WIN32
+    void* active_hwnd_ = nullptr;
+#endif
 };
 
 }  // namespace pc_v3

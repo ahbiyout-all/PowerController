@@ -1,6 +1,7 @@
 #include "pc_v3/crypto_v3.hpp"
 #include "pc_v3/license_engine.hpp"
 #include "pc_v3/net_v3_transport.hpp"
+#include "pc_v3/self_updater.hpp"
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <algorithm>
@@ -147,6 +148,7 @@ int main(int argc, char** argv) {
 
     bool start_tray = false;
     bool headless = false;
+    bool check_update = false;
     std::string site_secret = "CisnetMasterToken2026";
     if (const char* env_sec = std::getenv("POWERCONTROLLER_SITE_SECRET")) {
         if (env_sec[0] != '\0') site_secret = env_sec;
@@ -156,7 +158,32 @@ int main(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--tray" || arg == "--startup") start_tray = true;
         else if (arg == "--headless") headless = true;
+        else if (arg == "--check-update") check_update = true;
         else if (arg == "--secret" && i + 1 < argc) site_secret = argv[++i];
+    }
+
+    if (check_update) {
+        auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", "3.0.0");
+        if (rel.ok && rel.update_available) {
+            if (SelfUpdater::promptWin32UserConfirmation(
+                    nullptr, rel.current_version, rel.latest_tag, rel.installer_filename, rel.body)) {
+                SelfUpdateRequest req;
+                req.tag_name = rel.latest_tag;
+                req.download_url = rel.download_url;
+                req.installer_filename = rel.installer_filename;
+                req.expected_sha256 = rel.expected_sha256;
+                req.current_version = "3.0.0";
+                req.relaunch_app = "PowerNetworkScheduler.exe";
+                req.user_confirmed = true;
+                req.silent_install = true;
+                auto upd = SelfUpdater::performSelfUpdate(req, Win32WebView2Host::writableDataPath("updates"));
+                std::cout << "[SelfUpdate] " << upd.message << std::endl;
+                return upd.ok ? 0 : 1;
+            }
+            return 0;
+        }
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.0.0)" : rel.error_message) << std::endl;
+        return 0;
     }
 
     if (!headless && !Win32WebView2Host::acquireSingleInstanceMutex("Global\\PowerNetworkSchedulerV3Mutex")) {
@@ -200,6 +227,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::NetworkScheduler;
     host_cfg.app_title = "PowerNetworkScheduler v3.0 Commercial Control Tower";
+    host_cfg.app_version = "3.0.0";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.start_minimized_to_tray = start_tray;

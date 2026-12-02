@@ -9,6 +9,7 @@ add_library(pc_v3_core STATIC
     src/crypto_v3.cpp
     src/license_engine.cpp
     src/net_v3_transport.cpp
+    src/self_updater.cpp
     src/win32_webview2_host.cpp
 )
 
@@ -41,6 +42,7 @@ if (WIN32)
         user32
         shell32
         ole32
+        winhttp
     )
 else()
     find_package(Threads REQUIRED)

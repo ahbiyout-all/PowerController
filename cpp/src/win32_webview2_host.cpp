@@ -1,11 +1,13 @@
 #include "pc_v3/win32_webview2_host.hpp"
 #include "pc_v3/crypto_v3.hpp"
+#include "pc_v3/self_updater.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -184,9 +186,12 @@ namespace {
 
 constexpr UINT WM_TRAY_CALLBACK = WM_APP + 101;
 constexpr UINT WM_WEBVIEW2_FALLBACK = WM_APP + 102;
+constexpr UINT WM_SELF_UPDATE_EXIT = WM_APP + 103;
+constexpr UINT WM_FALLBACK_UPDATE_PROMPT = WM_APP + 104;
 constexpr UINT IDM_TRAY_OPEN = 6001;
 constexpr UINT IDM_TRAY_EXIT = 6002;
 constexpr UINT ID_RULE_MODAL_TIMER = 5001;
+constexpr UINT ID_SELF_UPDATE_EXIT_TIMER = 5003;
 constexpr int IDC_RULE_CLOSE_BTN = 5002;
 
 struct RuleModalState {
@@ -827,6 +832,71 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") + "}";
     }
 
+    if (method == "check_for_updates") {
+        auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", config_.app_version);
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", "
+            << "\"ok\": " << (rel.ok ? "true" : "false") << ", "
+            << "\"update_available\": " << (rel.update_available ? "true" : "false") << ", "
+            << "\"current_version\": \"" << jsonEscape(rel.current_version) << "\", "
+            << "\"latest_tag\": \"" << jsonEscape(rel.latest_tag) << "\", "
+            << "\"release_name\": \"" << jsonEscape(rel.release_name) << "\", "
+            << "\"published_at\": \"" << jsonEscape(rel.published_at) << "\", "
+            << "\"html_url\": \"" << jsonEscape(rel.html_url) << "\", "
+            << "\"download_url\": \"" << jsonEscape(rel.download_url) << "\", "
+            << "\"installer_filename\": \"" << jsonEscape(rel.installer_filename) << "\", "
+            << "\"expected_sha256\": \"" << jsonEscape(rel.expected_sha256) << "\", "
+            << "\"body\": \"" << jsonEscape(rel.body) << "\", "
+            << "\"message\": \"" << jsonEscape(rel.error_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "perform_self_update") {
+        SelfUpdateRequest req;
+        req.tag_name = jsonExtractString(rpc_json, "tag_name").value_or("v" + config_.app_version);
+        req.download_url = jsonExtractString(rpc_json, "download_url").value_or("");
+        req.installer_filename = jsonExtractString(rpc_json, "installer_filename").value_or("");
+        req.expected_sha256 = jsonExtractString(rpc_json, "expected_sha256").value_or("");
+        req.current_version = config_.app_version;
+        req.relaunch_app = (config_.role == AppRole::NetworkScheduler)
+                               ? "PowerNetworkScheduler.exe"
+                               : "PowerController.exe";
+        req.user_confirmed = jsonExtractBool(rpc_json, "user_confirmed").value_or(false);
+        req.silent_install = jsonExtractBool(rpc_json, "silent_install").value_or(true);
+        req.show_native_confirm = jsonExtractBool(rpc_json, "show_native_confirm").value_or(false);
+        req.skip_launch_for_test = jsonExtractBool(rpc_json, "skip_launch_for_test").value_or(false);
+
+        std::string updates_dir = jsonExtractString(rpc_json, "updates_dir_override").value_or("");
+        if (updates_dir.empty()) {
+            updates_dir = writableDataPath("updates");
+        }
+
+        void* parent_hwnd = nullptr;
+#ifdef _WIN32
+        parent_hwnd = active_hwnd_;
+#endif
+        auto res = SelfUpdater::performSelfUpdate(req, updates_dir, parent_hwnd);
+        if (res.restarted_to_installer && !req.skip_launch_for_test) {
+            update_exit_requested_ = true;
+#ifdef _WIN32
+            if (active_hwnd_) {
+                PostMessageW(reinterpret_cast<HWND>(active_hwnd_), WM_SELF_UPDATE_EXIT, 0, 0);
+            }
+#endif
+        }
+
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", "
+            << "\"ok\": " << (res.ok ? "true" : "false") << ", "
+            << "\"user_declined\": " << (res.user_declined ? "true" : "false") << ", "
+            << "\"restarted_to_installer\": " << (res.restarted_to_installer ? "true" : "false") << ", "
+            << "\"stage\": \"" << jsonEscape(res.stage) << "\", "
+            << "\"downloaded_path\": \"" << jsonEscape(res.downloaded_path) << "\", "
+            << "\"sha256_hex\": \"" << jsonEscape(res.sha256_hex) << "\", "
+            << "\"message\": \"" << jsonEscape(res.message) << "\"}";
+        return oss.str();
+    }
+
     return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Unknown RPC method: " +
            jsonEscape(method) + "\"}";
 }
@@ -879,6 +949,50 @@ int Win32WebView2Host::runDesktopAppLoop() {
             case WM_WEBVIEW2_FALLBACK:
                 renderFallbackLabel(hwnd, c);
                 return 0;
+            case WM_SELF_UPDATE_EXIT:
+                if (c) {
+                    c->exit_requested = true;
+                    SetTimer(hwnd, ID_SELF_UPDATE_EXIT_TIMER, 450, nullptr);
+                }
+                return 0;
+            case WM_TIMER:
+                if (wp == ID_SELF_UPDATE_EXIT_TIMER && c) {
+                    KillTimer(hwnd, ID_SELF_UPDATE_EXIT_TIMER);
+                    c->exit_requested = true;
+                    DestroyWindow(hwnd);
+                }
+                return 0;
+            case WM_FALLBACK_UPDATE_PROMPT: {
+                auto* rel_ptr = reinterpret_cast<ReleaseManifest*>(lp);
+                if (rel_ptr && c && c->host) {
+                    std::unique_ptr<ReleaseManifest> rel(rel_ptr);
+                    if (SelfUpdater::promptWin32UserConfirmation(
+                            hwnd,
+                            rel->current_version,
+                            rel->latest_tag,
+                            rel->installer_filename,
+                            rel->body)) {
+                        SelfUpdateRequest req;
+                        req.tag_name = rel->latest_tag;
+                        req.download_url = rel->download_url;
+                        req.installer_filename = rel->installer_filename;
+                        req.expected_sha256 = rel->expected_sha256;
+                        req.current_version = rel->current_version;
+                        req.relaunch_app = (wp != 0) ? "PowerNetworkScheduler.exe" : "PowerController.exe";
+                        req.user_confirmed = true;
+                        req.silent_install = true;
+                        auto upd = SelfUpdater::performSelfUpdate(req, writableDataPath("updates"), hwnd);
+                        if (upd.restarted_to_installer) {
+                            c->exit_requested = true;
+                            DestroyWindow(hwnd);
+                        } else if (!upd.user_declined) {
+                            std::wstring errMsg = toWide(upd.message);
+                            MessageBoxW(hwnd, errMsg.c_str(), L"PowerController Self-Update", MB_OK | MB_ICONWARNING);
+                        }
+                    }
+                }
+                return 0;
+            }
             case WM_TRAY_CALLBACK:
                 if (lp == WM_LBUTTONDBLCLK) {
                     ShowWindow(hwnd, SW_RESTORE);
@@ -944,6 +1058,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
         CoUninitialize();
         return 1;
     }
+    active_hwnd_ = hwnd;
 
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
@@ -994,6 +1109,18 @@ int Win32WebView2Host::runDesktopAppLoop() {
 
     if (!webview_attached) {
         renderFallbackLabel(hwnd, &ctx);
+        // When WebView2 Runtime is unavailable, check updates in background and ask user via Win32 confirmation dialog
+        const std::string ver = config_.app_version;
+        const WPARAM role_flag = (config_.role == AppRole::NetworkScheduler) ? 1 : 0;
+        std::thread([hwnd, ver, role_flag]() {
+            auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", ver);
+            if (rel.ok && rel.update_available && IsWindow(hwnd)) {
+                auto* heap_rel = new ReleaseManifest(std::move(rel));
+                if (!PostMessageW(hwnd, WM_FALLBACK_UPDATE_PROMPT, role_flag, reinterpret_cast<LPARAM>(heap_rel))) {
+                    delete heap_rel;
+                }
+            }
+        }).detach();
     }
 
     ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
@@ -1005,6 +1132,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
         DispatchMessageW(&msg);
     }
 
+    active_hwnd_ = nullptr;
     Shell_NotifyIconW(NIM_DELETE, &nid);
     CoUninitialize();
     return static_cast<int>(msg.wParam);

@@ -32,6 +32,7 @@
 - **실LAN UDP 9985 다중 NIC 매칭 & 파서·소켓 하드닝**: `NetV3Transport` 기본 바인딩 `"auto"` 전환 및 OS 인터페이스 IPv4 동적 열거 매칭(`isLocalTargetMatch`), `sendWolMagicPacket` `inet_pton` 실패 반환, Windows `shutdown(SD_BOTH)`, `jsonExtractBool` 토큰 경계 검사, `validateLicenseKey` 좌석 숫자 전용 검증 추가.
 - **UI ↔ C++ 런타임 RPC 완성 & CI WebView2 SDK 프로비저닝**: `App.tsx` `reset_to_trial` / `simulate_replay_test` 브리지 연결, `.github/workflows/release.yml`에 `Microsoft.Web.WebView2` NuGet SDK 자동 설치 단계 추가 및 전체 `v3.0.0` SSOT 동기화 완료.
 - **설치 직후 실행 오류(`CreateProcess 실패; 코드 2`) & MSVC/한글 경로/패키징 검증 보강**: Windows MSVC `std::max`/`std::min` 매크로 충돌(`NOMINMAX` 누락) 및 `PowerController.iss` `skipifsourcedoesntexist`로 인한 누락 가능성 원천 제거, `Win32WebView2Host`/`LicenseEngine`/앱 로스터·규칙 파일 한글 경로 UTF-8→Wide(`MultiByteToWideChar`) 전환, `vite.config.ts` 상대 `base: './'` 적용 및 `build_packages.py`·`release.yml` 필수 산출물 검증 게이트 적용.
+- **사용자 확인 기반 C++20 셀프 업데이트 파이프라인(`SelfUpdater`) 도입**: `check_for_updates` / `perform_self_update` RPC 및 `--check-update` / Win32 폴백 확인 창으로 사용자 명시 승인(`user_confirmed`) 후 GitHub HTTPS 공식 바이너리를 `%LOCALAPPDATA%\PowerController\updates\`에 다운로드하고, PE `MZ` 헤더·SHA-256 무결성 검증 뒤 `ShellExecuteExW`로 `/SILENT /relaunch=1` 설치·자동 재시작 수행.
 
 ---
 

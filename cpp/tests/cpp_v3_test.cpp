@@ -1,11 +1,14 @@
 #include "pc_v3/crypto_v3.hpp"
 #include "pc_v3/license_engine.hpp"
 #include "pc_v3/net_v3_transport.hpp"
+#include "pc_v3/self_updater.hpp"
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -228,11 +231,116 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     std::cout << "[PASS] Live Loopback TCP/UDP v3.0 Socket Dispatch, WOL 102B & WebView2 JSON-RPC\n";
 }
 
+static void testSelfUpdaterAndUserConfirmation() {
+    // 1. SemVer comparison
+    assert(SelfUpdater::isNewerVersion("v3.0.1", "3.0.0"));
+    assert(SelfUpdater::isNewerVersion("3.1.0", "v3.0.9"));
+    assert(!SelfUpdater::isNewerVersion("v3.0.0", "3.0.0"));
+    assert(!SelfUpdater::isNewerVersion("2.9.9", "3.0.0"));
+
+    // 2. Trusted HTTPS GitHub Release URL allowlist & injection defense
+    assert(SelfUpdater::isTrustedReleaseUrl(
+        "https://github.com/AhBiYout-all/PowerController/releases/download/v3.0.1/PowerController_Setup_v3.0.1.exe"));
+    assert(SelfUpdater::isTrustedReleaseUrl(
+        "https://release-assets.githubusercontent.com/github-production-release-asset/foo.exe"));
+    assert(!SelfUpdater::isTrustedReleaseUrl("http://github.com/AhBiYout-all/PowerController/releases/download/v3.0.1/setup.exe"));
+    assert(!SelfUpdater::isTrustedReleaseUrl("https://evil.example.com/PowerController_Setup_v3.0.1.exe"));
+    assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com@evil.com/a.exe"));
+    assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/a.exe&calc.exe"));
+
+    // 3. Installer filename & relaunch target sanitization
+    assert(SelfUpdater::sanitizeInstallerFilename("PowerController_Setup_v3.1.0.exe", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    assert(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    assert(SelfUpdater::sanitizeRelaunchApp("PowerNetworkScheduler.exe") == "PowerNetworkScheduler.exe");
+    assert(SelfUpdater::sanitizeRelaunchApp("cmd.exe") == "PowerController.exe");
+
+    // 4. GitHub Release JSON manifest parsing + SHA-256 extraction
+    std::vector<uint8_t> fake_pe(256, 0x90);
+    fake_pe[0] = 'M';
+    fake_pe[1] = 'Z';
+    auto pe_digest = CryptoV3::sha256(fake_pe.data(), fake_pe.size());
+    std::string expected_sha = CryptoV3::bytesToHex(pe_digest.data(), pe_digest.size());
+
+    std::string mock_api_json =
+        "{\"tag_name\": \"v3.1.0\", \"name\": \"PowerController v3.1.0\", "
+        "\"published_at\": \"2026-12-10T00:00:00Z\", "
+        "\"html_url\": \"https://github.com/AhBiYout-all/PowerController/releases/tag/v3.1.0\", "
+        "\"body\": \"SHA256: " + expected_sha + "\\nFixes\", "
+        "\"assets\": [{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe\"}]}";
+
+    auto manifest = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0");
+    assert(manifest.ok && manifest.update_available);
+    assert(manifest.latest_tag == "v3.1.0");
+    assert(manifest.installer_filename == "PowerController_Setup_v3.1.0.exe");
+    assert(manifest.expected_sha256 == expected_sha);
+
+    // 5. Strict User Confirmation enforcement + PE MZ & SHA-256 integrity verification via Win32WebView2Host RPC
+    std::filesystem::path tmp_updates = std::filesystem::temp_directory_path() / "pc_v3_self_update_test";
+    std::filesystem::create_directories(tmp_updates);
+    std::filesystem::path staged_exe = tmp_updates / "PowerController_Setup_v3.1.0.exe";
+    {
+        std::ofstream out(staged_exe, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(fake_pe.data()), static_cast<std::streamsize>(fake_pe.size()));
+    }
+
+    LicenseEngine lic;
+    NetV3Transport tr(lic, "CisnetMasterToken2026");
+    NativeHardwareSuite hw;
+    Win32WebView2Host host(WebHostConfig{}, lic, tr, hw);
+
+    // 5a) Without user_confirmed=true, must refuse cleanly
+    std::string denied = host.handleWebRpcMessage(
+        "{\"id\":\"u1\",\"method\":\"perform_self_update\","
+        "\"tag_name\":\"v3.1.0\","
+        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
+        "\"expected_sha256\":\"" + expected_sha + "\","
+        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
+        "\"user_confirmed\":false,\"skip_launch_for_test\":true}"
+    );
+    assert(denied.find("\"ok\": false") != std::string::npos);
+    assert(denied.find("\"user_declined\": true") != std::string::npos);
+
+    // 5b) With user_confirmed=true & matching PE+SHA256, succeeds verification & staging
+    std::string approved = host.handleWebRpcMessage(
+        "{\"id\":\"u2\",\"method\":\"perform_self_update\","
+        "\"tag_name\":\"v3.1.0\","
+        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
+        "\"expected_sha256\":\"" + expected_sha + "\","
+        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
+        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
+    );
+    assert(approved.find("\"ok\": true") != std::string::npos);
+    assert(approved.find("\"restarted_to_installer\": true") != std::string::npos);
+    assert(approved.find(expected_sha) != std::string::npos);
+
+    // 5c) Bad SHA-256 rejected
+    std::string bad_sha = expected_sha;
+    bad_sha[0] = (bad_sha[0] == 'a') ? 'b' : 'a';
+    std::string rejected_hash = host.handleWebRpcMessage(
+        "{\"id\":\"u3\",\"method\":\"perform_self_update\","
+        "\"tag_name\":\"v3.1.0\","
+        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
+        "\"expected_sha256\":\"" + bad_sha + "\","
+        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
+        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
+    );
+    assert(rejected_hash.find("\"ok\": false") != std::string::npos);
+    assert(rejected_hash.find("\"stage\": \"verify\"") != std::string::npos);
+
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_updates, ec);
+    std::cout << "[PASS] Self-Updater (SemVer, HTTPS Allowlist, User Confirmation Gate, PE/SHA-256 Verify)\n";
+}
+
 int main() {
     testCryptoVectors();
     testStrictProtocolV3AndAntiReplay();
     testHwidLicensingAndQuotas();
     testLoopbackTcpUdpTransportAndRpc();
+    testSelfUpdaterAndUserConfirmation();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED.\n";
     return 0;
 }

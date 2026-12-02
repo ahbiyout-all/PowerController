@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   APP_VERSION,
   APP_RELEASE_DATE,
@@ -10,6 +10,7 @@ import {
   OFFICIAL_BLOG_URL,
   COMPANY_URL
 } from '../types';
+import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 import {
   Download,
   ExternalLink,
@@ -21,7 +22,9 @@ import {
   Clock,
   Github,
   X,
-  AlertCircle
+  AlertCircle,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 
 export interface ReleaseInfo {
@@ -31,6 +34,8 @@ export interface ReleaseInfo {
   htmlUrl: string;
   body: string;
   downloadUrl?: string;
+  installerFilename?: string;
+  expectedSha256?: string;
 }
 
 function parseSemver(ver: string): number[] {
@@ -50,6 +55,109 @@ export function isNewer(latestVer: string, currentVer: string): boolean {
   return false;
 }
 
+export function useGitHubReleaseCheck(autoOpenOnDetect = false) {
+  const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
+  const [hasUpdate, setHasUpdate] = useState(false);
+  const [isChecking, setIsChecking] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+
+  const checkUpdate = useCallback(async () => {
+    setIsChecking(true);
+    try {
+      // Prefer native WinHTTP check inside C++20 WebView2 desktop runtime
+      if (isCppWebView2Runtime()) {
+        const rpc = await invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          update_available?: boolean;
+          latest_tag?: string;
+          release_name?: string;
+          published_at?: string;
+          html_url?: string;
+          download_url?: string;
+          installer_filename?: string;
+          expected_sha256?: string;
+          body?: string;
+        }>('check_for_updates', {}, 15000);
+
+        if (rpc?.ok && rpc.latest_tag) {
+          const release: ReleaseInfo = {
+            tagName: rpc.latest_tag,
+            name: rpc.release_name || rpc.latest_tag,
+            publishedAt: rpc.published_at || '',
+            htmlUrl: rpc.html_url || GITHUB_RELEASES_URL,
+            body: rpc.body || '',
+            downloadUrl: rpc.download_url,
+            installerFilename: rpc.installer_filename,
+            expectedSha256: rpc.expected_sha256,
+          };
+          setLatestRelease(release);
+          if (rpc.update_available || isNewer(rpc.latest_tag, APP_VERSION)) {
+            setHasUpdate(true);
+            setDismissed(false);
+            if (autoOpenOnDetect) setShowModal(true);
+          } else {
+            setHasUpdate(false);
+          }
+          return;
+        }
+      }
+
+      const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github.v3+json' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const tag = (data.tag_name || '').trim();
+        const exeAsset = Array.isArray(data.assets)
+          ? data.assets.find((a: { name?: string }) =>
+              typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe')
+            )
+          : undefined;
+        const release: ReleaseInfo = {
+          tagName: tag,
+          name: data.name || tag,
+          publishedAt: data.published_at || '',
+          htmlUrl: data.html_url || GITHUB_RELEASES_URL,
+          body: data.body || '',
+          installerFilename: exeAsset?.name || `PowerController_Setup_${tag}.exe`,
+          downloadUrl:
+            exeAsset?.browser_download_url ||
+            `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${tag}/PowerController_Setup_${tag}.exe`,
+        };
+        setLatestRelease(release);
+        if (isNewer(tag, APP_VERSION)) {
+          setHasUpdate(true);
+          setDismissed(false);
+          if (autoOpenOnDetect) setShowModal(true);
+        } else {
+          setHasUpdate(false);
+        }
+      }
+    } catch {
+      // Offline or rate limited - ignore silently
+    } finally {
+      setIsChecking(false);
+    }
+  }, [autoOpenOnDetect]);
+
+  useEffect(() => {
+    checkUpdate();
+  }, [checkUpdate]);
+
+  return {
+    latestRelease,
+    hasUpdate,
+    isChecking,
+    showModal,
+    setShowModal,
+    dismissed,
+    setDismissed,
+    checkUpdate,
+  };
+}
+
 interface UpdateModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -58,6 +166,8 @@ interface UpdateModalProps {
   onRefresh?: () => void;
   isChecking?: boolean;
 }
+
+type SelfUpdateStage = 'idle' | 'confirming' | 'installing' | 'launched' | 'error';
 
 export const UpdateModal: React.FC<UpdateModalProps> = ({
   isOpen,
@@ -68,13 +178,21 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   isChecking = false
 }) => {
   const [copied, setCopied] = useState(false);
+  const [selfUpdateStage, setSelfUpdateStage] = useState<SelfUpdateStage>('idle');
+  const [selfUpdateMsg, setSelfUpdateMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSelfUpdateStage('idle');
+      setSelfUpdateMsg('');
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const currentVer = `v${APP_VERSION}`;
   const latestVer = latestRelease?.tagName || `v${APP_VERSION}`;
   const hasUpdate = isNewer(latestVer, APP_VERSION);
-  const releaseName = latestRelease?.name || `PowerController ${latestVer}`;
   const releaseDate = latestRelease?.publishedAt
     ? new Date(latestRelease.publishedAt).toLocaleDateString(lang === 'en' ? 'en-US' : 'ko-KR', {
         year: 'numeric',
@@ -83,17 +201,72 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       })
     : APP_RELEASE_DATE;
 
-  const installerFilename = `PowerController_Setup_${latestVer}.exe`;
+  const installerFilename = latestRelease?.installerFilename || `PowerController_Setup_${latestVer}.exe`;
   const downloadUrl =
     latestRelease?.downloadUrl ||
     `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${latestVer}/${installerFilename}`;
-  const repoFullUrl = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
-  const releasesFullUrl = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
+  const repoFullUrl = GITHUB_REPO_URL;
+  const releasesFullUrl = GITHUB_RELEASES_URL;
+  const inDesktopRuntime = isCppWebView2Runtime();
 
   const handleCopyRepoUrl = () => {
     navigator.clipboard.writeText(repoFullUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleConfirmAndSelfUpdate = async () => {
+    if (!inDesktopRuntime) return;
+    setSelfUpdateStage('installing');
+    setSelfUpdateMsg(
+      lang === 'en'
+        ? 'Downloading and verifying installer over HTTPS...'
+        : '공식 설치 파일을 HTTPS로 다운로드하고 무결성(PE/SHA-256)을 검증하는 중입니다...'
+    );
+
+    const res = await invokeCppHostRpc<{
+      id: string;
+      ok: boolean;
+      user_declined?: boolean;
+      restarted_to_installer?: boolean;
+      stage?: string;
+      message?: string;
+    }>(
+      'perform_self_update',
+      {
+        tag_name: latestVer,
+        download_url: downloadUrl,
+        installer_filename: installerFilename,
+        expected_sha256: latestRelease?.expectedSha256 || '',
+        user_confirmed: true,
+        silent_install: true,
+      },
+      120000
+    );
+
+    if (res?.ok && res.restarted_to_installer) {
+      setSelfUpdateStage('launched');
+      setSelfUpdateMsg(
+        lang === 'en'
+          ? 'Installer started. PowerController will close automatically and relaunch after updating.'
+          : '설치 마법사가 시작되었습니다. 현재 앱이 자동으로 종료되고 업데이트 완료 후 재시작됩니다.'
+      );
+    } else if (res?.user_declined) {
+      setSelfUpdateStage('idle');
+      setSelfUpdateMsg(
+        lang === 'en'
+          ? 'Self-update cancelled by user.'
+          : '사용자 요청에 의해 셀프 업데이트가 취소되었습니다.'
+      );
+    } else {
+      setSelfUpdateStage('error');
+      setSelfUpdateMsg(
+        res?.message ||
+          (lang === 'en'
+            ? 'Self-update failed. Please download manually from GitHub.'
+            : '셀프 업데이트에 실패했습니다. 아래 GitHub 직접 다운로드 버튼을 이용해 주세요.')
+      );
+    }
   };
 
   return (
@@ -106,7 +279,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         {/* Top Gradient Header */}
         <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 p-5 text-white flex items-start justify-between relative overflow-hidden">
           <div className="absolute -right-6 -bottom-6 w-32 h-32 bg-white/10 rounded-full blur-2xl pointer-events-none" />
-          
+
           <div className="flex items-center gap-3 z-10">
             <div className="w-11 h-11 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center shadow-inner border border-white/30 text-2xl">
               🚀
@@ -177,6 +350,60 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </div>
           </div>
 
+          {/* Explicit User Confirmation Step for Self-Update */}
+          {inDesktopRuntime && hasUpdate && selfUpdateStage === 'confirming' && (
+            <div className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/60 space-y-3">
+              <div className="flex items-start gap-2.5 text-amber-200">
+                <ShieldCheck className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="space-y-1 text-xs">
+                  <p className="font-bold text-amber-300 text-sm">
+                    {lang === 'en'
+                      ? `Confirm Self-Update (${currentVer} → ${latestVer})`
+                      : `셀프 업데이트 실행 확인 (${currentVer} → ${latestVer})`}
+                  </p>
+                  <p className="leading-relaxed text-amber-100/90">
+                    {lang === 'en'
+                      ? `Proceeding will download ${installerFilename}, verify PE integrity, close the running app, apply the update, and automatically relaunch.`
+                      : `확인을 누르면 "${installerFilename}" 파일을 다운로드 및 무결성 검증한 뒤, 현재 실행 중인 앱을 자동 종료하고 업데이트 완료 후 다시 실행합니다.`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setSelfUpdateStage('idle')}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer"
+                >
+                  {lang === 'en' ? 'Cancel' : '취소'}
+                </button>
+                <button
+                  onClick={handleConfirmAndSelfUpdate}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow cursor-pointer flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'en' ? 'Confirm & Install Update' : '예, 지금 업데이트 진행'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Self-Update Progress / Result Banner */}
+          {(selfUpdateStage === 'installing' || selfUpdateStage === 'launched' || selfUpdateStage === 'error' || (selfUpdateStage === 'idle' && selfUpdateMsg)) && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
+                selfUpdateStage === 'error'
+                  ? 'bg-rose-950/60 border-rose-700 text-rose-200'
+                  : selfUpdateStage === 'launched'
+                  ? 'bg-emerald-950/60 border-emerald-700 text-emerald-200'
+                  : 'bg-blue-950/60 border-blue-700 text-blue-200'
+              }`}
+            >
+              {selfUpdateStage === 'installing' && <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />}
+              {selfUpdateStage === 'launched' && <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />}
+              {selfUpdateStage === 'error' && <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />}
+              <span>{selfUpdateMsg}</span>
+            </div>
+          )}
+
           {/* 2. GitHub Repository & Path Information Card */}
           <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-xs">
@@ -233,8 +460,8 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 max-h-36 overflow-y-auto font-mono whitespace-pre-wrap leading-relaxed shadow-inner">
               {latestRelease?.body ||
                 (lang === 'en'
-                  ? `• Official Windows Installer (Inno Setup 6) release.\n• High-precision hardware timer & background sleep guard.\n• Multi-level silent process force kill & file unlock pipeline.\n• Single Source of Truth versioning synchronization (v${APP_VERSION}).`
-                  : `• Windows 공식 설치 마법사(Inno Setup 6) 릴리스.\n• 초정밀 하드웨어 타이머 및 백그라운드 절전 가드 탑재.\n• 원격 무인 설치 시 프로세스 무음 강제 종료 및 파일 락 자동 해제.\n• 3단계 SemVer 규약 및 버전 정보 일괄 동기화(v${APP_VERSION}).`)}
+                  ? `• Official Windows Installer (Inno Setup 6) release.\n• C++20 Win32 + WebView2 verified self-update with user confirmation.\n• Multi-level silent process force kill & file unlock pipeline.\n• Single Source of Truth versioning synchronization (v${APP_VERSION}).`
+                  : `• Windows 공식 설치 마법사(Inno Setup 6) 릴리스.\n• 사용자 확인 후 무결성 검증(PE/SHA-256) 및 자동 재시작 셀프 업데이트 지원.\n• 원격 무인 설치 시 프로세스 무음 강제 종료 및 파일 락 자동 해제.\n• 3단계 SemVer 규약 및 버전 정보 일괄 동기화(v${APP_VERSION}).`)}
             </div>
           </div>
 
@@ -269,27 +496,40 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
         {/* Action Buttons Footer */}
         <div className="p-4 bg-slate-950 border-t border-slate-800 flex flex-col sm:flex-row gap-2.5">
-          {/* Main Download / Update Button */}
-          <a
-            href={downloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-center text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>
-              {lang === 'en'
-                ? `Download Windows Installer (${installerFilename})`
-                : `Windows 공식 설치 프로그램 다운로드 (${installerFilename})`}
-            </span>
-          </a>
+          {inDesktopRuntime && hasUpdate ? (
+            <button
+              onClick={() => setSelfUpdateStage('confirming')}
+              disabled={selfUpdateStage === 'installing' || selfUpdateStage === 'launched' || selfUpdateStage === 'confirming'}
+              className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white font-bold text-center text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {lang === 'en'
+                  ? `Self-Update Now (${latestVer})`
+                  : `지금 셀프 업데이트 설치 (${latestVer})`}
+              </span>
+            </button>
+          ) : (
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-center text-xs sm:text-sm transition flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {lang === 'en'
+                  ? `Download Windows Installer (${installerFilename})`
+                  : `Windows 공식 설치 프로그램 다운로드 (${installerFilename})`}
+              </span>
+            </a>
+          )}
 
           <div className="flex gap-2">
-            {/* Refresh Check Button */}
             {onRefresh && (
               <button
                 onClick={onRefresh}
-                disabled={isChecking}
+                disabled={isChecking || selfUpdateStage === 'installing'}
                 className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-semibold flex items-center gap-1.5 border border-slate-700 disabled:opacity-50 cursor-pointer"
                 title={lang === 'en' ? 'Check for updates again' : '업데이트 다시 확인'}
               >
@@ -298,7 +538,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               </button>
             )}
 
-            {/* GitHub Releases Web Button */}
             <a
               href={latestRelease?.htmlUrl || releasesFullUrl}
               target="_blank"
@@ -310,10 +549,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               <ExternalLink className="w-3 h-3 text-slate-400" />
             </a>
 
-            {/* Close / Later Button */}
             <button
               onClick={onClose}
-              className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-medium border border-slate-700 cursor-pointer"
+              disabled={selfUpdateStage === 'installing'}
+              className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-medium border border-slate-700 disabled:opacity-50 cursor-pointer"
             >
               {lang === 'en' ? 'Close' : '닫기'}
             </button>
@@ -325,51 +564,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 };
 
 export const GitHubUpdateBanner: React.FC<{ lang?: 'ko' | 'en' }> = ({ lang = 'ko' }) => {
-  const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
-  const [hasUpdate, setHasUpdate] = useState(false);
-  const [isChecking, setIsChecking] = useState(false);
-  const [showModal, setShowModal] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-
-  const checkUpdate = async () => {
-    setIsChecking(true);
-    try {
-      const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github.v3+json' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tag = (data.tag_name || '').trim();
-        const release: ReleaseInfo = {
-          tagName: tag,
-          name: data.name || tag,
-          publishedAt: data.published_at || '',
-          htmlUrl: data.html_url || GITHUB_RELEASES_URL,
-          body: data.body || '',
-          downloadUrl: `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${tag}/PowerController_Setup_${tag}.exe`,
-        };
-        setLatestRelease(release);
-        if (isNewer(tag, APP_VERSION)) {
-          setHasUpdate(true);
-          setDismissed(false);
-          // Auto open modal on detection
-          setShowModal(true);
-        }
-      }
-    } catch {
-      // Offline or rate limited - ignore silently
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  useEffect(() => {
-    checkUpdate();
-  }, []);
+  const {
+    latestRelease,
+    hasUpdate,
+    isChecking,
+    showModal,
+    setShowModal,
+    dismissed,
+    setDismissed,
+    checkUpdate,
+  } = useGitHubReleaseCheck(true);
 
   return (
     <>
-      {/* Real-time Update Notification Top Bar if update found */}
       {hasUpdate && !dismissed && latestRelease && (
         <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white px-4 py-2 text-xs flex items-center justify-between shadow-md z-40 relative animate-in fade-in slide-in-from-top-2 duration-300">
           <div className="flex items-center gap-2">
@@ -388,7 +595,7 @@ export const GitHubUpdateBanner: React.FC<{ lang?: 'ko' | 'en' }> = ({ lang = 'k
               className="px-2.5 py-1 rounded bg-white text-indigo-700 font-bold hover:bg-slate-100 transition shadow-sm text-[11px] cursor-pointer flex items-center gap-1"
             >
               <span>🚀</span>
-              <span>{lang === 'en' ? 'Update Details' : '업데이트 팝업 열기'}</span>
+              <span>{lang === 'en' ? 'Update & Confirm' : '업데이트 확인 / 설치'}</span>
             </button>
             <a
               href={latestRelease.htmlUrl}
@@ -409,7 +616,6 @@ export const GitHubUpdateBanner: React.FC<{ lang?: 'ko' | 'en' }> = ({ lang = 'k
         </div>
       )}
 
-      {/* Full Update Notification Popup Modal */}
       <UpdateModal
         isOpen={showModal}
         onClose={() => setShowModal(false)}

@@ -32,6 +32,7 @@
 - **실LAN UDP 9985 우회 수신·WOL·소켓·파서 하드닝 (`NetV3Transport`, `CryptoV3`, `LicenseEngine`)**: `local_bind_ip_` 기본값을 `"auto"`로 전환하고 `GetAdaptersAddresses` / `getifaddrs` 기반 실제 NIC IPv4 매칭(`isLocalTargetMatch`) 적용, `sendWolMagicPacket` `inet_pton` 반환값 엄격 검증, Windows `closeSocket` `shutdown(SD_BOTH)` 추가, `jsonExtractBool` 토큰 경계(`true_foo` 오인 방지) 및 `validateLicenseKey` 좌석 문자열 숫자 전용 검증 보완.
 - **UI ↔ C++ 런타임 양방향 RPC 완성 & CI/버전 동기화 일원화**: `App.tsx`의 `reset_to_trial` / `simulate_replay_test` WebView2 RPC 연동 완성, GitHub Actions(`release.yml`)에 `Microsoft.Web.WebView2` NuGet SDK 자동 프로비저닝 추가 및 `sync_version.py` / `clean_github_release_assets.py` / `version_*.txt` SSOT `v3.0.0` 일괄 동기화.
 - **설치 직후 실행 오류(`CreateProcess 실패; 코드 2`) & MSVC/한글 경로/패키징 검증 전면 보강**: `cpp/CMakeLists.txt` 및 Windows C++ 소스 전반에 `NOMINMAX`·`WIN32_LEAN_AND_MEAN` 적용(`std::max`/`std::min` MSVC 충돌 해소) 및 한글 Windows 경로 UTF-8/Wide(`fsPathFromUtf8`) 전환, `vite.config.ts` 상대 경로 `base: './'` 설정으로 WebView2 `file://` 자산 로딩 보장, `PowerController.iss` 핵심 바이너리 `skipifsourcedoesntexist` 제거 및 `scripts/build_packages.py`·`release.yml` 컴파일/산출물 무결성 필수 검증 게이트 적용.
+- **사용자 확인 기반 C++20 셀프 업데이트 파이프라인(`SelfUpdater`) 지원**: WinHTTP 기반 GitHub Releases API 자동 조회(`check_for_updates`), 공식 GitHub HTTPS 도메인 화이트리스트·파일명 새니타이징·PE(`MZ`)/SHA-256 검증, WebView2 2단계 확인 모달 및 Win32 폴백 대화상자를 통한 명시적 사용자 동의(`user_confirmed`) 게이트, UAC-안전 `%LOCALAPPDATA%\PowerController\updates\` 다운로드 후 `ShellExecuteExW` 인스톨러 위임 및 `/SILENT /relaunch=1` 업데이트 완료 후 자동 재시작(`PowerController.iss`) 구현.
 
 ---
 

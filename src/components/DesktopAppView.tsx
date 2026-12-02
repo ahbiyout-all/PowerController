@@ -53,7 +53,7 @@ import {
   ThemeType,
 } from '../types';
 import { soundEngine, SOUND_THEMES } from '../utils/soundEngine';
-import { UpdateModal } from './GitHubUpdateBanner';
+import { UpdateModal, useGitHubReleaseCheck } from './GitHubUpdateBanner';
 import BatteryHistoryChart from './BatteryHistoryChart';
 import { LabNetworkFleetPanel, generate50LabPreset } from './LabNetworkFleetPanel';
 import {
@@ -365,7 +365,16 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   // Settings popup inside desktop
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showSchedulerPopup, setShowSchedulerPopup] = useState(false);
-  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const {
+    latestRelease,
+    hasUpdate,
+    isChecking: isCheckingUpdates,
+    showModal: showUpdateModal,
+    setShowModal: setShowUpdateModal,
+    dismissed: updateBannerDismissed,
+    setDismissed: setUpdateBannerDismissed,
+    checkUpdate,
+  } = useGitHubReleaseCheck(true);
   const [showToast, setShowToast] = useState<string | null>(null);
 
   // Sound Engine States & Integration
@@ -966,6 +975,34 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   return (
     <div className={`min-h-screen ${desktopBg} flex flex-col font-sans select-none antialiased`}>
+      {hasUpdate && !updateBannerDismissed && latestRelease && (
+        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white px-4 py-1.5 text-xs flex items-center justify-between shadow z-40">
+          <div className="flex items-center gap-2 font-semibold">
+            <span>🔔</span>
+            <span>
+              {L(
+                `새 업데이트 감지됨: ${latestRelease.tagName} (현재 v${APP_VERSION}) — 확인 후 셀프 업데이트를 진행할 수 있습니다.`,
+                `New release available: ${latestRelease.tagName} (Current v${APP_VERSION}) — confirm to run self-update.`
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowUpdateModal(true)}
+              className="px-2.5 py-0.5 rounded bg-white text-teal-800 font-bold hover:bg-slate-100 cursor-pointer text-[11px]"
+            >
+              {L('업데이트 확인 / 설치', 'Review & Update')}
+            </button>
+            <button
+              onClick={() => setUpdateBannerDismissed(true)}
+              className="px-1.5 py-0.5 rounded hover:bg-white/20 text-white/90 cursor-pointer"
+              title={L('닫기', 'Dismiss')}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
       {/* Top Application Control Toolbar (Desktop OS Environment Simulation) */}
       <header className={`border-b px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md ${titleBarBg}`}>
         <div className="flex items-center gap-2">
@@ -1158,12 +1195,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         {/* Web Switcher, Update Button & License Button */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setShowUpdateModal(true)}
-            className="px-2.5 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded shadow flex items-center gap-1.5 transition-all text-xs cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              if (!latestRelease && !isCheckingUpdates) checkUpdate();
+              setShowUpdateModal(true);
+            }}
+            className={`px-2.5 py-1 bg-gradient-to-r ${
+              hasUpdate
+                ? 'from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500'
+                : 'from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500'
+            } text-white font-bold rounded shadow flex items-center gap-1.5 transition-all text-xs cursor-pointer whitespace-nowrap`}
             title={L('업데이트 알림 팝업 및 최신 릴리스 정보 확인', 'Check updates & release notes')}
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span>{L('🚀 업데이트 확인', '🚀 Updates')}</span>
+            <span>{hasUpdate ? L('🚀 새 업데이트', '🚀 Update Ready') : L('🚀 업데이트 확인', '🚀 Updates')}</span>
           </button>
           {onOpenCommercialLicense && (
             <button
@@ -3187,6 +3231,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         isOpen={showUpdateModal}
         onClose={() => setShowUpdateModal(false)}
         lang={currentLang}
+        latestRelease={latestRelease}
+        onRefresh={checkUpdate}
+        isChecking={isCheckingUpdates}
       />
     </div>
   );
