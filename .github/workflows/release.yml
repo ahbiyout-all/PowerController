@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version tag (e.g. v2.9.2)'
+        description: 'Release version tag (e.g. v3.0.0)'
         required: false
-        default: 'v2.9.2'
+        default: 'v3.0.0'
 
 permissions:
   contents: write
@@ -46,13 +46,15 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Toolchain & Inno Setup 6
+      - name: Install Toolchain, WebView2 SDK & Inno Setup 6
         shell: bash
         run: |
           npm ci || npm install
-          pip install --upgrade pip
-          pip install pyinstaller pillow pystray
           choco install innosetup --no-progress -y
+          mkdir -p cpp/third_party/webview2
+          nuget install Microsoft.Web.WebView2 -OutputDirectory cpp/third_party/_wv2_pkg -ExcludeVersion
+          cp -r cpp/third_party/_wv2_pkg/Microsoft.Web.WebView2/* cpp/third_party/webview2/
+          rm -rf cpp/third_party/_wv2_pkg
 
       - name: Build Web Application
         shell: bash
@@ -90,7 +92,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.release_version }}" ]]; then
             TAG="${{ github.event.inputs.release_version }}"
           else
-            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v2.9.2' }")
+            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v3.0.0' }")
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Target Version Tag: $TAG"
@@ -113,15 +115,16 @@ jobs:
           echo "================================================================"
 
           cat << 'EOF' > release_notes.md
-          ## 🚀 PowerController ${{ steps.vars.outputs.tag }} Windows 공식 릴리스
+          ## 🚀 PowerController ${{ steps.vars.outputs.tag }} Commercial C++20 공식 릴리스
 
-          ### 💿 Windows 공식 설치 파일 (Installer Asset Only)
-          - 🖥️ **Windows PC 공식 설치 마법사**: `PowerController_Setup_${{ steps.vars.outputs.tag }}.exe`
-            * Inno Setup 6 기반 폴더 풀림(Unpacked Multi-File) 개별 파일 설치
-            * 기존 설치본 감지 시 삭제(클린 설치) 또는 덮어쓰기 선택 안내 다이얼로그
-            * 무인 설치(/SILENT, /VERYSILENT) 완벽 지원
-            * Windows Defender 방화벽 인바운드/아웃바운드 규칙 무음 자동 등록 (기본명 및 버전명)
-            * 불필요한 개발용 문서 및 포터블 파일 배포 제외
+          ### ⚡ C++20 Win32 + Microsoft Edge WebView2 상용 아키텍처 전환
+          - **초경량 네이티브 바이너리**: `PowerController.exe` & `PowerNetworkScheduler.exe` (C++20 / Win32 COM + WebView2)
+          - **상용 전용 v3.0 암호화 프로토콜**: HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][Ciphertext]` 무결성 봉인, UTC `±60s` 및 `8,192`-슬롯 Nonce `ReplayGuard` (구버전 v2.9.x 원천 차단)
+          - **HWID 바인딩 상용 라이선스 엔진 (`PCR3`)**: Trial(5대) / Pro(50대) / Enterprise(무제한)
+          - **12종 순수 네이티브 C/C++ DLL + Inno Setup 6 공식 설치 마법사**: `PowerController_Setup_${{ steps.vars.outputs.tag }}.exe`
+            * `%LOCALAPPDATA%\PowerController\` 자동 분리 저장으로 `Program Files` 비관리자 권한 실행 지원
+            * 기존 설치본 감지 시 클린 설치/덮어쓰기 선택 및 무인 설치(`/SILENT`, `/VERYSILENT`) 지원
+            * Windows Defender 방화벽 규칙 자동 등록 (TCP 9988, UDP 9985/9986)
 
           ---
           ### 📌 제작자 및 공식 채널 안내

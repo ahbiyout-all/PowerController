@@ -21,8 +21,8 @@ echo.
 :: ---------------------------------------------------------------------------------
 :: Dynamic Version Extraction (Reads latest version from patch notes & package.json)
 :: ---------------------------------------------------------------------------------
-set "APP_VERSION=2.9.2"
-for /f "tokens=*" %%v in ('python -c "import json, re, os; v='2.9.2'; exec('''try:\n if os.path.exists('package.json'):\n  with open('package.json', 'r', encoding='utf-8') as f:\n   v = json.load(f).get('version', '2.9.2').strip()\n elif os.path.exists('docs/patch_notes.md'):\n  with open('docs/patch_notes.md', 'r', encoding='utf-8') as f:\n   m = re.search(r'\[v?(\d+\.\d+\.\d+)\]', f.read())\n   if m: v = m.group(1)\nexcept:\n pass'''); print(v)" 2^>nul') do (
+set "APP_VERSION=3.0.0"
+for /f "tokens=*" %%v in ('python -c "import json, re, os; v='3.0.0'; exec('''try:\n if os.path.exists('package.json'):\n  with open('package.json', 'r', encoding='utf-8') as f:\n   v = json.load(f).get('version', '3.0.0').strip()\n elif os.path.exists('docs/patch_notes.md'):\n  with open('docs/patch_notes.md', 'r', encoding='utf-8') as f:\n   m = re.search(r'\[v?(\d+\.\d+\.\d+)\]', f.read())\n   if m: v = m.group(1)\nexcept:\n pass'''); print(v)" 2^>nul') do (
     if not "%%v"=="" set "APP_VERSION=%%v"
 )
 
@@ -34,31 +34,33 @@ echo.
 echo ===============================================================================
 echo  [SELECT BUILD OPTION]
 echo ===============================================================================
-echo  1. Build Application and Inno Setup 6 Installer (App + Setup Wizard)
-echo  2. Build Standalone Network Remote Scheduler (PowerNetworkScheduler.exe)
-echo  3. Build One-Click Offline Schedule Share Injector (ApplySharedSchedules.exe)
-echo  4. Build All Components at Once (All-in-One Complete Suite)
-echo  5. Clean Temporary Build Files and Artifacts (build/, dist/, *.spec)
-echo  6. Exit Builder
+echo  1. Build Python Legacy App and Inno Setup 6 Installer (Python + 12 DLLs)
+echo  2. Build C++20 Win32 + WebView2 Commercial Suite + Installer (Recommended v3.0)
+echo  3. Build Standalone Network Remote Scheduler (Python legacy)
+echo  4. Build One-Click Offline Schedule Share Injector (ApplySharedSchedules.exe)
+echo  5. Build All Components at Once (All-in-One Complete Suite)
+echo  6. Clean Temporary Build Files and Artifacts (build/, build_cpp/, dist/, *.spec)
+echo  7. Exit Builder
 echo ===============================================================================
 echo.
 
 set "MENU_CHOICE=1"
-set /p "MENU_CHOICE=Select an option (1-6, Default: 1): "
+set /p "MENU_CHOICE=Select an option (1-7, Default: 1): "
 if "%MENU_CHOICE%"=="" set "MENU_CHOICE=1"
 
 if "%MENU_CHOICE%"=="1" (
     set "BUILD_ALL_FLAG=0"
     goto BUILD_MAIN
 )
-if "%MENU_CHOICE%"=="2" goto BUILD_NET_SCHED
-if "%MENU_CHOICE%"=="3" goto BUILD_SHARE_INJECTOR
-if "%MENU_CHOICE%"=="4" (
+if "%MENU_CHOICE%"=="2" goto BUILD_CPP_COMMERCIAL
+if "%MENU_CHOICE%"=="3" goto BUILD_NET_SCHED
+if "%MENU_CHOICE%"=="4" goto BUILD_SHARE_INJECTOR
+if "%MENU_CHOICE%"=="5" (
     set "BUILD_ALL_FLAG=1"
     goto BUILD_MAIN
 )
-if "%MENU_CHOICE%"=="5" goto CLEAN_ARTIFACTS
-if "%MENU_CHOICE%"=="6" goto SCRIPT_END
+if "%MENU_CHOICE%"=="6" goto CLEAN_ARTIFACTS
+if "%MENU_CHOICE%"=="7" goto SCRIPT_END
 
 echo.
 echo [WARNING] Invalid input: "%MENU_CHOICE%". Defaulting to Option 1 (Application ^& Setup Wizard)...
@@ -73,6 +75,7 @@ goto BUILD_MAIN
 echo.
 echo [*] Cleaning previous build caches and temporary files...
 if exist "build" rmdir /s /q "build"
+if exist "build_cpp" rmdir /s /q "build_cpp"
 if exist "dist" rmdir /s /q "dist"
 if exist "*.spec" del /f /q "*.spec"
 echo [OK] Temporary build directories and cache cleaned successfully!
@@ -80,6 +83,48 @@ echo.
 pause
 cls
 goto MAIN_MENU
+
+:: ---------------------------------------------------------------------------------
+:: BUILD C++20 COMMERCIAL SUITE (Win32 + WebView2)
+:: ---------------------------------------------------------------------------------
+:BUILD_CPP_COMMERCIAL
+echo.
+echo ===============================================================================
+echo   Compiling C++20 Commercial Suite v%APP_VERSION% (PowerController + Scheduler)
+echo ===============================================================================
+echo.
+taskkill /f /t /im PowerController.exe >nul 2>&1
+taskkill /f /t /im PowerNetworkScheduler.exe >nul 2>&1
+call build_cpp.bat
+if errorlevel 1 (
+    echo.
+    echo [ERROR] C++20 Commercial Suite build failed.
+) else (
+    if not exist "dist\PowerController\dist" mkdir "dist\PowerController\dist" >nul 2>&1
+    if exist "dist\PowerController.exe" copy /y "dist\PowerController.exe" "dist\PowerController\" >nul 2>&1
+    if exist "dist\PowerNetworkScheduler.exe" copy /y "dist\PowerNetworkScheduler.exe" "dist\PowerController\" >nul 2>&1
+    if exist "dist\index.html" copy /y "dist\index.html" "dist\PowerController\dist\" >nul 2>&1
+    if exist "dist\assets" xcopy /e /i /y "dist\assets" "dist\PowerController\dist\assets\" >nul 2>&1
+    if exist "PowerController.ico" copy /y "PowerController.ico" "dist\PowerController\" >nul 2>&1
+    if exist "PowerController.png" copy /y "PowerController.png" "dist\PowerController\" >nul 2>&1
+    if exist "Register_Firewall_Rules.bat" copy /y "Register_Firewall_Rules.bat" "dist\PowerController\" >nul 2>&1
+
+    for /f "tokens=*" %%i in ('where iscc.exe 2^>nul') do set "CPP_ISCC=%%i"
+    if "!CPP_ISCC!"=="" if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "CPP_ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+    if "!CPP_ISCC!"=="" if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "CPP_ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+    if not "!CPP_ISCC!"=="" (
+        echo [*] Packaging C++20 Commercial v%APP_VERSION% Installer via Inno Setup 6...
+        "!CPP_ISCC!" /DMyAppVersion=%APP_VERSION% "PowerController.iss"
+    )
+    echo [OK] C++20 Commercial Suite build completed successfully!
+    echo [OUTPUT] dist\PowerController.exe
+    echo [OUTPUT] dist\PowerNetworkScheduler.exe
+    if exist "dist\PowerController_Setup_v%APP_VERSION%.exe" echo [OUTPUT] dist\PowerController_Setup_v%APP_VERSION%.exe
+    if exist "dist" start "" "dist"
+)
+echo.
+pause
+goto SCRIPT_END
 
 :: ---------------------------------------------------------------------------------
 :: BUILD NET SCHEDULER

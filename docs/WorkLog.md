@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v2.9.2+**의 순수 창작 DLL(Pure Custom Native DLL) 분리 설계 로드맵과 세부 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.0.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit) 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,30 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-02] - Commercial v3.0.0 C++20 Win32 + WebView2 전면 전환 및 전수 자아성찰(Deep Audit) 3차 결함 수정
+
+#### 1. C++20 Commercial v3.0.0 코어 엔진 및 Win32 + WebView2 하이브리드 아키텍처 구축
+1. **초경량 C++20 네이티브 스위트 (`/cpp/`)**:
+   - `PowerController.exe` (`cpp/apps/power_controller_main.cpp`) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`) 모두 C++20 표준 Win32 + Microsoft Edge WebView2 하이브리드 호스트(`Win32WebView2Host`)로 전환.
+   - `src/utils/cppWebViewBridge.ts`를 통해 React UI(`dist/index.html`)와 C++ 네이티브 계층 간 양방향 JSON-RPC(`get_host_info`, `get_license_state`, `activate_license`, `reset_to_trial`, `send_v3_command`, `dispatch_fleet_batch`, `dispatch_wol_batch`, `simulate_replay_test`) 통합.
+2. **Commercial Protocol v3.0 & `ReplayGuard` (`cpp/src/crypto_v3.cpp`, `src/utils/protocolV3.ts`)**:
+   - `proto_ver: "3.0"` 강제 적용(v2.9.x 레거시 패킷 즉시 차단), `[16B Salt][32B HMAC][XOR Ciphertext]` 봉투 봉인, 알파벳 정렬 Canonical HMAC-SHA256 상수시간 검증 및 `±60s` UTC / `8192`-슬롯 논스 리플레이 방어 구축.
+3. **HWID 바인딩 상용 라이선스 엔진 (`cpp/src/license_engine.cpp`, `src/utils/licenseV3.ts`)**:
+   - `PC30-XXXX-XXXX-XXXX` HWID 지문 생성 및 `PCR3-...` HMAC 서명 키 검증으로 Trial(5대) / Pro(50대) / Enterprise(무제한) 좌석 쿼터를 UI·네트워크 전송 계층 모두에서 강제.
+
+#### 2. 전수 자아성찰(Deep Audit) 3차 결함 식별 및 즉시 수정
+1. **`Program Files` UAC 쓰기 거부(`E_ACCESSDENIED`) 및 CWD 불일치 수정 (`win32_webview2_host.cpp`, `*_main.cpp`)**:
+   - `Win32WebView2Host::writableDataPath()` 및 `executableDirectory()` 신설로 `WebView2Cache`(`0x80070005` 방지), `.lic`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 `%LOCALAPPDATA%\PowerController\`에 안전 격리 저장하고 DLL/UI 탐색을 실행 파일 디렉터리 기준으로 고정.
+   - WebView2 COM 비동기 콜백 내 창 파괴 경쟁 조건(`window_destroyed`) 가드, `controller->put_IsVisible(TRUE)`, WebView2 런타임 미설치 시 Win32 대체 창(`WM_WEBVIEW2_FALLBACK`) 추가.
+2. **실LAN UDP 9985 필터링 버그 · WOL 검증 · JSON/라이선스 파서 하드닝 (`net_v3_transport.cpp`, `crypto_v3.cpp`, `license_engine.cpp`)**:
+   - `NetV3Transport` 기본 `local_bind_ip_`를 `"127.0.0.1"`에서 `"auto"`로 변경하고 `isLocalTargetMatch()`에 `GetAdaptersAddresses`/`getifaddrs` 기반 실제 호스트 NIC IPv4 매칭 구현(실LAN 우회 명령 묵살 버그 해소).
+   - `sendWolMagicPacket` 내 `inet_pton` 반환값 `!= 1` 차단, Windows `closeSocket` `shutdown(SD_BOTH)` 추가, `jsonExtractBool` 토큰 경계 체크(`true_foo` 거부), `validateLicenseKey` 좌석 문자열 숫자 전수 검증 추가.
+3. **프론트엔드 브리지 및 CI/버전 SSOT 동기화 완성 (`App.tsx`, `.github/workflows/release.yml`, `scripts/*`)**:
+   - `App.tsx`의 `handleResetToTrialLicense` / `handleReplayGuardTest`에 C++ WebView2 `reset_to_trial` / `simulate_replay_test` RPC 연동.
+   - `.github/workflows/release.yml`에 `Microsoft.Web.WebView2` NuGet SDK 자동 설치 단계 추가 및 `sync_version.py`, `clean_github_release_assets.py`, `version_*.txt` SSOT `v3.0.0` 일괄 동기화.
+
+---
 
 ### 📅 [2026-11-26] - 전수 자아성찰(Deep Audit) 2차 결함 수정, COM GUID·동시성·CSV·패키징 교정 및 문서 현행화
 

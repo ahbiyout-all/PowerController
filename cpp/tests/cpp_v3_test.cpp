@@ -1,0 +1,238 @@
+#include "pc_v3/crypto_v3.hpp"
+#include "pc_v3/license_engine.hpp"
+#include "pc_v3/net_v3_transport.hpp"
+#include "pc_v3/win32_webview2_host.hpp"
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace pc_v3;
+
+static void testCryptoVectors() {
+    // NIST SHA-256("abc")
+    assert(CryptoV3::sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    // RFC 4231 Test Case 2 HMAC-SHA256
+    std::string h = CryptoV3::hmacSha256Hex("Jefe", "what do ya want for nothing?");
+    assert(h == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+
+    // Seal + Unseal round trip & wrong key rejection
+    std::string secret = "CisnetMasterToken2026";
+    std::string msg = "{\"type\":\"command\",\"cmd\":\"shutdown\"}";
+    std::string sealed = CryptoV3::sealPayload(msg, secret);
+    auto opened = CryptoV3::unsealPayload(sealed, secret);
+    assert(opened.has_value() && *opened == msg);
+    assert(!CryptoV3::unsealPayload(sealed, "WrongKey").has_value());
+    // jsonExtractBool identifier boundary hardening
+    assert(jsonExtractBool("{\"enabled\": true}", "enabled").value_or(false) == true);
+    assert(jsonExtractBool("{\"enabled\": false}", "enabled").value_or(true) == false);
+    assert(!jsonExtractBool("{\"enabled\": true_foo}", "enabled").has_value());
+    assert(!jsonExtractBool("{\"enabled\": false_bar}", "enabled").has_value());
+    std::cout << "[PASS] SHA-256 / HMAC-SHA256 / Authenticated Seal-Unseal / JSON Boundary vectors\n";
+}
+
+static void testStrictProtocolV3AndAntiReplay() {
+    std::string secret = "CisnetMasterToken2026";
+    ReplayGuard guard(60, 120, 8192);
+    int64_t now = 1796100000;
+
+    // 1. Reject legacy v2.9.2 packet cleanly
+    std::string legacy_v2 = "{\"proto_ver\":\"2.9.2\",\"msg_id\":\"1234567890abcdef\",\"timestamp\":" +
+                            std::to_string(now) + ",\"cipher_payload\":\"abcd\",\"hmac\":\"" +
+                            std::string(64, 'a') + "\"}";
+    auto r_v2 = guard.verifyAndUnseal(legacy_v2, secret, &now);
+    assert(!r_v2.ok && r_v2.status == VerifyStatus::UnsupportedProtocolVersion);
+
+    // 2. Reject unsigned packet
+    std::string unsigned_v3 = "{\"proto_ver\":\"3.0\",\"msg_id\":\"1234567890abcdef\",\"timestamp\":" +
+                              std::to_string(now) + ",\"cipher_payload\":\"abcd\"}";
+    auto r_unsig = guard.verifyAndUnseal(unsigned_v3, secret, &now);
+    assert(!r_unsig.ok && r_unsig.status == VerifyStatus::MissingSignature);
+
+    // 3. Reject stale timestamp (> 60s skew)
+    auto stale_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now - 61);
+    auto r_stale = guard.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(stale_env), secret, &now);
+    assert(!r_stale.ok && r_stale.status == VerifyStatus::TimestampOutOfWindow);
+
+    // 4. Valid packet succeeds once, then exact replay is blocked
+    auto valid_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now);
+    std::string valid_wire = CryptoV3::serializeEnvelopeJson(valid_env);
+    auto r_ok = guard.verifyAndUnseal(valid_wire, secret, &now);
+    assert(r_ok.ok && r_ok.plaintext_json == "{\"cmd\":\"alarm\"}");
+
+    auto r_replay = guard.verifyAndUnseal(valid_wire, secret, &now);
+    assert(!r_replay.ok && r_replay.status == VerifyStatus::ReplayDetected);
+    assert(guard.blockedReplayCount() >= 2);
+
+    // 5. Tampered HMAC rejected
+    std::string tampered_wire = valid_wire;
+    size_t pos = tampered_wire.find("\"hmac\": \"");
+    assert(pos != std::string::npos);
+    tampered_wire[pos + 9] = (tampered_wire[pos + 9] == 'a') ? 'b' : 'a';
+    auto r_tamper = guard.verifyAndUnseal(tampered_wire, secret, &now);
+    assert(!r_tamper.ok && r_tamper.status == VerifyStatus::InvalidHmac);
+
+    std::cout << "[PASS] Protocol v3.0 / v2.9.2 rejection / +/-60s Timestamp / Nonce Anti-Replay\n";
+}
+
+static void testHwidLicensingAndQuotas() {
+    LicenseEngine eng;
+    assert(eng.currentLicense().tier == LicenseTier::Trial);
+    assert(eng.enforceSeatQuota(5).allowed);
+    assert(!eng.enforceSeatQuota(6).allowed);  // Trial blocked above 5 seats
+
+    std::string local_hwid = eng.deviceHwid();
+    assert(local_hwid.rfind("PC30-", 0) == 0);
+
+    // Pro key for local HWID -> allows 50 seats, blocks 51
+    std::string pro_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", local_hwid);
+    auto pro_info = eng.activateLicenseKey(pro_key, 20261201);
+    assert(pro_info.valid && pro_info.tier == LicenseTier::Pro && pro_info.max_seats == 50);
+    assert(eng.enforceSeatQuota(50).allowed);
+    assert(!eng.enforceSeatQuota(51).allowed);
+
+    // Wrong HWID must fail
+    std::string foreign_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", "PC30-FFFF-EEEE-DDDD");
+    auto foreign_res = eng.validateLicenseKey(foreign_key, 20261201);
+    assert(!foreign_res.valid);
+
+    // Tampered signature must fail
+    std::string tampered = pro_key;
+    tampered.back() = (tampered.back() == 'A') ? 'B' : 'A';
+    assert(!eng.validateLicenseKey(tampered, 20261201).valid);
+
+    // Expired key must fail
+    std::string expired_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20250101", local_hwid);
+    assert(!eng.validateLicenseKey(expired_key, 20261201).valid);
+
+    // Enterprise unlimited seats
+    std::string ent_key = eng.generateSignedLicenseKey(LicenseTier::Enterprise, 0, "PERPETUAL", local_hwid);
+    auto ent_info = eng.activateLicenseKey(ent_key, 20261201);
+    assert(ent_info.valid && ent_info.tier == LicenseTier::Enterprise && eng.enforceSeatQuota(500).allowed);
+
+    std::cout << "[PASS] HWID-bound License Engine (Trial 5 / Pro 50 / Enterprise Unlimited / Tamper & Expiry)\n";
+}
+
+static void testLoopbackTcpUdpTransportAndRpc() {
+    LicenseEngine server_lic;
+    LicenseEngine client_lic;
+    std::string secret = "CisnetLoopbackSecret2026";
+
+    TransportConfig cfg;
+    cfg.connect_timeout_ms = 1500;
+    cfg.io_timeout_ms = 2000;
+
+    NetV3Transport server(server_lic, secret, cfg);
+    NetV3Transport client(client_lic, secret, cfg);
+
+    std::atomic<int> udp_beacons{0};
+    std::atomic<int> udp_bypasses{0};
+
+    assert(server.startTcpServer([](const std::string& pt, const EnvelopeV3&, const std::string&) {
+        auto cmd = jsonExtractString(pt, "cmd").value_or("unknown");
+        return "{\"ok\": true, \"message\": \"Executed " + cmd + "\"}";
+    }, 0));
+
+    assert(server.startUdpBeaconListener([&](const std::string&, const EnvelopeV3&, const std::string&) {
+        ++udp_beacons;
+    }, 0));
+
+    server.setLocalBindIp("127.0.0.1");
+    assert(server.startUdpBypassListener([&](const std::string&, const EnvelopeV3&, const std::string&) -> std::string {
+        ++udp_bypasses;
+        return "";
+    }, 0));
+
+    uint16_t tcp_port = server.activeTcpPort();
+    uint16_t beacon_port = server.activeUdpBeaconPort();
+    uint16_t bypass_port = server.activeUdpBypassPort();
+    assert(tcp_port > 0 && beacon_port > 0 && bypass_port > 0);
+
+    // Trial quota rejection on batch of 6 targets
+    std::vector<DispatchTarget> six_targets(6, DispatchTarget{"127.0.0.1", tcp_port, "00:11:22:33:44:55"});
+    auto blocked_batch = client.dispatchBatchV3(six_targets, "{\"cmd\":\"alarm\"}");
+    assert(!blocked_batch.quota_allowed && blocked_batch.failed == 6);
+
+    // Single verified TCP 9988 command round-trip + encrypted ACK check
+    auto res = client.sendTcpCommandV3("127.0.0.1", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}");
+    assert(res.ok && res.message == "Executed alarm");
+
+    // Upgrade client to Pro (50 seats) and run multi-target batch over loopback TCP
+    std::string pro_key = client_lic.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", client_lic.deviceHwid());
+    assert(client_lic.activateLicenseKey(pro_key, 20261201).valid);
+    auto ok_batch = client.dispatchBatchV3(six_targets, "{\"type\":\"command\",\"cmd\":\"reboot\"}");
+    assert(ok_batch.quota_allowed && ok_batch.succeeded == 6 && ok_batch.failed == 0);
+
+    // Send UDP beacon + UDP bypass
+    assert(client.sendUdpBeaconV3("127.0.0.1", beacon_port, "{\"type\":\"beacon\"}"));
+    assert(client.sendUdpBypassV3("127.0.0.1", bypass_port, "{\"type\":\"bypass\",\"cmd\":\"screenoff\"}"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    assert(udp_beacons.load() >= 1);
+    assert(udp_bypasses.load() >= 1);
+
+    // WOL 102-byte magic packet validation & invalid broadcast IP check
+    auto wol = NetV3Transport::buildWolMagicPacket("00:E0:4C:10:A0:01");
+    assert(wol.size() == 102 && wol[0] == 0xFF && wol[5] == 0xFF && wol[6] == 0x00 && wol[7] == 0xE0);
+    assert(!NetV3Transport::sendWolMagicPacket("00:E0:4C:10:A0:01", "999.999.999.999"));
+
+    // UDP 9985 target IP filter: strict local bind vs auto-detect
+    assert(server.isLocalTargetMatch("127.0.0.1"));
+    assert(!server.isLocalTargetMatch("192.0.2.55"));
+    server.setLocalBindIp("auto");
+    assert(server.isLocalTargetMatch("127.0.0.1"));
+    assert(server.isLocalTargetMatch("255.255.255.255"));
+
+    // WebView2 JSON-RPC handler test (standard + custom extension + replay test + license reset + live loopback TCP send)
+    NativeHardwareSuite hw;
+    Win32WebView2Host host(WebHostConfig{}, client_lic, client, hw);
+    host.setCustomRpcHandler([](const std::string& method, const std::string& id, const std::string&) -> std::optional<std::string> {
+        if (method == "query_host_status") {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": 3}";
+        }
+        return std::nullopt;
+    });
+    std::string lic_rpc = host.handleWebRpcMessage("{\"id\":\"1\",\"method\":\"get_license_state\"}");
+    assert(lic_rpc.find("\"tier\": \"PRO\"") != std::string::npos);
+
+    std::string host_rpc = host.handleWebRpcMessage("{\"id\":\"2\",\"method\":\"get_host_info\"}");
+    assert(host_rpc.find("\"proto_ver\": \"3.0\"") != std::string::npos);
+
+    std::string custom_rpc = host.handleWebRpcMessage("{\"id\":\"3\",\"method\":\"query_host_status\"}");
+    assert(custom_rpc.find("\"rules_count\": 3") != std::string::npos);
+
+    std::string send_rpc = host.handleWebRpcMessage(
+        "{\"id\":\"4\",\"method\":\"send_v3_command\",\"target_ip\":\"127.0.0.1\",\"port\":" +
+        std::to_string(tcp_port) + ",\"action\":\"lock\"}"
+    );
+    assert(send_rpc.find("\"ok\": true") != std::string::npos && send_rpc.find("Executed lock") != std::string::npos);
+
+    std::string sim_v2 = host.handleWebRpcMessage("{\"id\":\"5\",\"method\":\"simulate_replay_test\",\"scenario\":\"downgrade_v2\"}");
+    assert(sim_v2.find("\"ok\": true") != std::string::npos);
+
+    std::string reset_rpc = host.handleWebRpcMessage("{\"id\":\"6\",\"method\":\"reset_to_trial\"}");
+    assert(reset_rpc.find("\"tier\": \"TRIAL\"") != std::string::npos);
+    assert(client_lic.currentLicense().tier == LicenseTier::Trial);
+
+    std::string uri = Win32WebView2Host::resolveUiTargetUri("http://127.0.0.1:3000");
+    assert(uri == "http://127.0.0.1:3000");
+    std::string file_uri = Win32WebView2Host::resolveUiTargetUri("dist/index.html");
+    assert(file_uri.rfind("file://", 0) == 0);
+
+    server.stopAll();
+    client.stopAll();
+    std::cout << "[PASS] Live Loopback TCP/UDP v3.0 Socket Dispatch, WOL 102B & WebView2 JSON-RPC\n";
+}
+
+int main() {
+    testCryptoVectors();
+    testStrictProtocolV3AndAntiReplay();
+    testHwidLicensingAndQuotas();
+    testLoopbackTcpUdpTransportAndRpc();
+    std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED.\n";
+    return 0;
+}

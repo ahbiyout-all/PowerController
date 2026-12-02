@@ -5,7 +5,7 @@
 ; ===============================================================================
 
 #ifndef MyAppVersion
-#define MyAppVersion "2.9.2"
+#define MyAppVersion "3.0.0"
 #endif
 
 #define MyAppName "PowerController"
@@ -95,6 +95,10 @@ Source: "dist\PowerController.exe"; DestDir: "{app}"; Flags: ignoreversion skipi
 Source: "dist\PowerNetworkScheduler\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "dist\PowerNetworkScheduler.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\ApplySharedSchedules.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; -------------------------------------------------------------------------------
 ; 3. Companion Tools, Native DLLs, Configuration Scripts, Assets & License Files
@@ -112,8 +116,6 @@ Source: "LowLevelInputIdleNative.dll"; DestDir: "{app}"; Flags: ignoreversion sk
 Source: "CommanderTcpDispatcherNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "CommanderPingScannerNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "PowerExecNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "native_bridge.py"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "schedule_share_builder.py"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "Register_Firewall_Rules.bat"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "PowerController.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "PowerController.png"; DestDir: "{app}"; Flags: ignoreversion

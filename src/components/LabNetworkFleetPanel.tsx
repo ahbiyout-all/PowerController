@@ -20,9 +20,20 @@ import {
   Zap,
   Cpu,
   SlidersHorizontal,
+  KeyRound,
 } from 'lucide-react';
-import { HostControlBridge, LabDevice, LabDeviceStatus, LabScheduleProfile, ThemeType } from '../types';
+import {
+  HostControlBridge,
+  LabDevice,
+  LabDeviceStatus,
+  LabScheduleProfile,
+  LicenseInfo,
+  ThemeType,
+} from '../types';
 import { AppLang } from '../utils/i18n';
+import { enforceSeatQuota } from '../utils/licenseV3';
+import { buildEnvelopeV3 } from '../utils/protocolV3';
+import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   {
@@ -307,6 +318,9 @@ export interface LabNetworkFleetPanelProps {
   hostControl?: HostControlBridge;
   onOpenDeviceController?: () => void;
   onOpenMainController?: () => void;
+  licenseInfo?: LicenseInfo;
+  senderHwid?: string;
+  onOpenCommercialLicense?: () => void;
   onToast?: (msg: string, type?: 'success' | 'info' | 'error') => void;
   onPlaySound?: (kind: 'buttonClick' | 'actionSuccess' | 'timerAlarm') => void;
   onTargetIpsSync?: (ipsJoined: string) => void;
@@ -327,6 +341,9 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   hostControl,
   onOpenDeviceController,
   onOpenMainController,
+  licenseInfo,
+  senderHwid = 'PC30-HOST-0001',
+  onOpenCommercialLicense,
   onToast,
   onPlaySound,
   onTargetIpsSync,
@@ -473,12 +490,98 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       return;
     }
 
+    if (licenseInfo) {
+      const quota = enforceSeatQuota(licenseInfo, targetList.length);
+      if (!quota.allowed) {
+        appendLog(
+          L(
+            `🔒 [라이선스 초과 차단] ${licenseInfo.tier} 에디션은 최대 ${quota.maxSeats}대까지 제어 가능 (요청 ${targetList.length}대)`,
+            `🔒 [QUOTA BLOCKED] ${licenseInfo.tier} edition limited to ${quota.maxSeats} seats (requested ${targetList.length})`
+          )
+        );
+        onToast?.(
+          L(
+            `🔒 ${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro 50석 또는 Enterprise 키를 활성화하세요.`,
+            `🔒 Exceeded ${licenseInfo.tier} seat limit (${quota.maxSeats}). Activate Pro or Enterprise license.`
+          ),
+          'error'
+        );
+        onOpenCommercialLicense?.();
+        return;
+      }
+    }
+
     onPlaySound?.(opts.cmd === 'alarm' ? 'timerAlarm' : 'actionSuccess');
     setBatchRunning(true);
     setLastBatchAction({ label, kind: opts.kind, cmd: opts.cmd });
     setBatchProgress({ done: 0, total: targetList.length, ok: 0, fail: 0, label });
 
-    const chunkSize = 10; // Simulated bounded ThreadPoolExecutor wave
+    const effectiveSecret = authToken || 'CisnetMasterToken2026';
+
+    // When running inside native C++20 WebView2 PowerNetworkScheduler.exe, dispatch real WinSock2 TCP v3.0 batch
+    if (isCppWebView2Runtime()) {
+      const targetsCsv = targetList.map(ip => `${ip}:9988`).join(',');
+      const nativeResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        quota_allowed?: boolean;
+        quota_reason?: string;
+        succeeded?: number;
+        failed?: number;
+        results_csv?: string;
+      }>('dispatch_fleet_batch', {
+        targets_csv: targetsCsv,
+        cmd: opts.cmd || 'alarm',
+        kind: opts.kind,
+        rule_name: label,
+      }, 6000);
+
+      if (nativeResp) {
+        const resultMap = new Map<string, boolean>();
+        if (nativeResp.results_csv) {
+          nativeResp.results_csv.split(',').forEach(entry => {
+            const [ip, state] = entry.split('=');
+            if (ip) resultMap.set(ip.trim(), state?.trim() === 'OK');
+          });
+        }
+        const nativeFailed: string[] = [];
+        let nOk = 0;
+        let nFail = 0;
+        setDevices(prev =>
+          prev.map(d => {
+            if (!resultMap.has(d.ip)) return d;
+            const passed = Boolean(resultMap.get(d.ip));
+            if (passed) {
+              nOk += 1;
+              return { ...d, status: 'online', lastError: undefined, lastAck: `${label} (C++ v3.0 OK)` };
+            }
+            nFail += 1;
+            nativeFailed.push(d.ip);
+            return { ...d, status: 'failed', lastError: 'TCP 9988 NACK/Timeout', lastAck: 'ERR' };
+          })
+        );
+        const totalOk = typeof nativeResp.succeeded === 'number' ? nativeResp.succeeded : nOk;
+        const totalFail = typeof nativeResp.failed === 'number' ? nativeResp.failed : nFail;
+        setFailedIps(nativeFailed);
+        setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
+        setBatchRunning(false);
+        appendLog(
+          L(
+            `[${label}] C++20 네이티브 TCP v3.0 완료 — 성공 ${totalOk}대 | 실패 ${totalFail}대`,
+            `[${label}] Native C++20 TCP v3.0 completed — ${totalOk} OK · ${totalFail} Failed`
+          )
+        );
+        onToast?.(
+          totalFail > 0
+            ? L(`⚠️ ${label}: 성공 ${totalOk}대 / 실패 ${totalFail}대`, `⚠️ ${label}: ${totalOk} OK, ${totalFail} failed`)
+            : L(`✅ ${label}: ${totalOk}대 C++ v3.0 전송 완료`, `✅ ${label}: Dispatched to ${totalOk} PCs`),
+          totalFail > 0 ? 'info' : 'success'
+        );
+        return;
+      }
+    }
+
+    const chunkSize = 10; // Browser simulator bounded wave fallback
     let done = 0;
     let ok = 0;
     let fail = 0;
@@ -501,12 +604,19 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             done += 1;
             return;
           }
+          const envelope = buildEnvelopeV3(
+            JSON.stringify({ kind: opts.kind, cmd: opts.cmd || 'poll', rulesAdded: opts.rulesAdded || 0 }),
+            effectiveSecret,
+            senderHwid,
+            ip
+          );
           const res = hostControl.onExecuteHostCommand({
             kind: opts.kind,
             cmd: opts.cmd,
             authToken,
             masterKey,
             rulesAdded: opts.rulesAdded,
+            envelope,
           });
           done += 1;
           if (!res.ok) {
@@ -604,12 +714,40 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       return;
     }
 
+    if (licenseInfo) {
+      const quota = enforceSeatQuota(licenseInfo, fallbackTargets.length);
+      if (!quota.allowed) {
+        onToast?.(
+          L(
+            `🔒 ${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro/Enterprise 인증이 필요합니다.`,
+            `🔒 Exceeded ${licenseInfo.tier} limit (${quota.maxSeats} seats) for Staggered WOL.`
+          ),
+          'error'
+        );
+        onOpenCommercialLicense?.();
+        return;
+      }
+    }
+
     onPlaySound?.('actionSuccess');
     setBatchRunning(true);
     const label = `Staggered WOL (${wolStepMs}ms)`;
     setBatchProgress({ done: 0, total: fallbackTargets.length, ok: 0, fail: 0, label });
 
     const stepDelay = Math.min(250, Math.max(40, Math.round(wolStepMs / 3)));
+    if (isCppWebView2Runtime()) {
+      const macsCsv = fallbackTargets
+        .map(ip => devices.find(d => d.ip === ip)?.mac || '')
+        .filter(Boolean)
+        .join(',');
+      if (macsCsv) {
+        await invokeCppHostRpc('dispatch_wol_batch', {
+          macs_csv: macsCsv,
+          step_ms: wolStepMs,
+        }, Math.max(4000, fallbackTargets.length * wolStepMs + 2000));
+      }
+    }
+
     for (let i = 0; i < fallbackTargets.length; i++) {
       const ip = fallbackTargets[i];
       await new Promise(res => setTimeout(res, stepDelay));
@@ -770,10 +908,26 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 `전체 ${kpis.total}대 · 온라인 ${kpis.online}대 · 오프라인 ${kpis.offline}대 · 실패 ${kpis.failed}대 · 선택 ${kpis.selected}대`,
                 `Total ${kpis.total} · Online ${kpis.online} · Offline ${kpis.offline} · Failed ${kpis.failed} · Selected ${kpis.selected}`
               )}
+              {licenseInfo && (
+                <span>
+                  {' · '}
+                  {licenseInfo.tier} ({licenseInfo.maxSeats === 0 ? L('무제한', 'Unlimited') : `${licenseInfo.maxSeats} seats`}) · v3.0 HMAC
+                </span>
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenCommercialLicense && (
+              <button
+                type="button"
+                onClick={onOpenCommercialLicense}
+                className={`px-2.5 py-1.5 rounded border font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+              >
+                <KeyRound className="w-3.5 h-3.5 text-amber-500" />
+                <span>{licenseInfo ? `${licenseInfo.tier} (${licenseInfo.maxSeats === 0 ? '∞' : licenseInfo.maxSeats})` : 'v3.0 License'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

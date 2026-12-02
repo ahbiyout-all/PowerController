@@ -5,6 +5,35 @@
 
 ---
 
+## [v3.0.0] - 2026-12-02 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 3차 전수 감사 픽스)
+
+### 🚀 1. Client & Network Scheduler 양측 C++20 Win32 + Microsoft Edge WebView2 하이브리드 전면 전환
+- **독립 C++20 네이티브 스위트 신설 (`/cpp/`)**:
+  - `PowerController.exe` (`cpp/apps/power_controller_main.cpp`) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`) 모두 Python/Tkinter 런타임 의존성 없는 **네이티브 C++20 + Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 재구축.
+  - 기존 12종 순수 창작 C/C++ DLL(`PowerCoreNative.dll`, `FirewallNative.dll`, `SysPowerHook.dll`, `PowerExecNative.dll` 등) 동적 로드(`NativeHardwareSuite`) 및 Win32 네이티브 시스템 트레이·**30초 자동 닫힘 규칙 알림 모달(`showRuleNotificationModal30s`)** 탑재.
+  - CMake 기반 Windows x64 빌드 파이프라인 (`cpp/CMakeLists.txt`, `build_cpp.bat`, `scripts/build_packages.py`) 및 C++20 단위/루프백 소켓 검증 스위트 (`cpp/tests/cpp_v3_test.cpp`) 구축.
+
+### 🔑 2. 상용 HWID 바인딩 라이선스 인증 및 대수(Seat Quota) 제한 엔진 (`LicenseEngine`)
+- **Tier 체계 및 좌석 수 제한**:
+  - **TRIAL**: 최대 **5대** PC 제어 제한 (평가판)
+  - **PRO**: 최대 **50대** PC 제어 허용 (표준 컴퓨터실/기업용)
+  - **ENTERPRISE**: **무제한** PC 제어 허용 (`PERPETUAL` / 커스텀 만료)
+- **오프라인 암호화 서명 키 (`PCR3-...`)**: 장치 하드웨어 지문(`PC30-XXXX-XXXX-XXXX`, Windows `MachineGuid` + 볼륨 시리얼 + 물리 MAC SHA-256) 바인딩 및 HMAC-SHA256 24자리 서명 검증으로 키 위조·무단 복제 방지.
+- **프론트엔드·백엔드 동시 쿼터 차단**: `LabNetworkFleetPanel` 병렬 제어 및 순차 WOL 실행 시 허용 대수 초과 시 즉시 차단하고 상용 라이선스 센터(`CommercialLicenseModal`)로 안내.
+
+### 🔐 3. Commercial v3.0 암호화 통신 규약 & 엄격 리플레이 방어 (`proto_ver: "3.0"`)
+- **레거시 v2.9.x 비호환 및 강제 업그레이드**: `proto_ver == "3.0"` 이외의 모든 레거시 평문/구버전 패킷 즉시 거부 (`UnsupportedProtocolVersion`).
+- **필수 HMAC-SHA256 & 인증 암호화 (`CryptoV3`)**: `[16B Random Salt][32B HMAC-SHA256 Tag][Keystream Ciphertext]` 봉투 직렬화 및 `CanonicalSigningString` HMAC 서명 상수시간(`constantTimeEquals`) 검증.
+- **Anti-Replay 이중 방어 (`ReplayGuard`)**: UTC `±60s` 타임스탬프 허용 윈도우 + `120s` TTL / `8192`-슬롯 `msg_id` 논스 캐시로 재전송·캡처 패킷 리플레이 공격 100% 차단.
+
+### 🛠️ 4. 전수 자아성찰(Deep Audit) 3차 결함 수정 및 UAC/LAN/CI 하드닝
+- **`Program Files` UAC `E_ACCESSDENIED` 원천 해소 (`Win32WebView2Host::writableDataPath`)**: `WebView2Cache`, `.lic` 라이선스 파일, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 `%LOCALAPPDATA%\PowerController\`로 안전 격리 저장하고 `executableDirectory()` 기준 DLL/UI 탐색으로 시작 프로그램 기동 CWD 불일치 해소.
+- **WebView2 COM 수명·가시성·런타임 미설치 폴백 보강**: 비동기 환경 생성 중 창 파괴 가드(`window_destroyed`), `put_IsVisible(TRUE)`, 런타임 미설치 시 Win32 대체 상태 창(`WM_WEBVIEW2_FALLBACK`) 표시.
+- **실LAN UDP 9985 다중 NIC 매칭 & 파서·소켓 하드닝**: `NetV3Transport` 기본 바인딩 `"auto"` 전환 및 OS 인터페이스 IPv4 동적 열거 매칭(`isLocalTargetMatch`), `sendWolMagicPacket` `inet_pton` 실패 반환, Windows `shutdown(SD_BOTH)`, `jsonExtractBool` 토큰 경계 검사, `validateLicenseKey` 좌석 숫자 전용 검증 추가.
+- **UI ↔ C++ 런타임 RPC 완성 & CI WebView2 SDK 프로비저닝**: `App.tsx` `reset_to_trial` / `simulate_replay_test` 브리지 연결, `.github/workflows/release.yml`에 `Microsoft.Web.WebView2` NuGet SDK 자동 설치 단계 추가 및 전체 `v3.0.0` SSOT 동기화 완료.
+
+---
+
 ## [v2.9.2] - 2026-11-26 (50대 컴퓨터실 통합 관제, 12대 순수 창작 DLL, 표준 6단계 설치 & 2차 전수 감사 픽스)
 
 ### 🖥️ 1. 50대 컴퓨터실 통합 원격 제어 타워 (`PowerNetworkScheduler`) & 개별 디바이스 제어판 (`DeviceController`)

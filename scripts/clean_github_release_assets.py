@@ -26,9 +26,9 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def get_app_version():
     try:
         with open(os.path.join(ROOT_DIR, "package.json"), "r", encoding="utf-8") as f:
-            return json.load(f).get("version", "2.9.2").strip()
+            return json.load(f).get("version", "3.0.0").strip()
     except Exception:
-        return "2.9.2"
+        return "3.0.0"
 
 def prune_release_assets(token=None, tag_name=None):
     version = get_app_version()

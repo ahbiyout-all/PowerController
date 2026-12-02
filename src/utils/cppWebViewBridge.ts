@@ -1,0 +1,114 @@
+/**
+ * Bidirectional JSON-RPC Bridge for Microsoft Edge WebView2 (C++20 Win32 Host).
+ * Uses window.chrome.webview when hosted inside PowerController.exe or
+ * PowerNetworkScheduler.exe, and returns null/false cleanly in browser preview.
+ */
+
+export interface CppRpcBaseResponse {
+  id: string;
+  ok: boolean;
+  message?: string;
+  [key: string]: unknown;
+}
+
+interface WebView2MessageEvent {
+  data: string | Record<string, unknown>;
+}
+
+interface WebView2Global {
+  postMessage: (message: string) => void;
+  addEventListener?: (type: 'message', listener: (ev: WebView2MessageEvent) => void) => void;
+  removeEventListener?: (type: 'message', listener: (ev: WebView2MessageEvent) => void) => void;
+}
+
+declare global {
+  interface Window {
+    chrome?: {
+      webview?: WebView2Global;
+    };
+  }
+}
+
+interface PendingRpcEntry {
+  resolve: (value: CppRpcBaseResponse | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const pendingRpcRequests = new Map<string, PendingRpcEntry>();
+let messageListenerAttached = false;
+
+function ensureMessageListener() {
+  if (messageListenerAttached || typeof window === 'undefined') return;
+  const wv = window.chrome?.webview;
+  if (!wv?.addEventListener) return;
+
+  wv.addEventListener('message', (ev: WebView2MessageEvent) => {
+    try {
+      const payload =
+        typeof ev.data === 'string'
+          ? (JSON.parse(ev.data) as CppRpcBaseResponse)
+          : (ev.data as CppRpcBaseResponse);
+      if (!payload || typeof payload.id !== 'string') return;
+      const entry = pendingRpcRequests.get(payload.id);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      pendingRpcRequests.delete(payload.id);
+      entry.resolve(payload);
+    } catch {
+      // Ignore unrelated non-RPC WebView2 notifications
+    }
+  });
+  messageListenerAttached = true;
+}
+
+export function isCppWebView2Runtime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.chrome?.webview?.postMessage);
+}
+
+export function postCppHostRpc(method: string, params: Record<string, unknown> = {}): boolean {
+  if (!isCppWebView2Runtime()) return false;
+  try {
+    window.chrome!.webview!.postMessage(
+      JSON.stringify({
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        method,
+        ...params,
+      })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function invokeCppHostRpc<T extends CppRpcBaseResponse = CppRpcBaseResponse>(
+  method: string,
+  params: Record<string, unknown> = {},
+  timeoutMs = 2500
+): Promise<T | null> {
+  if (!isCppWebView2Runtime()) {
+    return Promise.resolve(null);
+  }
+  ensureMessageListener();
+
+  const id = `rpc-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  return new Promise<T | null>(resolve => {
+    const timer = setTimeout(() => {
+      pendingRpcRequests.delete(id);
+      resolve(null);
+    }, timeoutMs);
+
+    pendingRpcRequests.set(id, {
+      resolve: value => resolve(value as T | null),
+      timer,
+    });
+
+    try {
+      window.chrome!.webview!.postMessage(JSON.stringify({ id, method, ...params }));
+    } catch {
+      clearTimeout(timer);
+      pendingRpcRequests.delete(id);
+      resolve(null);
+    }
+  });
+}

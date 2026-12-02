@@ -1,28 +1,22 @@
 # PowerController 데스크톱 앱 문제 해결 및 빌드 가이드 (Desktop App Troubleshooting & Build Guide)
 
-본 문서는 데스크톱 애플리케이션(`main.py` 및 컴파일된 `PowerController.exe`)에서 **"수정된 내용이 데스크톱 앱에 적용되지 않는 현상"**의 원인과 해결 방법, 그리고 최신 소스 코드를 실행 파일로 빌드 및 배포하는 절차를 상세히 안내합니다.
+본 문서는 C++20 Win32+WebView2 하이브리드 애플리케이션(`PowerController.exe` 및 `PowerNetworkScheduler.exe`)에서 **"수정된 내용이 데스크톱 앱에 적용되지 않는 현상"**, **"Program Files UAC 권한 및 WebView2 초기화 실패"**, 그리고 최신 소스를 빌드·배포하는 절차를 안내합니다.
 
 ---
 
-## 🔍 1. "수정된 내용이 데스크톱 앱에 적용 안 됨" 현상 분석 및 원인
+## 🔍 1. 주요 원인 및 증상 분석
 
-사용자 또는 개발자가 소스 코드를 변경하거나 설정을 저장했음에도 불구하고 데스크톱 앱에 반영되지 않는 현상은 주로 다음 **두 가지 핵심 원인**에 의해 발생합니다.
-
-### 🔴 원인 1: 소스 코드(`main.py`) 수정 후 실행 파일(`.exe`) 재빌드 미실행
+### 🔴 원인 1: 소스 코드 수정 후 C++20 / React WebView2 UI 번들 재빌드 미실행
 * **상황**:
-  * 파이썬 스크립트 파일(`main.py`)을 수정하더라도, 이미 컴파일된 독립 실행 파일(`dist\PowerController.exe` 또는 설치된 `PowerController.exe`)은 이전 소스 코드가 동결(Frozen)되어 패키징된 상태입니다.
-  * 따라서 수정된 소스를 실행 파일에 적용하려면 반드시 **빌드 스크립트(`build.bat`)를 실행하여 새로운 바이너리로 컴파일**해야 합니다.
-* **증상**:
-  * 새로 추가된 UI 위젯 테마, 차임벨 소리, 팝업 창 등의 최신 코드가 실행 파일에서 나타나지 않음.
+  * React 프론트엔드(`src/*`) 또는 C++20 호스트(`/cpp/*`) 수정 후 `npm run build` 및 `build_cpp.bat`(CMake)을 실행하지 않으면, 설치본이 이전 `dist/` 및 `.exe` 바이너리를 계속 로드합니다.
 
 ---
 
-### 🔴 원인 2: Windows UAC(사용자 계정 컨트롤) 권한 차단으로 인한 설정 저장 실패
+### 🔴 원인 2: Windows UAC(사용자 계정 컨트롤) 권한 차단으로 인한 설정·WebView2 캐시 실패
 * **상황**:
-  * 인스톨러(`installer.py`)를 통해 설치하거나 `C:\Program Files\PowerController\` 경로에 앱을 배치한 경우, 해당 디렉터리는 Windows 보안 정책상 **관리자 권한(Administrator Privileges)** 없이는 일반 사용자가 파일을 생성하거나 수정할 수 없습니다.
-  * 기존 구조에서는 설정 파일(`power_timer_settings.json`, `power_schedules.json`, `power_history.json`)을 프로그램 실행 파일과 동일한 디렉터리에 기록하려 하였고, 일반 사용자 권한 실행 시 `PermissionError`가 무시(pass)되면서 **설정이나 스케줄이 영구 저장되지 않고 앱 종료 시 사라지는 문제**가 발생했습니다.
+  * `C:\Program Files\PowerController\` 경로에서는 일반 사용자 권한으로 `.lic` 라이선스, `power_scheduler_rules.json`, `fleet_roster_v3.json` 및 WebView2 `userDataFolder`(`EBWebView`)를 생성할 수 없어 `E_ACCESSDENIED` (`0x80070005`)가 발생할 수 있습니다.
 * **증상**:
-  * 환경설정에서 위젯 테마, 폰트, 투명도를 바꾸거나 새 스케줄을 추가해도 앱을 껐다 켜면 이전 기본값으로 초기화됨.
+  * WebView2 화면이 흰 화면/대체 폴백 창으로 표시되거나, 라이선스·스케줄·로스터가 앱 재실행 시 초기화됨.
 
 ---
 
@@ -35,46 +29,29 @@
 
 ---
 
-## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v2.7.0 적용 완료)
+## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.0 적용 완료)
 
-### ✅ 해결책 A: `%APPDATA%\PowerController\` 안전 저장소 분리 (`get_data_filepath`)
-PowerController v2.7.0부터는 프로그램 구동 시 쓰기 권한을 자동으로 사전 검사하고, 안전한 사용자 데이터 경로로 분기하는 `get_data_filepath(filename)` 함수를 탑재했습니다.
+### ✅ 해결책 A: `%LOCALAPPDATA%\PowerController\` 안전 저장소 격리 (`writableDataPath` & `executableDirectory`)
+PowerController v3.0.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
 
-1. **동작 원리**:
-   * 현재 실행 디렉터리에 쓰기 권한이 있는지 임시 파일 생성 테스트를 수행합니다.
-   * `C:\Program Files\` 등 보호된 디렉터리이거나 쓰기 권한이 없는 경우, Windows 표준 사용자 데이터 디렉터리인 **`%APPDATA%\PowerController\`** (`C:\Users\<사용자명>\AppData\Roaming\PowerController\`) 경로를 생성하고 해당 위치에 설정 및 데이터 파일을 저장합니다.
-2. **무손실 마이그레이션**:
-   * 기존 실행 디렉터리에 구버전 설정 파일이 남아있는 경우, 새 `%APPDATA%` 폴더로 데이터를 자동 복사하여 사용자의 기존 스케줄과 설정이 유실되지 않도록 보장합니다.
-3. **영구 지속성 확보**:
-   * 일반 사용자 권한으로 실행하더라도 `%APPDATA%`에는 100% 쓰기 권한이 보장되므로, 모든 테마, 스케줄, 타이머 설정이 안전하게 영구 저장됩니다.
+1. **사용자 데이터 & WebView2 캐시 격리 (`writableDataPath`)**:
+   * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
+2. **시작 프로그램 CWD 독립 탐색 (`executableDirectory`)**:
+   * Windows 시작 프로그램이나 바로가기로 실행되어 작업 디렉터리(CWD)가 `C:\Windows\System32` 등으로 바뀌어도 `GetModuleFileNameW` 기반 실행 파일 폴더에서 `dist\index.html` 및 12대 순수 창작 DLL을 정확히 로드합니다.
+3. **WebView2 미설치 환경 자동 폴백 (`WM_WEBVIEW2_FALLBACK`)**:
+   * Microsoft Edge WebView2 런타임이 없는 PC에서도 백그라운드 TCP 9988 / UDP 9985·9986 엔진이 정상 기동되며 Win32 상태 안내 창으로 대체 표출됩니다.
 
 ---
 
-### ✅ 해결책 B: 소스 코드 수정 후 데스크톱 실행 파일 컴파일 (`build.bat`)
-수정된 최신 기능(5종 미니 위젯 테마, 정각 차임벨, 부팅 시 오늘 작업 브리핑 등)을 데스크톱 실행 파일에 반영하기 위해 다음 절차를 따릅니다.
-
-#### 🚀 1단계: Windows 명령 프롬프트(CMD) 또는 배치 파일 실행
-프로젝트 루트 디렉터리에서 `build.bat`을 실행합니다:
-```bat
-build.bat
+### ✅ 해결책 B: 소스 코드 수정 후 C++20 & WebView2 재빌드 (`build_cpp.bat`)
+```cmd
+npm run build
+build_cpp.bat
+python scripts/build_packages.py
 ```
-
-#### 📦 2단계: 자동 빌드 프로세스 수행
-`build.bat`은 내부적으로 다음 단계를 자동으로 처리합니다:
-1. 파이썬 환경 및 필수 라이브러리(`pyinstaller`, `pillow` 등) 확인
-2. 최신 버전 번호(`v2.9.2`) 및 메타데이터(`version_*.txt`) 자동 바인딩
-3. 다음 실행 파일 4종 생성 (`dist\` 디렉터리):
-   * `dist\PowerController.exe`: 메인 스마트 전원 제어 에이전트
-   * `dist\PowerNetworkScheduler.exe`: 독립형 네트워크 원격 스케줄 전송기
-   * `dist\ApplySharedSchedules.exe`: 스케줄 자동 주입기
-   * `dist\PowerController_Setup_v2.9.2.exe`: Inno Setup 6 기반 공식 통합 인스톨러
-
-#### 🏃‍♂️ 3단계: 컴파일된 새 실행 파일 실행
-* 개발/테스트 중에는 `dist\PowerController.exe`를 직접 실행하거나,
-* 파이썬 인터프리터로 실시간 소스를 바로 실행할 수 있습니다:
-  ```bash
-  python main.py
-  ```
+1. `dist\index.html` WebView2 UI 자산 최신화 (`npm run build`)
+2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증
+3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.0.exe`** 생성
 
 ---
 
@@ -100,11 +77,12 @@ build.bat
 
 ---
 
-## 📋 3. v2.9.2 신규 기능 정상 반영 확인 체크리스트
+## 📋 3. v3.0.0 Commercial 정상 반영 확인 체크리스트
 
-빌드 완료 후 `dist\PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
+빌드 완료 후 `PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
 
-- [ ] **메인 창 하단 버전 표시**: `버전: v2.9.2` (또는 최신 빌드 버전)으로 표기되는지 확인.
+- [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.0.0` / `proto_ver: "3.0"`으로 표시되는지 확인.
+- [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 하위에 `WebView2Cache` 및 `.lic` 파일이 생성되고 재실행 후 유지되는지 확인.
 - [ ] **개별 디바이스 원격 제어판 (`DeviceController`)**:
   - 웹 제어판 모달 및 데스크톱 시뮬레이터 4번째 창에서 감지된 디바이스별 `Shutdown` / `Restart` / `Sleep` 즉시 제어 및 창 최대화(`Maximize`) 스크롤이 정상 작동하는지 확인.
 - [ ] **브라우저/OS 언어 자동 감지 및 동적 스크립트 생성**:

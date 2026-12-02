@@ -2,8 +2,9 @@
  * Types for the Power Shutdown & Restart Controller app
  */
 
-export const APP_VERSION = '2.9.2';
-export const APP_RELEASE_DATE = '2026-09-26';
+export const APP_VERSION = '3.0.0';
+export const APP_RELEASE_DATE = '2026-12-01';
+export const COMMERCIAL_PROTOCOL_VERSION = '3.0';
 export const DEFAULT_PORT = 3032;
 export const DEVELOPER_NAME = 'AhBiYout';
 export const GITHUB_REPO_OWNER = 'AhBiYout-all';
@@ -12,6 +13,59 @@ export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
 export const OFFICIAL_BLOG_URL = 'https://ahbiyoutvibe.blogspot.com/';
 export const COMPANY_URL = 'https://www.cisnet.co.kr';
+
+export type LicenseTier = 'TRIAL' | 'PRO' | 'ENTERPRISE';
+
+export interface LicenseInfo {
+  valid: boolean;
+  tier: LicenseTier;
+  maxSeats: number; // 0 = Unlimited (Enterprise)
+  boundHwid: string;
+  expiresAt: string; // "YYYY-MM-DD", "TRIAL-14D", or "PERPETUAL"
+  licenseKey: string;
+  statusMessage: string;
+}
+
+export interface QuotaCheckResult {
+  allowed: boolean;
+  reason: string;
+  maxSeats: number;
+}
+
+export interface EnvelopeV3 {
+  proto_ver: string;
+  msg_id: string;
+  timestamp: number;
+  sender_hwid: string;
+  target_ip: string;
+  cipher_payload: string;
+  hmac: string;
+}
+
+export type VerifyStatusV3 =
+  | 'OK'
+  | 'INVALID_JSON'
+  | 'UNSUPPORTED_PROTOCOL_VERSION'
+  | 'TIMESTAMP_OUT_OF_WINDOW'
+  | 'REPLAY_DETECTED'
+  | 'MISSING_SIGNATURE'
+  | 'INVALID_HMAC'
+  | 'DECRYPT_FAILED';
+
+export interface ReplayGuardStats {
+  cachedNonces: number;
+  blockedReplays: number;
+  blockedInvalidHmac: number;
+  verifiedCount: number;
+}
+
+export interface SecurityAuditEvent {
+  id: string;
+  timestamp: string;
+  status: VerifyStatusV3;
+  sourceIp: string;
+  detail: string;
+}
 
 export type PowerMode = 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm';
 
@@ -41,13 +95,15 @@ export interface HostControlCommand {
   authToken?: string;
   masterKey?: string;
   rulesAdded?: number;
+  envelope?: EnvelopeV3;
 }
 
 export interface HostControlBridge {
   networkReceiveEnabled: boolean;
   hostAuthToken: string;
   masterRecoveryKey: string;
-  onExecuteHostCommand: (command: HostControlCommand) => { ok: boolean; message: string };
+  licenseInfo?: LicenseInfo;
+  onExecuteHostCommand: (command: HostControlCommand) => { ok: boolean; message: string; status?: VerifyStatusV3 };
 }
 
 export interface LabDevice {

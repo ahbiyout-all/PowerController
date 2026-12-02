@@ -45,7 +45,8 @@ import {
   BatteryFull,
   BatteryMedium,
   BatteryLow,
-  Zap
+  Zap,
+  KeyRound,
 } from 'lucide-react';
 import {
   PowerMode,
@@ -56,6 +57,9 @@ import {
   LabDevice,
   HostControlBridge,
   HostControlCommand,
+  LicenseInfo,
+  ReplayGuardStats,
+  SecurityAuditEvent,
   APP_VERSION,
 } from './types';
 import { soundEngine, SOUND_THEMES } from './utils/soundEngine';
@@ -70,6 +74,16 @@ import DesktopAppView, { DesktopWindowType } from './components/DesktopAppView';
 import { LabNetworkFleetPanel, generate50LabPreset } from './components/LabNetworkFleetPanel';
 import { GitHubUpdateBanner } from './components/GitHubUpdateBanner';
 import BatteryHistoryChart from './components/BatteryHistoryChart';
+import { CommercialLicenseModal } from './components/CommercialLicenseModal';
+import {
+  createTrialLicense,
+  getOrCreateDeviceHwid,
+  loadSavedLicense,
+  saveLicenseKey,
+  validateLicenseKey,
+} from './utils/licenseV3';
+import { buildEnvelopeV3, ReplayGuardV3 } from './utils/protocolV3';
+import { invokeCppHostRpc, isCppWebView2Runtime, postCppHostRpc } from './utils/cppWebViewBridge';
 import {
   AppLang,
   getInitialLanguage,
@@ -474,10 +488,69 @@ export default function App() {
     }
   });
   const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('PowerRescue#2026!Admin');
+  const [deviceHwid, setDeviceHwid] = useState<string>(() => getOrCreateDeviceHwid());
+  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicense(getOrCreateDeviceHwid()));
+  const [isCommercialLicenseOpen, setIsCommercialLicenseOpen] = useState<boolean>(false);
+  const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(60, 120, 8192));
+  const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
+  const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
+
+  useEffect(() => {
+    if (!isCppWebView2Runtime()) return;
+    let cancelled = false;
+    (async () => {
+      const licResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        hwid?: string;
+        tier?: string;
+        max_seats?: number;
+        expires_at?: string;
+        license_key?: string;
+        valid?: boolean;
+        message?: string;
+      }>('get_license_state');
+      if (!cancelled && licResp?.ok && licResp.hwid) {
+        setDeviceHwid(licResp.hwid);
+        const tier =
+          licResp.tier === 'ENTERPRISE' || licResp.tier === 'PRO' || licResp.tier === 'TRIAL'
+            ? licResp.tier
+            : 'TRIAL';
+        setLicenseInfo({
+          valid: Boolean(licResp.valid),
+          tier,
+          maxSeats: typeof licResp.max_seats === 'number' ? licResp.max_seats : tier === 'ENTERPRISE' ? 0 : tier === 'PRO' ? 50 : 5,
+          expiresAt: licResp.expires_at || 'TRIAL',
+          boundHwid: licResp.hwid,
+          licenseKey: licResp.license_key || '',
+          statusMessage: licResp.message || 'C++20 Native License Hydrated',
+        });
+      }
+
+      const rgResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        cached_nonces?: number;
+        blocked_replays?: number;
+        blocked_invalid_hmac?: number;
+      }>('get_replay_metrics');
+      if (!cancelled && rgResp?.ok) {
+        setReplayStats(prev => ({
+          ...prev,
+          cachedNonces: rgResp.cached_nonces ?? prev.cachedNonces,
+          blockedReplays: rgResp.blocked_replays ?? prev.blockedReplays,
+          blockedInvalidHmac: rgResp.blocked_invalid_hmac ?? prev.blockedInvalidHmac,
+        }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [remoteControlLogs, setRemoteControlLogs] = useState<string[]>(() => [
     initialLang === 'en'
-      ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (TCP 9988 / UDP 9986 linked)`
-      : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine] 원격 제어판 초기화 완료 (TCP 9988 / UDP 9986 연동 대기 중)`
+      ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine v3.0] Commercial C++20 encrypted fleet bridge ready`
+      : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine v3.0] 상용 암호화 C++20 관제 브릿지 준비 완료 (HMAC + Anti-Replay)`
   ]);
 
   const appendRemoteControlLog = (line: string) => {
@@ -559,6 +632,9 @@ export default function App() {
     try {
       localStorage.setItem('power_host_auth_token', token);
     } catch {}
+    if (isCppWebView2Runtime() && token.trim()) {
+      postCppHostRpc('set_site_secret', { site_secret: token.trim() });
+    }
   };
 
   const handleSchedulerAuthTokenChange = (token: string) => {
@@ -566,9 +642,128 @@ export default function App() {
     try {
       localStorage.setItem('power_scheduler_auth_token', token);
     } catch {}
+    if (isCppWebView2Runtime() && token.trim()) {
+      postCppHostRpc('set_site_secret', { site_secret: token.trim() });
+    }
+  };
+
+  const recordSecurityAuditEvent = (evt: SecurityAuditEvent) => {
+    setSecurityAuditEvents(prev => [evt, ...prev.slice(0, 39)]);
+    setReplayStats(replayGuardRef.current.getStats());
+  };
+
+  const handleActivateCommercialLicense = (rawKey: string): { ok: boolean; message: string } => {
+    const res = validateLicenseKey(rawKey, deviceHwid);
+    if (!res.valid) {
+      addLog(`🔒 [License v3.0] ${res.statusMessage}`);
+      return { ok: false, message: res.statusMessage };
+    }
+    setLicenseInfo(res);
+    saveLicenseKey(res.licenseKey);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('activate_license', { license_key: res.licenseKey });
+    }
+    addLog(`🔑 [License v3.0] ${res.statusMessage}`);
+    triggerNotification(
+      lang === 'en'
+        ? `🔑 Activated ${res.tier} License (${res.maxSeats === 0 ? 'Unlimited' : res.maxSeats} seats)`
+        : `🔑 ${res.tier} 상용 라이선스 인증 완료 (${res.maxSeats === 0 ? '무제한' : `${res.maxSeats}대`})`,
+      'success'
+    );
+    return { ok: true, message: res.statusMessage };
+  };
+
+  const handleResetToTrialLicense = () => {
+    const trial = createTrialLicense(deviceHwid);
+    setLicenseInfo(trial);
+    saveLicenseKey('');
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('reset_to_trial');
+    }
+    addLog('🔑 [License v3.0] Reset to Commercial Trial Edition (5 seats).');
+  };
+
+  const handleReplayGuardTest = (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => {
+    const secret = hostAuthToken || 'CisnetMasterToken2026';
+    const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
+
+    if (isCppWebView2Runtime()) {
+      void invokeCppHostRpc<{ id: string; ok: boolean; blocked_reason?: string }>('simulate_replay_test', {
+        scenario,
+      }).then(nativeRes => {
+        if (nativeRes) {
+          appendRemoteControlLog(
+            `[${ts}] [C++ Native ReplayGuard] ${nativeRes.blocked_reason || scenario}`
+          );
+        }
+      });
+    }
+
+    if (scenario === 'replay') {
+      const env = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'alarm' }), secret, deviceHwid, '127.0.0.1');
+      const first = replayGuardRef.current.verifyAndUnseal(env, secret);
+      recordSecurityAuditEvent({
+        id: `${Date.now()}-1`,
+        timestamp: ts,
+        status: first.status,
+        sourceIp: '192.168.10.101',
+        detail: first.ok ? 'Packet #1 accepted (nonce stored in ReplayGuard cache)' : first.errorMessage,
+      });
+      const second = replayGuardRef.current.verifyAndUnseal(env, secret);
+      recordSecurityAuditEvent({
+        id: `${Date.now()}-2`,
+        timestamp: ts,
+        status: second.status,
+        sourceIp: '192.168.10.101',
+        detail: second.errorMessage,
+      });
+      appendRemoteControlLog(`[${ts}] [ReplayGuard v3.0] ${second.errorMessage}`);
+      triggerNotification(
+        lang === 'en' ? '🛡️ Replay attack packet blocked as expected.' : '🛡️ 중복 Nonce 리플레이 공격 패킷이 정상 차단되었습니다.',
+        'success'
+      );
+      return;
+    }
+
+    if (scenario === 'downgrade_v2') {
+      const env = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'alarm' }), secret, deviceHwid, '127.0.0.1');
+      env.proto_ver = '2.9.2';
+      const res = replayGuardRef.current.verifyAndUnseal(env, secret);
+      recordSecurityAuditEvent({
+        id: `${Date.now()}-v2`,
+        timestamp: ts,
+        status: res.status,
+        sourceIp: '192.168.10.99',
+        detail: res.errorMessage,
+      });
+      appendRemoteControlLog(`[${ts}] [Protocol v3.0] ${res.errorMessage}`);
+      triggerNotification(
+        lang === 'en' ? '⛔ Legacy v2.9.2 packet rejected strictly.' : '⛔ 구버전 v2.9.2 다운그레이드 패킷이 엄격 거부되었습니다.',
+        'success'
+      );
+      return;
+    }
+
+    const tampered = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'shutdown' }), secret, deviceHwid, '127.0.0.1');
+    tampered.hmac = `${tampered.hmac.slice(0, -1)}${tampered.hmac.endsWith('0') ? '1' : '0'}`;
+    const resTamper = replayGuardRef.current.verifyAndUnseal(tampered, secret);
+    recordSecurityAuditEvent({
+      id: `${Date.now()}-hmac`,
+      timestamp: ts,
+      status: resTamper.status,
+      sourceIp: '192.168.10.200',
+      detail: resTamper.errorMessage,
+    });
+    appendRemoteControlLog(`[${ts}] [HMAC-SHA256] ${resTamper.errorMessage}`);
+    triggerNotification(
+      lang === 'en' ? '🔐 Tampered HMAC packet rejected.' : '🔐 위변조된 HMAC 서명 패킷이 즉시 차단되었습니다.',
+      'success'
+    );
   };
 
   const handleExecuteHostCommand = (command: HostControlCommand): { ok: boolean; message: string } => {
+    const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
+
     if (command.kind !== 'poll' && !networkReceiveEnabled) {
       const msg = lang === 'en'
         ? 'Host TCP 9988 receiver is disabled (locked)'
@@ -577,25 +772,41 @@ export default function App() {
       return { ok: false, message: msg };
     }
 
-    const tokenMatches =
-      !hostAuthToken ||
-      command.authToken === hostAuthToken ||
-      (command.masterKey && command.masterKey === masterRecoveryKey);
-
-    if (command.kind !== 'poll' && !tokenMatches) {
-      const msg = lang === 'en'
-        ? 'HMAC / Auth token mismatch rejected by Host PC'
-        : '보안 인증 토큰 불일치로 호스트 PC에서 거부됨';
-      addLog(`🔒 [TCP 9988] ${msg}`);
-      return { ok: false, message: msg };
+    // Strict Commercial v3.0 HMAC + Anti-Replay Verification when envelope is provided
+    if (command.envelope) {
+      const secret = hostAuthToken || 'CisnetMasterToken2026';
+      const vr = replayGuardRef.current.verifyAndUnseal(command.envelope, secret);
+      recordSecurityAuditEvent({
+        id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        timestamp: ts,
+        status: vr.status,
+        sourceIp: command.envelope.target_ip || '127.0.0.1',
+        detail: vr.ok ? `proto_ver=3.0 HMAC verified (${command.cmd || command.kind})` : vr.errorMessage,
+      });
+      if (!vr.ok) {
+        addLog(`🔒 [v3.0 ReplayGuard] ${vr.errorMessage}`);
+        return { ok: false, message: vr.errorMessage };
+      }
+    } else if (command.kind !== 'poll') {
+      const tokenMatches =
+        !hostAuthToken ||
+        command.authToken === hostAuthToken ||
+        (command.masterKey && command.masterKey === masterRecoveryKey);
+      if (!tokenMatches) {
+        const msg = lang === 'en'
+          ? 'HMAC / Auth token mismatch rejected by Host PC'
+          : '보안 인증 토큰 불일치로 호스트 PC에서 거부됨';
+        addLog(`🔒 [TCP 9988] ${msg}`);
+        return { ok: false, message: msg };
+      }
     }
 
     if (command.kind === 'poll') {
       return {
         ok: true,
         message: networkReceiveEnabled
-          ? (lang === 'en' ? 'Host telemetry synced (9988 ON)' : '호스트 텔레메트리 동기화 (9988 ON)')
-          : (lang === 'en' ? 'Host telemetry synced (9988 OFF)' : '호스트 텔레메트리 동기화 (9988 OFF)'),
+          ? (lang === 'en' ? 'Host telemetry synced (9988 v3.0 ON)' : '호스트 텔레메트리 동기화 (9988 v3.0 ON)')
+          : (lang === 'en' ? 'Host telemetry synced (9988 v3.0 OFF)' : '호스트 텔레메트리 동기화 (9988 v3.0 OFF)'),
       };
     }
 
@@ -662,6 +873,7 @@ export default function App() {
     networkReceiveEnabled,
     hostAuthToken,
     masterRecoveryKey,
+    licenseInfo,
     onExecuteHostCommand: handleExecuteHostCommand,
   };
 
@@ -1968,6 +2180,34 @@ export default function App() {
           masterRecoveryKey={masterRecoveryKey}
           onMasterRecoveryKeyChange={setMasterRecoveryKey}
           hostControl={hostControlBridge}
+          licenseInfo={licenseInfo}
+          deviceHwid={deviceHwid}
+          onOpenCommercialLicense={() => setIsCommercialLicenseOpen(true)}
+        />
+
+        <CommercialLicenseModal
+          isOpen={isCommercialLicenseOpen}
+          onClose={() => setIsCommercialLicenseOpen(false)}
+          lang={lang}
+          theme={theme}
+          deviceHwid={deviceHwid}
+          licenseInfo={licenseInfo}
+          siteSecret={hostAuthToken || 'CisnetMasterToken2026'}
+          replayStats={replayStats}
+          securityEvents={securityAuditEvents}
+          onActivateLicense={handleActivateCommercialLicense}
+          onResetToTrial={handleResetToTrialLicense}
+          onSiteSecretChange={next => {
+            handleHostAuthTokenChange(next);
+            handleSchedulerAuthTokenChange(next);
+          }}
+          onRecordAuditEvent={recordSecurityAuditEvent}
+          onReplayGuardTest={handleReplayGuardTest}
+          runtimeModeLabel={
+            isCppWebView2Runtime()
+              ? 'C++20 Win32 + Microsoft Edge WebView2 Native Bridge'
+              : 'Web Browser / C++20 Hybrid Protocol Engine'
+          }
         />
 
         {/* License Modal Portal */}
@@ -2128,6 +2368,16 @@ Copyright (c) 2026 AhBiYout
                 : (lang === 'en' ? 'Manual' : '수동')}
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setIsCommercialLicenseOpen(true)}
+            className="px-2.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 font-bold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 font-mono"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+            <span>
+              v3.0 · {licenseInfo.tier} ({licenseInfo.maxSeats === 0 ? '∞' : licenseInfo.maxSeats})
+            </span>
+          </button>
           <button
             onClick={() => setViewMode('desktop')}
             className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
@@ -3064,6 +3314,9 @@ Copyright (c) 2026 AhBiYout
                   authToken={schedulerAuthToken}
                   masterKey={masterRecoveryKey}
                   hostControl={hostControlBridge}
+                  licenseInfo={licenseInfo}
+                  senderHwid={deviceHwid}
+                  onOpenCommercialLicense={() => setIsCommercialLicenseOpen(true)}
                   onOpenDeviceController={() => {
                     setDesktopActiveWindow('devices');
                     setViewMode('desktop');
@@ -3294,6 +3547,31 @@ Copyright (c) 2026 AhBiYout
           </motion.div>
         )}
       </AnimatePresence>
+
+      <CommercialLicenseModal
+        isOpen={isCommercialLicenseOpen}
+        onClose={() => setIsCommercialLicenseOpen(false)}
+        lang={lang}
+        theme={theme}
+        deviceHwid={deviceHwid}
+        licenseInfo={licenseInfo}
+        siteSecret={hostAuthToken || 'CisnetMasterToken2026'}
+        replayStats={replayStats}
+        securityEvents={securityAuditEvents}
+        onActivateLicense={handleActivateCommercialLicense}
+        onResetToTrial={handleResetToTrialLicense}
+        onSiteSecretChange={next => {
+          handleHostAuthTokenChange(next);
+          handleSchedulerAuthTokenChange(next);
+        }}
+        onRecordAuditEvent={recordSecurityAuditEvent}
+        onReplayGuardTest={handleReplayGuardTest}
+        runtimeModeLabel={
+          isCppWebView2Runtime()
+            ? 'C++20 Win32 + Microsoft Edge WebView2 Native Bridge'
+            : 'Web Browser / C++20 Hybrid Protocol Engine'
+        }
+      />
 
       {/* License and Terms Modal */}
       <AnimatePresence>

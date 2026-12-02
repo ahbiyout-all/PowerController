@@ -1,18 +1,18 @@
 # PowerController 개발 가이드 (Development Documentation)
 
-이 문서는 **PowerController v2.9.2**의 프로젝트 아키텍처, 구성 요소, 네트워크 보안 파이프라인 및 주요 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
+이 문서는 **PowerController v3.0.0 Commercial**의 C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어 엔진, 양방향 JSON-RPC 브리지 및 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
 
 ---
 
 ## 1. 프로젝트 개요 (Overview)
 
-PowerController는 데스크톱 환경에서 컴퓨터의 전원(종료, 재시작, 절전 등)을 스케줄링하고 자동 감시할 수 있는 **하이브리드 데스크톱 웹 애플리케이션**입니다.
-*   **프론트엔드**: React 19 + Vite + TypeScript + Tailwind CSS 기반의 반응형 Single Page Application (SPA).
-*   **백그라운드 제어 엔진**: Python (Tkinter + Pystray + PIL) 엔진을 활용한 시스템 트레이 실행기 및 실시간 전원 제어 데몬 프로세스.
-*   **데이터 지속성 아키텍처**: Windows UAC 제한을 극복하는 `%APPDATA%\PowerController\` 경로 격리 및 자동 마이그레이션 (`get_data_filepath`).
-*   **원격 제어 & 보안 파이프라인**: TCP 9988 소켓 인증(`network_auth_token`), 마스터 비상 복구 키(`POWER_TIMER_MASTER_KEY`), 사전 명령어 보안 감사 로깅.
-*   **배포 패키징 엔진**: Windows 표준 Inno Setup 6 (`PowerController.iss`) 및 파이썬 인스톨러(`installer.py`) 기반 다계층 강제 종료/파일 락 우회 파이프라인.
-*   **라이선스 체계**: 한국어 및 영어 2종류 표준 라이선스(`STANDARD_LICENSE_KO`, `STANDARD_LICENSE_EN`, `docs/LICENSE_ko.txt`, `docs/LICENSE_en.txt`) 지원.
+PowerController v3.0.0은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
+*   **프론트엔드**: React 19 + Vite + TypeScript + Tailwind CSS 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` / `cppWebViewBridge.ts`.
+*   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
+*   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 경로 격리(`WebView2Cache`, `.lic`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
+*   **Commercial v3.0 암호화 & 라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256), `ReplayGuard` (`±60s` UTC / `8192` 논스 캐시, `v2.9.x` 차단), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
+*   **배포 패키징 엔진**: CMake + Visual Studio/MinGW (`build_cpp.bat`) + `scripts/build_packages.py` + Windows 표준 Inno Setup 6 (`PowerController.iss`).
+*   **라이선스 체계**: 한국어 및 영어 2종류 표준 약관(`docs/LICENSE_ko.txt`, `docs/LICENSE_en.txt`) 및 상용 HWID 라이선스 모델 병행.
 *   **버전 관리 표준**: Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH) 3단계 규약 준수.
 
 ---
@@ -20,77 +20,39 @@ PowerController는 데스크톱 환경에서 컴퓨터의 전원(종료, 재시�
 ## 2. 프로젝트 폴더 구조 (Directory Structure)
 
 ```text
+├── cpp/                          # Commercial v3.0.0 C++20 Win32 + WebView2 네이티브 코어
+│   ├── include/pc_v3/            # crypto_v3.hpp, license_engine.hpp, net_v3_transport.hpp, win32_webview2_host.hpp
+│   ├── src/                      # SHA-256/HMAC/Seal/ReplayGuard, HWID 라이선스, Winsock2/POSIX 소켓, WebView2 COM 호스트
+│   ├── apps/                     # power_controller_main.cpp (수신기), network_scheduler_main.cpp (관제 타워)
+│   ├── tests/                    # cpp_v3_test.cpp (암호 벡터, 리플레이 방어, 라이선스, 루프백 TCP/UDP/WOL/RPC 검증)
+│   └── CMakeLists.txt            # C++20 CMake 빌드 정의 (WebView2 SDK 자동 탐지)
 ├── src/                          # React + TypeScript 프론트엔드 소스코드
-│   ├── components/               # 공통 재사용 컴포넌트 폴더
-│   │   ├── CompactWidget.tsx     # 5종 디자인 테마 및 라이트 모드 고대비 치수를 지원하는 상단고정 위젯
-│   │   ├── DesktopAppView.tsx    # 네이티브 4창 시뮬레이터 (메인·원격스케줄러·공유주입기·DeviceController)
-│   │   ├── LabNetworkFleetPanel.tsx # 50대 컴퓨터실 통합 관제 타워 (그리드/테이블·CSV·순차 WOL·병렬 배치)
-│   │   ├── DeviceControllerModal.tsx # 웹 전용 개별 네트워크 디바이스 원격 제어판 모달
-│   │   ├── StartupTodayTasksModal.tsx # 부팅/시작 시 오늘 예약 작업 브리핑 팝업 모달
-│   │   ├── PowerSimulator.tsx    # 가상 전원 제어 시뮬레이터 (강제 종료 /f 배지 연동)
-│   │   ├── Scheduler.tsx         # 고급 다중 규칙 스케줄러 컴포넌트 (10대 프리셋 연동)
-│   │   ├── FavoritesManager.tsx  # 사용자 정의 프리셋 즐겨찾기 매니저
-│   │   ├── PowerModeSelector.tsx # 전원 동작(종료/재시작/절전/화면끄기/로그아웃/알람) 선택기
-│   │   └── ...
-│   ├── utils/                    # 공통 프론트엔드 유틸리티 모듈
-│   │   ├── i18n.ts               # 브라우저/OS 언어 자동 감지 및 KO/EN 사전 번역 엔진
-│   │   ├── scriptGenerators.ts   # 언어별 동적 주석이 반영된 Python/Inno Setup 스크립트 생성기
-│   │   └── ...
-│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (DraftSettingsState 등)
-│   ├── App.tsx                   # 메인 애플리케이션 상태 관리 및 뷰 조합
-│   └── index.css                 # Tailwind CSS 글로벌 스타일시트 및 폰트 정의
-├── assets/                       # 프로젝트 정적 자산 및 아이콘 이미지
+│   ├── components/               # UI 컴포넌트 (LabNetworkFleetPanel, CommercialLicenseModal, DesktopAppView 등)
+│   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, scriptGenerators.ts
+│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.0.0', DraftSettingsState 등)
+│   ├── App.tsx                   # 메인 애플리케이션 상태 관리 및 WebView2 RPC 연동
+│   └── index.css                 # Tailwind CSS 글로벌 스타일시트
 ├── native/                       # 12대 순수 창작 저수준 C/C++ 네이티브 DLL 소스
-│   ├── power_core_native.c       # PowerCoreNative.dll (초정밀 타이머, 절전방지락, 무음프로세스킬러)
-│   ├── net_beacon_engine.c       # NetBeaconEngine.dll (Winsock2 논블로킹 UDP 비콘 & 512 슬롯 링버퍼)
-│   ├── firewall_native.cpp       # FirewallNative.dll (Windows 방화벽 COM 직결 0.05초 일괄 트랜잭션)
-│   ├── sys_power_hook.c          # SysPowerHook.dll (세션 알림 감지, 배터리/UPS 위험 감시, 초고속 락)
-│   ├── schedule_crypto.c         # ScheduleCrypto.dll (C99 SHA-256, HMAC 디지털 서명, Salt 암호화 봉투)
-│   └── power_exec_native.c       # PowerExecNative.dll (Win32 SE_SHUTDOWN 특권·Direct C ABI 종료/절전)
-│   └── ... (DiskFlushNative, AudioDimmerNative, DisplayDdcNative, LowLevelInputIdleNative, CommanderTcpDispatcherNative, CommanderPingScannerNative)
+│   └── ... (PowerCoreNative, NetBeaconEngine, FirewallNative, SysPowerHook, ScheduleCrypto, PowerExecNative 등)
 ├── docs/                         # 공식 기술 및 사용자 문서 폴더 (SemVer 체계)
-│   ├── README.md                 # 문서 허브 및 인덱스 가이드
-│   ├── patch_notes.md            # 버전별 상세 패치 내역 및 릴리즈 노트
-│   ├── pure_custom_dll_architecture.md # 12대 순수 창작 DLL 동작 원리 · 감사 패치 · 아키텍처 명세
-│   ├── dll_specification.md      # 12대 순수 창작 DLL C ABI 명세 및 컴파일 가이드
-│   ├── WorkLog.md                # 12대 순수 창작 모듈화 로드맵 완료 내역 및 일자별 작업 로그
-│   ├── versioning_policy.md      # Semantic Versioning 3단계 규약 및 버전 산정 기준
-│   ├── security_guidelines.md    # 네트워크 통신 아키텍처 및 보안 운영 지침
-│   ├── desktop_troubleshooting_guide.md # 데스크톱 앱 변경사항 미반영 원인, APPDATA 격리, 빌드 가이드
-│   ├── force_close_guide.md      # 강제 종료 플래그(/f) 상세 기술 및 운영 가이드
-│   ├── user_guide.md             # 일반 사용자 대상 통합 매뉴얼
-│   ├── development.md            # 본 개발자 가이드 문서
-│   ├── installation_guide.md     # Inno Setup 6 배포용 인스톨러 및 무인 설치 가이드
-│   ├── LICENSE.md                # 오픈소스 라이선스 통합 고지서 (한/영 2종류)
-│   ├── LICENSE_ko.txt            # 한국어 표준 라이선스 전문
-│   └── LICENSE_en.txt            # 영문 표준 라이선스 전문
+├── scripts/                      # sync_version.py, build_packages.py, clean_github_release_assets.py
+├── build_cpp.bat                 # Windows C++20 + CMake/MinGW 빌드 통합 스크립트
 ├── PowerController.iss           # Inno Setup 6 공식 윈도우 인스톨러 컴파일 스크립트
-├── native_bridge.py              # 12대 DLL 동적 바인딩 및 파이썬 Graceful Fallback 이중화 레이어
-├── main.py                       # Python 백그라운드 엔진 & 시스템 트레이 메인 스크립트
-├── network_scheduler.py          # 독립형 원격 네트워크 스케줄러 (TCP 9988 & 즉시 전원 제어)
-├── schedule_share_builder.py     # 스케줄 임베딩 무설치 동기화기 빌더
-├── installer.py                  # 파이썬 셋업 마법사 (다계층 강제종료 및 한/영 라이선스 툴바)
-├── version_main.txt              # Windows 바이너리 메인 버전 리소스 정의
-├── version_network.txt           # Windows 바이너리 네트워크 서브시스템 버전 정의
-├── version_setup.txt             # Windows 바이너리 인스톨러 버전 정의
-├── build.bat                     # Inno Setup 6 자동 탐색 및 컴파일 통합 배치 파일
-├── package.json                  # Node.js 패키지 의존성 및 스크립트
-├── tsconfig.json                 # TypeScript 컴파일 옵션 설정
+├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.0.0")
 └── vite.config.ts                # Vite 번들러 설정
-```
 
 ---
 
-## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture)
+## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.0.0)
 
 ```
-┌─────────────────────────────────────────┐          ┌─────────────────────────────────────────┐
-│          React UI (프론트엔드)          │ ◄───────│    Python 데몬 및 트레이 (백그라운드)   │
-│  - 실시간 타이머 및 5종 위젯 커스텀      │          │  - 시스템 API 연동 (종료, 재시작, 절전) │
-│  - 환경설정 버퍼링 트랜잭션 (적용/취소) │          │  - 256x256 고해상도 트레이 아이콘       │
-│  - 정각 알림 (Hourly Chime) 합성음      │          │  - TCP 9988 소켓 수신 서버               │
-│  - 시작 시 오늘 예약 브리핑 모달        │          │  - JSON 영구 직렬화 스케줄 감시 데몬    │
-└─────────────────────────────────────────┘          └─────────────────────────────────────────┘
+┌──────────────────────────────────────────┐   WebView2 RPC    ┌──────────────────────────────────────────┐
+│     React UI (dist/index.html / Vite)    │ ◄───────────────► │  Win32WebView2Host (C++20 Native Host)   │
+│  - 실시간 타이머·50대 관제·보안 감사 콘솔│  postMessage      │  - CryptoV3 + ReplayGuard (v3.0 전용)    │
+│  - 상용 HWID 라이선스 모달 (PCR3)        │                   │  - LicenseEngine (5 / 50 / Unlimited)    │
+│  - protocolV3.ts / licenseV3.ts          │                   │  - NetV3Transport (TCP 9988, UDP 9985/6) │
+│  - cppWebViewBridge.ts                   │                   │  - 12종 Native DLL + %LOCALAPPDATA% 격리  │
+└──────────────────────────────────────────┘                   └──────────────────────────────────────────┘
 ```
 
 ---

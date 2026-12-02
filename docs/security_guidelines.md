@@ -4,16 +4,16 @@
 
 ---
 
-## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요
+## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요 (Commercial v3.0.0)
 
-PowerController 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 다음과 같은 네트워크 포트와 인증 계층을 사용합니다:
+PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 기반의 암호화 포트 및 인증 계층을 사용합니다:
 
-| 포트 번호 | 프로토콜 | 용도 및 기능 | 기본 보안 요구사항 |
+| 포트 번호 | 프로토콜 | 용도 및 기능 | v3.0.0 기본 보안 요구사항 |
 | :--- | :--- | :--- | :--- |
-| **TCP 9988** | TCP | 원격 스케줄 전송, 즉시 전원 제어, 상태 질의 | 보안 인증 토큰(`network_auth_token`) 또는 마스터 복구 키 인증 필수 |
-| **UDP 9985** | UDP | 단방향 원격 스케줄 비동기 브로드캐스트 동기화 | 보안 인증 토큰 일치 시에만 수신 및 반영 |
-| **UDP 9986** | UDP | 클라이언트 자동 검색 및 상태 브로드캐스트 (2초 주기) | 로컬 서브넷 내 식별 정보 (호스트명, IP, MAC, 토큰 설정 여부) |
-| **TCP 59384** | TCP (Localhost) | 로컬 단일 인스턴스 뮤텍스 및 IPC 제어 | `127.0.0.1` 루프백 인터페이스 전용 (외부 인바운드 차단) |
+| **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` 필수 |
+| **UDP 9985** | UDP | 방화벽 우회 역방향 채널 (TCP 연결 실패 시 자동 폴백) | `EnvelopeV3` 검증 + `"auto"` 다중 NIC IPv4 매칭(`isLocalTargetMatch`)으로 타 PC 오작동 차단 |
+| **UDP 9986** | UDP | 클라이언트 생존 비콘 브로드캐스트 (2.0초 주기) | `EnvelopeV3` HMAC 서명 및 암호화 봉투 적용 |
+| **UDP 9 / 7** | UDP | 하드웨어 Wake-on-LAN (102B 매직 패킷) | 활성 `PCR3` 라이선스 좌석 수(`enforceSeatQuota`) 사전 검증 및 `inet_pton` 엄격 주소 검증 |
 
 ---
 
@@ -48,13 +48,27 @@ PowerController 제품군은 로컬 시스템 제어와 사내망 원격 통합 
   - **Windows 세션 알림 감시 (`WTSRegisterSessionNotification`)**: 화면 잠금 및 RDP 원격 접속 이벤트를 0.0% CPU 부하로 실시간 감지하여 자리 비움 보안 모니터링 수행.
   - **하드웨어 배터리 위험 수위(10% 이하) 감지**: AC 전원 분리 상태에서 배터리 잔량이 10% 이하로 떨어지면 즉각 안전 자동 전원 관리 알림 및 시스템 보호 조치 격발.
 
+### 6) [v3.0.0 Commercial] 구버전(v2.9.x) 평문/다운그레이드 차단 & `ReplayGuard` 이중 방어
+* **위협 분석**: 공격자가 네트워크 스니핑으로 유효한 종료 패킷을 재전송(Replay Attack)하거나 구버전 `v2.9.2` 서명 면제 규격을 악용할 위험 존재.
+* **개선 조치**:
+  - `proto_ver == "3.0"` 이외 모든 패킷 즉시 거부(`UnsupportedProtocolVersion`).
+  - **UTC `±60s` 타임스탬프 윈도우** + **120초 TTL / 8,192슬롯 `msg_id` 논스 캐시**로 동일 패킷 재주입 100% 차단(`ReplayDetected`).
+  - `[16B Salt][32B HMAC][Ciphertext]` 봉인 및 외곽 `CanonicalSigningString` HMAC-SHA256 상수시간(`constantTimeEquals`) 이중 검증 적용.
+
+### 7) [v3.0.0 Commercial] HWID 바인딩 상용 라이선스(`PCR3`) & UAC 안전 경로 격리
+* **위협 분석**: 미인가 대량 배치 제어 및 `Program Files` 설치 환경에서 일반 사용자 권한 실행 시 `.lic` / `WebView2Cache` 쓰기 거부(`E_ACCESSDENIED`) 위험.
+* **개선 조치**:
+  - Windows `MachineGuid` + 볼륨 시리얼 + 물리 MAC 기반 `PC30-...` HWID에 바인딩된 `PCR3` 라이선스로 Trial(5대) / Pro(50대) / Enterprise(무제한) 제어 쿼터를 백엔드(`NetV3Transport`)에서 직접 강제.
+  - `Win32WebView2Host::writableDataPath()`로 `.lic`, `WebView2Cache`, 규칙/로스터 JSON을 `%LOCALAPPDATA%\PowerController\`에 안전 분리 저장.
+
 ---
 
 ## ⚙️ 3. 운영 환경별 보안 강화 실천 수칙
 
 ### 🏢 A. 사내망 / 엔터프라이즈 환경 운영 지침
-1. **사내 전용 마스터 키 의무 설정**:
-   - 중앙 배포 시 각 엔드포인트에 `power_master_key.txt` 파일을 함께 배포하거나 GPO(그룹 정책)를 통해 `POWER_TIMER_MASTER_KEY` 환경변수를 사내 보안 표준에 맞는 난수로 지정하십시오.
+1. **사내 전용 사이트 시크릿 및 라이선스 서명 키 의무 교체**:
+   - 환경변수 `POWERCONTROLLER_SITE_SECRET` (기본값 `CisnetMasterToken2026` 대체) 및 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`을 GPO/사내 보안 정책에 따라 고유 난수로 지정하십시오.
+   - 필요 시 `power_master_key.txt` 또는 `POWER_TIMER_MASTER_KEY` 역시 사내 표준 키로 교체하십시오.
 2. **복합 보안 토큰 설정**:
    - 영문 대소문자, 숫자, 특수문자를 혼합한 12자리 이상의 강력한 보안 인증 토큰(`network_auth_token`)을 설정하십시오.
 3. **네트워크 세그먼트 분리 (VLAN/VPN)**:

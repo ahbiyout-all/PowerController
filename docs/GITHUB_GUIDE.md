@@ -13,7 +13,7 @@
 | **Git 등록 이메일 (보안 전용)** | **`ahbiyout-all@users.noreply.github.com`** | 🔒 개인정보 완벽 보호 & 스팸 봇 차단 공식 이메일 |
 | **원격 저장소 (Remote URL)** | `https://github.com/AhBiYout-all/PowerController.git` | GitHub 원격 저장소 주소 |
 | **기본 브랜치 (Default Branch)** | `main` | 기본 메인 배포 브랜치 |
-| **현재 앱 버전 (Dynamic Version)** | **`v2.9.2`** | `package.json`에서 자동 파싱 (Single Source of Truth) |
+| **현재 앱 버전 (Dynamic Version)** | **`v3.0.0`** | `package.json`에서 자동 파싱 (Single Source of Truth) |
 
 ---
 
@@ -39,13 +39,13 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 1. **버전 단일 원천 (Single Source of Truth)**:
    - `package.json`의 `"version"` 필드가 앱 전체의 기준 버전이 됩니다.
-   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `main.py`, `installer.py`, `network_scheduler.py`(`APP_VERSION`), `index.html`(`<title>` 및 `og:title` 포함), `PowerController.iss`, `version_*.txt`의 버전을 한 번에 동기화할 수 있습니다.
+   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `src/types.ts`, `index.html`(`<title>` 및 `og:title`), `PowerController.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 한 번에 동기화할 수 있습니다.
 2. **원클릭 스크립트 실행 시 자동 처리 내역**:
    - `push_to_github.ps1`(Windows PowerShell), `push_to_github.sh`(macOS/Linux), `github_sync.py`(Python 크로스플랫폼)가 실행될 때 최신 버전을 자동으로 읽어와 커밋 메시지와 콘솔 타이틀에 반영합니다 (`Release vX.Y.Z`).
    - 로컬 Git 태그를 검사하여 `vX.Y.Z` 태그를 생성 및 갱신합니다.
    - `git push -u origin main --force` 과 동시에 **`git push origin vX.Y.Z --force` 태그까지 GitHub 서버로 안전 전송**합니다.
 3. **GitHub Actions 자동 빌드 및 릴리스 (`.github/workflows/release.yml`)**:
-   - 코드가 푸시되면 GitHub Windows Runner에서 **PyInstaller 단일/멀티파일 빌드(.exe)** 및 **Inno Setup 6 정식 설치 프로그램(.exe)**을 즉시 컴파일하고 [GitHub Releases 페이지](https://github.com/AhBiYout-all/PowerController/releases)에 자동 등록합니다!
+   - 코드가 푸시되면 GitHub Windows Runner에서 **Microsoft.Web.WebView2 NuGet SDK + CMake C++20 빌드(`PowerController.exe`, `PowerNetworkScheduler.exe`)**, **12대 네이티브 DLL**, 및 **Inno Setup 6 정식 설치 프로그램(.exe)**을 즉시 컴파일하고 [GitHub Releases 페이지](https://github.com/AhBiYout-all/PowerController/releases)에 자동 등록합니다!
 
 ---
 
@@ -62,11 +62,11 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 ## 💻 PC (Windows) 공식 릴리스 에셋 (Release Assets - 인스톨러 전용)
 
-GitHub Releases에는 사용자가 가장 편리하고 안전하게 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램(`PowerController_Setup_v2.9.2.exe`) 단독 파일만 빌드 및 배포**됩니다:
+GitHub Releases에는 사용자가 가장 편리하고 안전하게 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램(`PowerController_Setup_v3.0.0.exe`) 단독 파일만 빌드 및 배포**됩니다:
 
 | 파일명 | 종류 | 내용 및 특징 |
 | :--- | :--- | :--- |
-| **`PowerController_Setup_v2.9.2.exe`** | **공식 설치 프로그램 (Installer)** | Inno Setup 6 기반 Windows 표준 설치 마법사<br>• 바탕화면/시작메뉴 바로가기 등록<br>• 제어판/설치된 앱 정식 등록<br>• Windows Defender 방화벽 예외 규칙 무음 자동 등록<br>• 원격 무인 설치(`/VERYSILENT`, `/CLEAN=1`) 및 파일 락 자동 해제 |
+| **`PowerController_Setup_v3.0.0.exe`** | **공식 설치 프로그램 (Installer)** | Inno Setup 6 기반 C++20 Win32+WebView2 공식 설치 마법사<br>• 바탕화면/시작메뉴 바로가기 등록<br>• 제어판/설치된 앱 정식 등록<br>• Windows Defender 방화벽 예외 규칙 무음 자동 등록<br>• 원격 무인 설치(`/VERYSILENT`, `/CLEAN=1`) 및 `%LOCALAPPDATA%` UAC 분리 저장 |
 
 * 불필요한 임시 압축 파일이나 비공식 패키지를 제거하고 오직 신뢰할 수 있는 **정식 인스톨러(.exe) 1개만 깔끔하게 제공**합니다.
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저 접속을 통해 모바일 반응형 원격 리모컨(PWA)으로 실시간 PC 전원 제어가 가능합니다.
@@ -76,6 +76,6 @@ GitHub Releases에는 사용자가 가장 편리하고 안전하게 설치할 �
 ## 🛠️ GitHub 원클릭 배포 실행 방법
 
 1. Windows에서는 `push_to_github.ps1`, macOS/Linux에서는 `push_to_github.sh`, 크로스플랫폼으로는 `python github_sync.py`를 실행합니다.
-2. 커밋 메시지를 입력하거나 엔터(기본 메시지: `Release v2.9.2`)를 누릅니다.
+2. 커밋 메시지를 입력하거나 엔터(기본 메시지: `Release v3.0.0`)를 누릅니다.
 3. 스크립트가 모든 변경 파일을 스테이징, 커밋, 태그 생성 후 GitHub `main` 브랜치로 자동 푸시합니다.
 4. GitHub Actions가 클라우드에서 Windows 실행파일(`.exe`)과 설치 프로그램을 자동 빌드하고 Releases 페이지에 등록을 완료합니다.

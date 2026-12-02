@@ -39,7 +39,8 @@ import {
   Volume2,
   VolumeX,
   Volume1,
-  Check
+  Check,
+  KeyRound,
 } from 'lucide-react';
 import {
   APP_VERSION,
@@ -47,6 +48,7 @@ import {
   HostControlCommand,
   LabDevice,
   LabDeviceStatus,
+  LicenseInfo,
   SoundTheme,
   ThemeType,
 } from '../types';
@@ -105,6 +107,9 @@ interface DesktopAppViewProps {
   masterRecoveryKey?: string;
   onMasterRecoveryKeyChange?: (key: string) => void;
   hostControl?: HostControlBridge;
+  licenseInfo?: LicenseInfo;
+  deviceHwid?: string;
+  onOpenCommercialLicense?: () => void;
 }
 
 interface ScheduleRuleItem {
@@ -155,6 +160,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   masterRecoveryKey: propMasterRecoveryKey,
   onMasterRecoveryKeyChange,
   hostControl: propHostControl,
+  licenseInfo,
+  deviceHwid,
+  onOpenCommercialLicense,
 }) => {
   const [currentLang, setCurrentLang] = useState<AppLang>(() => propLang || getInitialLanguage().lang);
   const [internalLangSource, setInternalLangSource] = useState<'auto' | 'manual'>(() => propLangSource || getInitialLanguage().source);
@@ -963,11 +971,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-600/20 border border-blue-500/40 rounded text-blue-400 font-bold whitespace-nowrap">
             <Monitor className="w-3.5 h-3.5" />
-            <span>{L('Windows Desktop Native View (Tkinter GUI 미러링)', 'Windows Desktop Native View (Tkinter Mirror)')}</span>
+            <span>{L('C++20 Win32 + WebView2 상용 데스크톱', 'C++20 Win32 + WebView2 Hybrid')}</span>
           </div>
           <span className="text-slate-400 hidden sm:inline">|</span>
           <span className="text-slate-400 hidden xl:inline">
-            {L('단독 실행형 Windows C/Python 애플리케이션 화면', 'Standalone Windows C/Python Application')}
+            {L('네이티브 Windows C++20 + 12종 DLL 엔진', 'Native Windows C++20 + 12 DLL Suite')}
           </span>
         </div>
 
@@ -1157,13 +1165,27 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
             <span>{L('🚀 업데이트 확인', '🚀 Updates')}</span>
           </button>
+          {onOpenCommercialLicense && (
+            <button
+              onClick={onOpenCommercialLicense}
+              className="px-2.5 py-1 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 rounded border border-amber-500/40 flex items-center gap-1.5 transition-colors text-xs font-bold cursor-pointer whitespace-nowrap font-mono"
+              title={L('상용 라이선스(HWID) 및 v3.0 리플레이 방어 보안 센터', 'Commercial HWID License & v3.0 Anti-Replay Center')}
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {licenseInfo
+                  ? `v3.0 · ${licenseInfo.tier} (${licenseInfo.maxSeats === 0 ? '∞' : licenseInfo.maxSeats})`
+                  : 'v3.0 License'}
+              </span>
+            </button>
+          )}
           {onOpenLicense && (
             <button
               onClick={onOpenLicense}
               className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-700 flex items-center gap-1 transition-colors text-xs cursor-pointer whitespace-nowrap"
             >
               <FileText className="w-3 h-3 text-emerald-400" />
-              <span>{L('약관/라이선스 (한/영)', 'License (KO/EN)')}</span>
+              <span>{L('약관/라이선스 (한/영)', 'EULA (KO/EN)')}</span>
             </button>
           )}
           {isWebAvailable && onSwitchToWeb && (
@@ -2153,6 +2175,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 authToken={schedulerAuthToken}
                 masterKey={masterRecoveryKey}
                 hostControl={effectiveHostControl}
+                licenseInfo={licenseInfo}
+                senderHwid={deviceHwid}
+                onOpenCommercialLicense={onOpenCommercialLicense}
                 onOpenDeviceController={() => setActiveApp('devices')}
                 onOpenMainController={() => setActiveApp('main')}
                 onToast={(msg) => showInAppToast(msg)}

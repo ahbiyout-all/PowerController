@@ -1,0 +1,989 @@
+#include "pc_v3/win32_webview2_host.hpp"
+#include "pc_v3/crypto_v3.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <mutex>
+#include <sstream>
+#include <thread>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
+#if __has_include(<WebView2.h>)
+#include <WebView2.h>
+#define PC_HAS_WEBVIEW2_HEADER 1
+#else
+#define PC_HAS_WEBVIEW2_HEADER 0
+#endif
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#endif
+
+namespace pc_v3 {
+
+namespace {
+std::mutex g_mutex_lock;
+#ifdef _WIN32
+HANDLE g_single_instance_mutex = nullptr;
+
+std::wstring toWide(const std::string& utf8) {
+    if (utf8.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0) return L"";
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), w.data(), n);
+    return w;
+}
+
+std::string toUtf8(const wchar_t* wide) {
+    if (!wide || wide[0] == L'\0') return "";
+    int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return "";
+    std::string out(static_cast<size_t>(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+#endif
+}  // namespace
+
+NativeHardwareSuite::~NativeHardwareSuite() {
+#ifdef _WIN32
+    auto freeMod = [](void*& h) {
+        if (h) {
+            FreeLibrary(reinterpret_cast<HMODULE>(h));
+            h = nullptr;
+        }
+    };
+    freeMod(h_power_core_);
+    freeMod(h_firewall_);
+    freeMod(h_sys_hook_);
+    freeMod(h_power_exec_);
+#endif
+}
+
+void NativeHardwareSuite::loadAvailableDlls() {
+#ifdef _WIN32
+    std::string exe_dir = Win32WebView2Host::executableDirectory();
+    auto tryLoad = [this, &exe_dir](const wchar_t* name, void*& slot) {
+        HMODULE mod = nullptr;
+        if (!exe_dir.empty()) {
+            std::filesystem::path full = std::filesystem::path(exe_dir) / std::filesystem::path(name);
+            mod = LoadLibraryW(full.c_str());
+        }
+        if (!mod) {
+            mod = LoadLibraryW(name);
+        }
+        if (mod) {
+            slot = mod;
+            ++loaded_count_;
+        }
+    };
+    tryLoad(L"PowerCoreNative.dll", h_power_core_);
+    tryLoad(L"FirewallNative.dll", h_firewall_);
+    tryLoad(L"SysPowerHook.dll", h_sys_hook_);
+    tryLoad(L"PowerExecNative.dll", h_power_exec_);
+#endif
+}
+
+bool NativeHardwareSuite::executePowerAction(const std::string& action, int grace_sec, bool force_close) {
+#ifdef _WIN32
+    if (action == "lock") {
+        return lockWorkstation();
+    }
+    if (action == "screenoff") {
+        SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        return true;
+    }
+    if (action == "alarm" || action == "notify") {
+        return true;
+    }
+    if (h_power_exec_) {
+        using FnExec = int(__stdcall*)(const char*, int, int);
+        auto fn = reinterpret_cast<FnExec>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "pc_execute_power_action"));
+        if (fn) {
+            return fn(action.c_str(), grace_sec, force_close ? 1 : 0) == 0;
+        }
+    }
+    if (action == "shutdown" || action == "restart" || action == "reboot") {
+        std::string flags = (action == "restart" || action == "reboot") ? "/r" : "/s";
+        if (force_close) flags += " /f";
+        std::string cmd = "shutdown " + flags + " /t " + std::to_string(std::max(0, grace_sec));
+        return WinExec(cmd.c_str(), SW_HIDE) > 31;
+    }
+    if (action == "logout" || action == "logoff") {
+        return ExitWindowsEx(EWX_LOGOFF | (force_close ? EWX_FORCEIFHUNG : 0), 0) != FALSE;
+    }
+    if (action == "sleep" || action == "hibernate") {
+        return WinExec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", SW_HIDE) > 31;
+    }
+    return true;
+#else
+    (void)action;
+    (void)grace_sec;
+    (void)force_close;
+    return true;
+#endif
+}
+
+bool NativeHardwareSuite::cancelScheduledPower() {
+#ifdef _WIN32
+    return WinExec("shutdown /a", SW_HIDE) > 31;
+#else
+    return true;
+#endif
+}
+
+bool NativeHardwareSuite::lockWorkstation() {
+#ifdef _WIN32
+    return LockWorkStation() != FALSE;
+#else
+    return true;
+#endif
+}
+
+bool NativeHardwareSuite::ensureFirewallPorts(uint16_t tcp_port, uint16_t udp_bypass, uint16_t udp_beacon) {
+#ifdef _WIN32
+    if (h_firewall_) {
+        using FnFw = int(__stdcall*)(uint16_t, uint16_t, uint16_t);
+        auto fn = reinterpret_cast<FnFw>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "pc_register_firewall_ports"));
+        if (fn) {
+            return fn(tcp_port, udp_bypass, udp_beacon) == 0;
+        }
+    }
+#else
+    (void)tcp_port;
+    (void)udp_bypass;
+    (void)udp_beacon;
+#endif
+    return true;
+}
+
+#ifdef _WIN32
+namespace {
+
+constexpr UINT WM_TRAY_CALLBACK = WM_APP + 101;
+constexpr UINT WM_WEBVIEW2_FALLBACK = WM_APP + 102;
+constexpr UINT IDM_TRAY_OPEN = 6001;
+constexpr UINT IDM_TRAY_EXIT = 6002;
+constexpr UINT ID_RULE_MODAL_TIMER = 5001;
+constexpr int IDC_RULE_CLOSE_BTN = 5002;
+
+struct RuleModalState {
+    int remaining = 30;
+    std::wstring rule_name;
+    std::wstring mode_name;
+    HWND label_hwnd = nullptr;
+    HWND btn_hwnd = nullptr;
+};
+
+#if PC_HAS_WEBVIEW2_HEADER
+struct WebViewRuntimeState {
+    HWND hwnd = nullptr;
+    Win32WebView2Host* host = nullptr;
+    std::wstring target_uri;
+    ICoreWebView2Controller* controller = nullptr;
+    ICoreWebView2* webview = nullptr;
+    std::atomic<bool> window_destroyed{false};
+    bool initialized = false;
+};
+
+class WebMessageHandler final : public ICoreWebView2WebMessageReceivedEventHandler {
+public:
+    explicit WebMessageHandler(WebViewRuntimeState* state) : state_(state) {}
+
+    ULONG __stdcall AddRef() override { return ++ref_; }
+    ULONG __stdcall Release() override {
+        ULONG c = --ref_;
+        if (c == 0) delete this;
+        return c;
+    }
+    HRESULT __stdcall QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICoreWebView2WebMessageReceivedEventHandler)) {
+            *ppv = static_cast<ICoreWebView2WebMessageReceivedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    HRESULT __stdcall Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) override {
+        if (!sender || !args || !state_ || state_->window_destroyed.load() || !state_->host) return S_OK;
+        LPWSTR raw_msg = nullptr;
+        HRESULT hr = args->TryGetWebMessageAsString(&raw_msg);
+        if (FAILED(hr) || !raw_msg) {
+            hr = args->GetWebMessageAsJson(&raw_msg);
+        }
+        if (SUCCEEDED(hr) && raw_msg) {
+            std::string req_utf8 = toUtf8(raw_msg);
+            CoTaskMemFree(raw_msg);
+            std::string resp_utf8 = state_->host->handleWebRpcMessage(req_utf8);
+            std::wstring resp_wide = toWide(resp_utf8);
+            sender->PostWebMessageAsJson(resp_wide.c_str());
+        }
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> ref_{1};
+    WebViewRuntimeState* state_;
+};
+
+class ControllerCompletedHandler final : public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler {
+public:
+    explicit ControllerCompletedHandler(WebViewRuntimeState* state) : state_(state) {}
+
+    ULONG __stdcall AddRef() override { return ++ref_; }
+    ULONG __stdcall Release() override {
+        ULONG c = --ref_;
+        if (c == 0) delete this;
+        return c;
+    }
+    HRESULT __stdcall QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) ||
+            IsEqualIID(riid, IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)) {
+            *ppv = static_cast<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    HRESULT __stdcall Invoke(HRESULT result, ICoreWebView2Controller* controller) override {
+        if (!state_ || state_->window_destroyed.load() || !IsWindow(state_->hwnd)) {
+            if (controller) controller->Close();
+            return S_OK;
+        }
+        if (FAILED(result) || !controller) {
+            PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
+            return result;
+        }
+        state_->controller = controller;
+        state_->controller->AddRef();
+
+        ICoreWebView2* wv = nullptr;
+        if (SUCCEEDED(controller->get_CoreWebView2(&wv)) && wv) {
+            state_->webview = wv;
+            state_->initialized = true;
+
+            ICoreWebView2Settings* settings = nullptr;
+            if (SUCCEEDED(wv->get_Settings(&settings)) && settings) {
+                settings->put_AreDefaultContextMenusEnabled(FALSE);
+                settings->put_AreDevToolsEnabled(FALSE);
+                settings->put_IsStatusBarEnabled(FALSE);
+                settings->Release();
+            }
+
+            RECT bounds{};
+            GetClientRect(state_->hwnd, &bounds);
+            controller->put_Bounds(bounds);
+            controller->put_IsVisible(TRUE);
+
+            EventRegistrationToken tok{};
+            auto* msg_handler = new WebMessageHandler(state_);
+            wv->add_WebMessageReceived(msg_handler, &tok);
+            msg_handler->Release();
+
+            if (!state_->target_uri.empty()) {
+                wv->Navigate(state_->target_uri.c_str());
+            }
+        } else {
+            PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
+        }
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> ref_{1};
+    WebViewRuntimeState* state_;
+};
+
+class EnvCompletedHandler final : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler {
+public:
+    explicit EnvCompletedHandler(WebViewRuntimeState* state) : state_(state) {}
+
+    ULONG __stdcall AddRef() override { return ++ref_; }
+    ULONG __stdcall Release() override {
+        ULONG c = --ref_;
+        if (c == 0) delete this;
+        return c;
+    }
+    HRESULT __stdcall QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) ||
+            IsEqualIID(riid, IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler)) {
+            *ppv = static_cast<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    HRESULT __stdcall Invoke(HRESULT result, ICoreWebView2Environment* env) override {
+        if (!state_ || state_->window_destroyed.load() || !IsWindow(state_->hwnd)) return S_OK;
+        if (FAILED(result) || !env) {
+            PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
+            return result;
+        }
+        auto* ctrl_handler = new ControllerCompletedHandler(state_);
+        HRESULT hr = env->CreateCoreWebView2Controller(state_->hwnd, ctrl_handler);
+        ctrl_handler->Release();
+        if (FAILED(hr)) {
+            PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
+        }
+        return hr;
+    }
+
+private:
+    std::atomic<ULONG> ref_{1};
+    WebViewRuntimeState* state_;
+};
+#endif
+
+struct MainWindowContext {
+    Win32WebView2Host* host = nullptr;
+    LicenseEngine* license = nullptr;
+    NetV3Transport* transport = nullptr;
+    std::string app_title;
+    std::string target_uri;
+    HWND fallback_label = nullptr;
+    bool exit_requested = false;
+#if PC_HAS_WEBVIEW2_HEADER
+    WebViewRuntimeState wv_state;
+#endif
+};
+
+void renderFallbackLabel(HWND hwnd, MainWindowContext* c) {
+    if (!c || c->fallback_label) return;
+    auto lic = c->license->currentLicense();
+    std::ostringstream status;
+    status << c->app_title << "\r\n\r\n"
+           << "Protocol: Commercial v3.0 (HMAC-SHA256 + Anti-Replay +/-60s)\r\n"
+           << "HWID: " << c->license->deviceHwid() << "\r\n"
+           << "Tier: " << lic.tier_name << " (Max Seats: "
+           << (lic.max_seats == 0 ? "Unlimited" : std::to_string(lic.max_seats)) << ")\r\n"
+           << "Listeners: TCP " << c->transport->activeTcpPort()
+           << " | UDP Bypass " << c->transport->activeUdpBypassPort()
+           << " | UDP Beacon " << c->transport->activeUdpBeaconPort() << "\r\n"
+           << "UI URI: " << c->target_uri << "\r\n\r\n"
+           << "[Note] WebView2Loader.dll / Edge WebView2 Runtime not available — running lightweight Win32 service console.";
+    std::wstring wStatus = toWide(status.str());
+    c->fallback_label = CreateWindowExW(
+        0, L"STATIC", wStatus.c_str(),
+        WS_CHILD | WS_VISIBLE | SS_LEFT,
+        24, 24, 900, 280, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr
+    );
+}
+
+LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* st = reinterpret_cast<RuleModalState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            st = reinterpret_cast<RuleModalState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+
+            std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
+                                L"\nAction: " + st->mode_name +
+                                L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
+            st->label_hwnd = CreateWindowExW(
+                0, L"STATIC", text.c_str(),
+                WS_CHILD | WS_VISIBLE | SS_LEFT,
+                20, 18, 360, 110, hwnd, nullptr, cs->hInstance, nullptr
+            );
+            st->btn_hwnd = CreateWindowExW(
+                0, L"BUTTON", L"Confirm (Close)",
+                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                130, 140, 140, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RULE_CLOSE_BTN)),
+                cs->hInstance, nullptr
+            );
+            SetTimer(hwnd, ID_RULE_MODAL_TIMER, 1000, nullptr);
+            return 0;
+        }
+        case WM_TIMER:
+            if (wp == ID_RULE_MODAL_TIMER && st) {
+                --st->remaining;
+                if (st->remaining <= 0) {
+                    KillTimer(hwnd, ID_RULE_MODAL_TIMER);
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
+                                    L"\nAction: " + st->mode_name +
+                                    L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
+                SetWindowTextW(st->label_hwnd, text.c_str());
+            }
+            return 0;
+        case WM_COMMAND:
+            if (LOWORD(wp) == IDC_RULE_CLOSE_BTN) {
+                KillTimer(hwnd, ID_RULE_MODAL_TIMER);
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, ID_RULE_MODAL_TIMER);
+            delete st;
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+}  // namespace
+#endif
+
+bool Win32WebView2Host::acquireSingleInstanceMutex(const std::string& mutex_name) {
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lk(g_mutex_lock);
+    if (g_single_instance_mutex) return true;
+    std::wstring wname = toWide(mutex_name);
+    HANDLE h = CreateMutexW(nullptr, FALSE, wname.c_str());
+    if (!h) return true;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return false;
+    }
+    g_single_instance_mutex = h;
+    return true;
+#else
+    (void)mutex_name;
+    return true;
+#endif
+}
+
+void Win32WebView2Host::releaseSingleInstanceMutex() {
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lk(g_mutex_lock);
+    if (g_single_instance_mutex) {
+        CloseHandle(g_single_instance_mutex);
+        g_single_instance_mutex = nullptr;
+    }
+#endif
+}
+
+std::string Win32WebView2Host::executableDirectory() {
+#ifdef _WIN32
+    wchar_t buf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::filesystem::path p(buf);
+        return toUtf8(p.parent_path().c_str());
+    }
+    return "";
+#else
+    return ".";
+#endif
+}
+
+std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
+#ifdef _WIN32
+    // Check if an explicit override exists alongside the executable in portable setups
+    std::error_code ec;
+    std::string exe_dir = executableDirectory();
+    if (!exe_dir.empty()) {
+        std::filesystem::path portable = std::filesystem::path(exe_dir) / filename;
+        if (std::filesystem::exists(portable, ec)) {
+            return portable.string();
+        }
+    }
+
+    wchar_t local_app[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
+    std::filesystem::path base;
+    if (len > 0 && len < MAX_PATH) {
+        base = std::filesystem::path(local_app) / "PowerController";
+    } else if (!exe_dir.empty()) {
+        base = std::filesystem::path(exe_dir);
+    } else {
+        base = std::filesystem::current_path(ec);
+    }
+    std::filesystem::create_directories(base, ec);
+    return (base / filename).string();
+#else
+    return filename;
+#endif
+}
+
+std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_ui_url) {
+    if (configured_ui_url.rfind("http://", 0) == 0 ||
+        configured_ui_url.rfind("https://", 0) == 0 ||
+        configured_ui_url.rfind("file://", 0) == 0) {
+        return configured_ui_url;
+    }
+
+    std::error_code ec;
+    std::filesystem::path candidate;
+    std::string exe_dir = executableDirectory();
+
+    const std::vector<std::filesystem::path> probes = {
+        std::filesystem::path(exe_dir) / configured_ui_url,
+        std::filesystem::path(exe_dir) / "dist" / "index.html",
+        std::filesystem::path(exe_dir) / "index.html",
+        std::filesystem::path(configured_ui_url),
+        std::filesystem::path("index.html"),
+    };
+    for (const auto& probe : probes) {
+        if (!probe.empty() && std::filesystem::exists(probe, ec)) {
+            candidate = probe;
+            break;
+        }
+    }
+    if (candidate.empty()) {
+        candidate = std::filesystem::path(configured_ui_url);
+    }
+
+    std::filesystem::path abs_path = std::filesystem::weakly_canonical(candidate, ec);
+    std::string p = (ec ? candidate : abs_path).generic_string();
+    if (!p.empty() && p[0] != '/') {
+        return "file:///" + p;
+    }
+    return "file://" + p;
+}
+
+void Win32WebView2Host::showRuleNotificationModal30s(
+    const std::string& rule_name,
+    const std::string& action_mode,
+    int countdown_seconds
+) {
+#ifdef _WIN32
+    std::thread([rule_name, action_mode, countdown_seconds]() {
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = RuleModalWndProc;
+        wc.hInstance = hInst;
+        wc.lpszClassName = L"PCR3RuleNotify30sClass";
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        RegisterClassW(&wc);
+
+        auto* st = new RuleModalState{
+            countdown_seconds > 0 ? countdown_seconds : 30,
+            toWide(rule_name),
+            toWide(action_mode)
+        };
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        int sh = GetSystemMetrics(SM_CYSCREEN);
+        HWND hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            wc.lpszClassName,
+            L"PowerController v3.0 — Network Rule Alert",
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            (sw - 410) / 2, (sh - 220) / 2, 410, 220,
+            nullptr, nullptr, hInst, st
+        );
+        if (!hwnd) {
+            delete st;
+            return;
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }).detach();
+#else
+    (void)rule_name;
+    (void)action_mode;
+    (void)countdown_seconds;
+#endif
+}
+
+Win32WebView2Host::Win32WebView2Host(
+    WebHostConfig config,
+    LicenseEngine& license,
+    NetV3Transport& transport,
+    NativeHardwareSuite& hardware
+)
+    : config_(std::move(config)),
+      license_(license),
+      transport_(transport),
+      hardware_(hardware) {}
+
+Win32WebView2Host::~Win32WebView2Host() = default;
+
+void Win32WebView2Host::setCustomRpcHandler(CustomRpcCallback cb) {
+    custom_rpc_cb_ = std::move(cb);
+}
+
+std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) {
+    std::string id = jsonExtractString(rpc_json, "id").value_or("0");
+    std::string method = jsonExtractString(rpc_json, "method").value_or("");
+
+    if (custom_rpc_cb_) {
+        auto custom_resp = custom_rpc_cb_(method, id, rpc_json);
+        if (custom_resp.has_value()) {
+            return *custom_resp;
+        }
+    }
+
+    if (method == "get_host_info") {
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"proto_ver\": \"3.0\", "
+            << "\"tcp_port\": " << transport_.activeTcpPort() << ", "
+            << "\"udp_beacon_port\": " << transport_.activeUdpBeaconPort() << ", "
+            << "\"udp_bypass_port\": " << transport_.activeUdpBypassPort() << ", "
+            << "\"native_dlls\": " << hardware_.loadedDllCount() << ", "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_license_state") {
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\", "
+            << "\"max_seats\": " << lic.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(lic.expires_at) << "\", "
+            << "\"license_key\": \"" << jsonEscape(lic.license_key) << "\", "
+            << "\"valid\": " << (lic.valid ? "true" : "false") << ", "
+            << "\"message\": \"" << jsonEscape(lic.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "activate_license") {
+        std::string key = jsonExtractString(rpc_json, "license_key").value_or("");
+        auto info = license_.activateLicenseKey(key);
+        if (info.valid) {
+            license_.saveToFile(config_.license_file);
+        }
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (info.valid ? "true" : "false") << ", "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(info.tier_name) << "\", "
+            << "\"max_seats\": " << info.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(info.expires_at) << "\", "
+            << "\"license_key\": \"" << jsonEscape(info.license_key) << "\", "
+            << "\"message\": \"" << jsonEscape(info.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "reset_to_trial") {
+        license_.resetToTrial();
+        license_.saveToFile(config_.license_file);
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\", "
+            << "\"max_seats\": " << lic.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(lic.expires_at) << "\", "
+            << "\"message\": \"" << jsonEscape(lic.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "generate_demo_license") {
+        std::string tier_str = jsonExtractString(rpc_json, "tier").value_or("PRO");
+        LicenseTier tier = LicenseTier::Pro;
+        uint32_t seats = 50;
+        if (tier_str == "ENTERPRISE") {
+            tier = LicenseTier::Enterprise;
+            seats = 0;
+        } else if (tier_str == "TRIAL") {
+            tier = LicenseTier::Trial;
+            seats = 5;
+        }
+        std::string key = license_.generateSignedLicenseKey(tier, seats, "20271231", license_.deviceHwid());
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"license_key\": \"" << jsonEscape(key) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_replay_metrics") {
+        const auto& rg = transport_.replayGuard();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"proto_ver\": \"3.0\", "
+            << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
+            << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
+            << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
+        return oss.str();
+    }
+
+    if (method == "simulate_replay_test") {
+        std::string scenario = jsonExtractString(rpc_json, "scenario").value_or("replay");
+        auto& rg = transport_.replayGuardMutable();
+        std::string secret = transport_.siteSecret();
+        int64_t now = CryptoV3::currentUtcSeconds();
+        VerifyResult res;
+
+        if (scenario == "downgrade_v2") {
+            std::string wire = "{\"proto_ver\": \"2.9.2\", \"msg_id\": \"" + CryptoV3::generateNonceHex(16) +
+                               "\", \"timestamp\": " + std::to_string(now) +
+                               ", \"cipher_payload\": \"abcd\", \"hmac\": \"" + std::string(64, 'a') + "\"}";
+            res = rg.verifyAndUnseal(wire, secret, &now);
+        } else if (scenario == "bad_hmac") {
+            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
+            env.hmac[0] = (env.hmac[0] == 'a') ? 'b' : 'a';
+            res = rg.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(env), secret, &now);
+        } else {
+            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
+            std::string wire = CryptoV3::serializeEnvelopeJson(env);
+            (void)rg.verifyAndUnseal(wire, secret, &now);
+            res = rg.verifyAndUnseal(wire, secret, &now);
+        }
+
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (!res.ok ? "true" : "false") << ", "
+            << "\"blocked_reason\": \"" << jsonEscape(res.error_message) << "\", "
+            << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
+            << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
+            << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
+        return oss.str();
+    }
+
+    if (method == "set_site_secret") {
+        std::string next_secret = jsonExtractString(rpc_json, "site_secret").value_or("");
+        if (next_secret.empty()) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Site secret cannot be empty\"}";
+        }
+        transport_.setSiteSecret(next_secret);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"message\": \"Site secret updated\"}";
+    }
+
+    if (method == "send_v3_command") {
+        std::string target_ip = jsonExtractString(rpc_json, "target_ip").value_or("127.0.0.1");
+        uint16_t port = static_cast<uint16_t>(jsonExtractInt64(rpc_json, "port").value_or(config_.tcp_port));
+        std::string action = jsonExtractString(rpc_json, "action").value_or("alarm");
+
+        auto quota = license_.enforceSeatQuota(1);
+        if (!quota.allowed) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"" + jsonEscape(quota.reason) + "\"}";
+        }
+
+        std::string payload = "{\"type\": \"command\", \"cmd\": \"" + jsonEscape(action) + "\"}";
+        auto res = transport_.sendTcpCommandV3(target_ip, port, payload);
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (res.ok ? "true" : "false") << ", "
+            << "\"ip\": \"" << jsonEscape(res.ip) << "\", "
+            << "\"elapsed_ms\": " << res.elapsed_ms << ", "
+            << "\"message\": \"" << jsonEscape(res.message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "wol_staggered") {
+        std::string mac = jsonExtractString(rpc_json, "mac").value_or("");
+        bool ok = NetV3Transport::sendWolMagicPacket(mac);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") +
+               ", \"message\": \"" + (ok ? "WOL 102B magic packet transmitted" : "Invalid MAC or socket error") + "\"}";
+    }
+
+    if (method == "show_rule_modal_30s") {
+        std::string rule = jsonExtractString(rpc_json, "rule_name").value_or("Scheduled Rule");
+        std::string mode = jsonExtractString(rpc_json, "action_mode").value_or("alarm");
+        showRuleNotificationModal30s(rule, mode, 30);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"message\": \"30s notification modal dispatched\"}";
+    }
+
+    if (method == "native_power_action") {
+        std::string action = jsonExtractString(rpc_json, "action").value_or("alarm");
+        int grace = static_cast<int>(jsonExtractInt64(rpc_json, "grace_sec").value_or(0));
+        bool ok = (action == "cancel")
+            ? hardware_.cancelScheduledPower()
+            : hardware_.executePowerAction(action, grace, true);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") + "}";
+    }
+
+    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Unknown RPC method: " +
+           jsonEscape(method) + "\"}";
+}
+
+int Win32WebView2Host::runDesktopAppLoop() {
+#ifdef _WIN32
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    HINSTANCE hInst = GetModuleHandleW(nullptr);
+
+    MainWindowContext ctx;
+    ctx.host = this;
+    ctx.license = &license_;
+    ctx.transport = &transport_;
+    ctx.app_title = config_.app_title;
+    ctx.target_uri = resolveUiTargetUri(config_.ui_url);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = hInst;
+    wc.lpszClassName = L"PowerControllerV3HybridWnd";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = CreateSolidBrush(RGB(15, 23, 42));
+    wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        auto* c = reinterpret_cast<MainWindowContext*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        switch (msg) {
+            case WM_CREATE: {
+                auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+                c = reinterpret_cast<MainWindowContext*>(cs->lpCreateParams);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(c));
+                return 0;
+            }
+            case WM_SIZE:
+                if (c) {
+#if PC_HAS_WEBVIEW2_HEADER
+                    if (c->wv_state.controller) {
+                        RECT rc{};
+                        GetClientRect(hwnd, &rc);
+                        c->wv_state.controller->put_Bounds(rc);
+                    }
+#endif
+                    if (c->fallback_label) {
+                        RECT rc{};
+                        GetClientRect(hwnd, &rc);
+                        MoveWindow(c->fallback_label, 24, 24,
+                                   std::max<LONG>(100, rc.right - 48),
+                                   std::max<LONG>(80, rc.bottom - 48), TRUE);
+                    }
+                }
+                return 0;
+            case WM_WEBVIEW2_FALLBACK:
+                renderFallbackLabel(hwnd, c);
+                return 0;
+            case WM_TRAY_CALLBACK:
+                if (lp == WM_LBUTTONDBLCLK) {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                } else if (lp == WM_RBUTTONUP) {
+                    POINT pt{};
+                    GetCursorPos(&pt);
+                    HMENU menu = CreatePopupMenu();
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN, L"Open Control Window");
+                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, L"Exit Commercial Service");
+                    SetForegroundWindow(hwnd);
+                    TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+                    DestroyMenu(menu);
+                }
+                return 0;
+            case WM_COMMAND:
+                if (LOWORD(wp) == IDM_TRAY_OPEN) {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                } else if (LOWORD(wp) == IDM_TRAY_EXIT && c) {
+                    c->exit_requested = true;
+                    DestroyWindow(hwnd);
+                }
+                return 0;
+            case WM_CLOSE:
+                if (c && !c->exit_requested) {
+                    ShowWindow(hwnd, SW_HIDE);
+                    return 0;
+                }
+                DestroyWindow(hwnd);
+                return 0;
+            case WM_DESTROY:
+#if PC_HAS_WEBVIEW2_HEADER
+                if (c) {
+                    c->wv_state.window_destroyed.store(true);
+                    if (c->wv_state.webview) {
+                        c->wv_state.webview->Release();
+                        c->wv_state.webview = nullptr;
+                    }
+                    if (c->wv_state.controller) {
+                        c->wv_state.controller->Close();
+                        c->wv_state.controller->Release();
+                        c->wv_state.controller = nullptr;
+                    }
+                }
+#endif
+                PostQuitMessage(0);
+                return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    };
+    RegisterClassExW(&wc);
+
+    std::wstring wTitle = toWide(config_.app_title);
+    HWND hwnd = CreateWindowExW(
+        0, wc.lpszClassName, wTitle.c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1280, 840,
+        nullptr, nullptr, hInst, &ctx
+    );
+    if (!hwnd) {
+        CoUninitialize();
+        return 1;
+    }
+
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hwnd;
+    nid.uID = 1001;
+    nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    nid.uCallbackMessage = WM_TRAY_CALLBACK;
+    nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcsncpy_s(nid.szTip, wTitle.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_ADD, &nid);
+
+    bool webview_attached = false;
+
+#if PC_HAS_WEBVIEW2_HEADER
+    std::string exe_dir = executableDirectory();
+    HMODULE wv2 = nullptr;
+    if (!exe_dir.empty()) {
+        std::filesystem::path loader = std::filesystem::path(exe_dir) / "WebView2Loader.dll";
+        wv2 = LoadLibraryW(loader.c_str());
+    }
+    if (!wv2) {
+        wv2 = LoadLibraryW(L"WebView2Loader.dll");
+    }
+    if (wv2) {
+        using FnCreateEnv = HRESULT(__stdcall*)(
+            PCWSTR,
+            PCWSTR,
+            ICoreWebView2EnvironmentOptions*,
+            ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*
+        );
+        auto fnCreate = reinterpret_cast<FnCreateEnv>(
+            GetProcAddress(wv2, "CreateCoreWebView2EnvironmentWithOptions")
+        );
+        if (fnCreate) {
+            ctx.wv_state.hwnd = hwnd;
+            ctx.wv_state.host = this;
+            ctx.wv_state.target_uri = toWide(ctx.target_uri);
+            std::wstring user_data_folder = toWide(writableDataPath("WebView2Cache"));
+            auto* env_handler = new EnvCompletedHandler(&ctx.wv_state);
+            HRESULT hr = fnCreate(nullptr, user_data_folder.c_str(), nullptr, env_handler);
+            env_handler->Release();
+            if (SUCCEEDED(hr)) {
+                webview_attached = true;
+            }
+        }
+    }
+#endif
+
+    if (!webview_attached) {
+        renderFallbackLabel(hwnd, &ctx);
+    }
+
+    ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
+    UpdateWindow(hwnd);
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    CoUninitialize();
+    return static_cast<int>(msg.wParam);
+#else
+    return 0;
+#endif
+}
+
+}  // namespace pc_v3

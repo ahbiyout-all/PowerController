@@ -24,7 +24,7 @@ def sync_versions():
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
-    version = pkg_data.get("version", "2.9.2").strip()
+    version = pkg_data.get("version", "3.0.0").strip()
     print(f"[*] Base Version (package.json): v{version}")
 
     # 2. Sync src/types.ts

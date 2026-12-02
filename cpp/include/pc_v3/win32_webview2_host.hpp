@@ -1,0 +1,103 @@
+#pragma once
+
+#include "pc_v3/license_engine.hpp"
+#include "pc_v3/net_v3_transport.hpp"
+
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace pc_v3 {
+
+enum class AppRole {
+    ClientAgent = 0,       // PowerController.exe
+    NetworkScheduler = 1   // PowerNetworkScheduler.exe
+};
+
+struct WebHostConfig {
+    AppRole role = AppRole::ClientAgent;
+    std::string app_title = "PowerController v3.0 Commercial";
+    std::string ui_url = "dist/index.html";
+    std::string license_file = "powercontroller_v3.lic";
+    std::string site_secret = "CisnetMasterToken2026";
+    uint16_t tcp_port = 9988;
+    uint16_t udp_beacon_port = 9986;
+    uint16_t udp_bypass_port = 9985;
+    bool start_minimized_to_tray = false;
+};
+
+// Optional custom RPC extension hook registered by ClientAgent or NetworkScheduler
+using CustomRpcCallback = std::function<std::optional<std::string>(
+    const std::string& method,
+    const std::string& id,
+    const std::string& rpc_json
+)>;
+
+// Dynamic loader for existing /native/*.dll suite (PowerCoreNative, FirewallNative, SysPowerHook, etc.)
+class NativeHardwareSuite {
+public:
+    NativeHardwareSuite() = default;
+    ~NativeHardwareSuite();
+
+    void loadAvailableDlls();
+    bool executePowerAction(const std::string& action, int grace_sec = 0, bool force_close = true);
+    bool cancelScheduledPower();
+    bool lockWorkstation();
+    bool ensureFirewallPorts(uint16_t tcp_port = 9988, uint16_t udp_bypass = 9985, uint16_t udp_beacon = 9986);
+    int loadedDllCount() const { return loaded_count_; }
+
+private:
+    int loaded_count_ = 0;
+#ifdef _WIN32
+    void* h_power_core_ = nullptr;
+    void* h_firewall_ = nullptr;
+    void* h_sys_hook_ = nullptr;
+    void* h_power_exec_ = nullptr;
+#endif
+};
+
+class Win32WebView2Host {
+public:
+    Win32WebView2Host(
+        WebHostConfig config,
+        LicenseEngine& license,
+        NetV3Transport& transport,
+        NativeHardwareSuite& hardware
+    );
+    ~Win32WebView2Host();
+
+    void setCustomRpcHandler(CustomRpcCallback cb);
+
+    // Single-instance named mutex guard (returns false if another instance is already running)
+    static bool acquireSingleInstanceMutex(const std::string& mutex_name);
+    static void releaseSingleInstanceMutex();
+
+    // Executable directory & UAC-safe writable data path (%LOCALAPPDATA%\PowerController on Windows)
+    static std::string executableDirectory();
+    static std::string writableDataPath(const std::string& filename);
+
+    // Resolves local dist/index.html path to a file:/// URI or keeps http(s):// URLs intact
+    static std::string resolveUiTargetUri(const std::string& configured_ui_url);
+
+    // JSON-RPC bridge handler shared between WebView2 postMessage and unit tests
+    std::string handleWebRpcMessage(const std::string& rpc_json);
+
+    // Win32 native auto-closing 30-second rule notification modal
+    static void showRuleNotificationModal30s(
+        const std::string& rule_name,
+        const std::string& action_mode,
+        int countdown_seconds = 30
+    );
+
+    // Enters Win32 + Microsoft Edge WebView2 message loop on Windows
+    int runDesktopAppLoop();
+
+private:
+    WebHostConfig config_;
+    LicenseEngine& license_;
+    NetV3Transport& transport_;
+    NativeHardwareSuite& hardware_;
+    CustomRpcCallback custom_rpc_cb_;
+};
+
+}  // namespace pc_v3

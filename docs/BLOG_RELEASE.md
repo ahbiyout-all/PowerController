@@ -6,7 +6,7 @@
 
 ## 1. 제목 (Title)
 
-**[공식 배포] PowerController v2.9.2 - 스마트 윈도우 전원 스케줄러 & 무인 설치 자동화 컨트롤러 (종료/재시작/절전/화면끔/원격제어)**
+**[공식 배포] PowerController v3.0.0 Commercial - C++20 Win32 + WebView2 상용 전원 스케줄러 & 50대 원격 관제 타워 (v3.0 암호화/HWID 라이선스)**
 
 ---
 
@@ -14,9 +14,9 @@
 
 안녕하세요, **PowerController** 공식 개발자 **AhBiYout**입니다.
 
-컴퓨터를 켜둔 채 퇴근하거나 잠들었을 때, 혹은 사내 수십 대의 PC를 정해진 시각에 일괄 종료하고 관리해야 할 때 겪었던 불편함을 완벽하게 해결해 드리는 **PowerController v2.9.2** 정식 버전을 배포합니다.
+기존 Python 기반 클라이언트와 네트워크 스케줄러를 **네이티브 C++20 Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 전면 재구축하고, 상용 전용 v3.0 암호화 통신 규약 및 HWID 라이선스 인증을 탑재한 **PowerController v3.0.0 Commercial** 정식 버전을 배포합니다.
 
-PowerController는 단순한 타이머 프로그램을 넘어, **윈도우 네이티브 커널 API 및 고성능 C/C++ DLL 아키텍처**와 **현대적인 모던 웹/데스크톱 UI**를 결합하여 설계된 차세대 스마트 전원 관리 솔루션입니다.
+PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ 네이티브 DLL**, 그리고 **모던 WebView2 대시보드**를 결합하여 설계된 차세대 상용 스마트 전원 관리·관제 솔루션입니다.
 
 ### 🌟 핵심 주요 기능
 - **⚡ 6대 핵심 전원 관리 모드**: 시스템 종료(Shutdown), 다시 시작(Reboot), 절전 모드(Sleep), 화면 끄기(Monitor Off), 로그아웃(Sign out), 사운드 알람(Alarm) 지원
@@ -32,20 +32,18 @@ PowerController는 단순한 타이머 프로그램을 넘어, **윈도우 네�
 
 ---
 
-## 3. 업데이트 (Updates - v2.9.2)
+## 3. 업데이트 (Updates - v3.0.0 Commercial)
 
-최신 **v2.9.2** 버전의 핵심 개선 및 추가 사항입니다:
+최신 **v3.0.0 Commercial** 버전의 핵심 도약 사항입니다:
 
-1. **개별 디바이스 원격 제어판 (`DeviceController`) 신설**
-   - 감지된 네트워크 PC별 개별 **종료(Shutdown) / 다시시작(Reboot) / 절전(Sleep)** 즉시 실행 버튼 및 브로드캐스트 공유 기능 제공 (웹 전용 모달 & 데스크톱 4번째 창 동시 탑재)
-2. **브라우저/OS 언어 자동 감지 (`KO`/`EN`) 및 동적 다국어 스크립트 생성**
-   - 첫 방문 시 브라우저(`navigator.language`) 자동 감지와 수동 전환(`Auto Reset` 포함)을 결합하여 UI 레이블과 생성되는 Python/Inno Setup 스크립트 주석을 실시간 동기화
-3. **4대 테마(다크, 그레이, 화이트, 베이지) 고대비 가독성 전면 개선**
-   - 밝은 테마(화이트, 베이지)에서 글씨가 묻히던 문제를 해결하고 웹 컴팩트 위젯·데스크톱 4대 창·설정 모달 전반에 고대비 텍스트 컬러 완벽 적용
-4. **Inno Setup 6 인스톨러 폴더 풀림(Unpacked Multi-File) 패키징 & 무음 방화벽 사전 등록**
-   - PyInstaller `--onedir` 디렉터리 트리 및 11대 네이티브 DLL을 개별 파일 구조로 전개하고, 기존 앱 감지 시 클린 설치/덮어쓰기 다이얼로그(`/CLEAN=1`) 및 `PowerController v2.9.2` 방화벽 예외 규칙 무음 등록 지원
-5. **전수 코드 감사(Deep Audit) 안정화 및 빌드 파이프라인 단일화**
-   - React 카운트다운 부수효과 분리, iFrame 안전 논블로킹 알림 전환, 컴팩트 위젯 `minimal_bar` 설정 드로어 및 레거시 디자인 ID 정규화, GitHub 공식 저장소(`AhBiYout-all/PowerController`) 및 버전 자동 동기화 일원화
+1. **Client & Network Scheduler 양측 C++20 Win32 + WebView2 하이브리드 전면 전환**
+   - `PowerController.exe` 및 `PowerNetworkScheduler.exe` 모두 Python 런타임 없는 초경량 C++20 네이티브 바이너리로 재구축하고 `cppWebViewBridge` 양방향 JSON-RPC 및 30초 자동 닫힘 규칙 알림 창 탑재.
+2. **Commercial Protocol v3.0 (`proto_ver: "3.0"`) & 엄격 `ReplayGuard` 전면 적용**
+   - 구버전 v2.9.x 평문/미서명 패킷 원천 차단, `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, UTC `±60s` 및 `8,192`-슬롯 논스 리플레이 방어 적용.
+3. **HWID 바인딩 상용 라이선스 엔진 (`PCR3`) & 좌석 수 제한**
+   - 장치 HWID(`PC30-...`) 기반 오프라인 서명 키 검증으로 Trial(5대) · Pro(50대) · Enterprise(무제한) 제어 쿼터 강제.
+4. **3차 전수 자아성찰(Deep Audit) UAC/LAN/CI 하드닝**
+   - `%LOCALAPPDATA%\PowerController\` 데이터·`WebView2Cache` 격리 저장(`Program Files` `E_ACCESSDENIED` 해결), 실LAN 다중 NIC UDP 9985 `"auto"` 매칭, WOL IP·JSON 경계 검증 및 GitHub Actions WebView2 NuGet SDK 자동 빌드 적용.
 
 ---
 
@@ -62,16 +60,16 @@ PowerController는 단순한 타이머 프로그램을 넘어, **윈도우 네�
 Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저장소에서 안전하게 바로 다운로드하실 수 있습니다.
 
 - 📥 **공식 설치 파일 다운로드 (Direct Download)**:  
-  **[PowerController_Setup_v2.9.2.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v2.9.2/PowerController_Setup_v2.9.2.exe)**
+  **[PowerController_Setup_v3.0.0.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.0.0/PowerController_Setup_v3.0.0.exe)**
 
 - 🌐 **GitHub 공식 릴리즈 배포 페이지**:  
-  [https://github.com/AhBiYout-all/PowerController/releases/tag/v2.9.2](https://github.com/AhBiYout-all/PowerController/releases/tag/v2.9.2)
+  [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.0.0](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.0.0)
 
 - 📦 **GitHub 공식 소스코드 저장소**:  
   [https://github.com/AhBiYout-all/PowerController](https://github.com/AhBiYout-all/PowerController)
 
 > **💡 무인 자동 설치 (사내 일괄 배포 관리자용 CLI 옵션)**:  
-> `PowerController_Setup_v2.9.2.exe /VERYSILENT /NORESTART`
+> `PowerController_Setup_v3.0.0.exe /VERYSILENT /NORESTART`
 
 ---
 
@@ -79,12 +77,13 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 
 | 항목 | 상세 정보 |
 | :--- | :--- |
-| **소프트웨어 명칭** | **PowerController** |
-| **최신 배포 버전** | **v2.9.2** (Semantic Versioning 2.0 준수) |
-| **빌드 패키지** | Inno Setup 6 Unpacked Multi-File 공식 인스톨러 |
-| **설치 파일명** | `PowerController_Setup_v2.9.2.exe` |
-| **라이선스** | MIT License (한국어/영어 공식 고지서 탑재) |
-| **단일 버전 원천** | `package.json` (`v2.9.2`) 기준 전 컴포넌트 100% 일치 |
+| **소프트웨어 명칭** | **PowerController Commercial** |
+| **최신 배포 버전** | **v3.0.0** (Semantic Versioning 2.0 준수) |
+| **네이티브 아키텍처** | C++20 Win32 COM + Microsoft Edge WebView2 + 12 Pure Custom DLLs |
+| **빌드 패키지** | Inno Setup 6 공식 인스톨러 |
+| **설치 파일명** | `PowerController_Setup_v3.0.0.exe` |
+| **라이선스** | Commercial License (`PCR3` HWID-Bound) + MIT Open Source Notice |
+| **단일 버전 원천** | `package.json` (`v3.0.0`) 기준 전 컴포넌트 100% 일치 |
 
 ---
 
@@ -116,6 +115,11 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 ## 9. 전체 업데이트(이전 기록 모두) (Historical Changelog)
 
 PowerController의 첫 릴리즈부터 현재까지의 전체 누적 패치 이력입니다:
+
+### [v3.0.0] - 2026-12-02 (Commercial Release)
+- **C++20 Win32 + WebView2 하이브리드 전면 전환**: 클라이언트·네트워크 스케줄러 양측을 초경량 C++20 네이티브 바이너리로 전환하고 12대 순수 창작 DLL 직결 및 양방향 JSON-RPC 브리지 구축.
+- **Commercial Protocol v3.0 & 엄격 `ReplayGuard`**: v2.9.x 비호환 거부, Canonical HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][XOR Cipher]`, UTC `±60s` 및 `8192`-슬롯 논스 리플레이 차단 적용.
+- **HWID 바인딩 상용 라이선스 (`PCR3`)**: `PC30-...` 하드웨어 지문 기반 Trial(5대) / Pro(50대) / Enterprise(무제한) 제어 쿼터 강제 및 3차 전수 감사(`%LOCALAPPDATA%` UAC 격리·실LAN `"auto"` NIC 매칭·CI WebView2 SDK 빌드) 완료.
 
 ### [v2.9.2] - 2026-11-26
 - **50대 컴퓨터실 통합 원격 제어 타워 & 개별 디바이스 제어판**: 5/8/10열 좌석 배치 그리드/목록 뷰 전환, IP 대역 스캔, RFC-4180 CSV 일괄 매핑, 24스레드 병렬 전송 및 실패 재시도, 교시별 프로필 배포, 순차 WOL, OS 언어 자동 감지(`KO`/`EN`) 구축.
