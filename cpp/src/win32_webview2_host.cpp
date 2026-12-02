@@ -239,7 +239,7 @@ public:
         LPWSTR raw_msg = nullptr;
         HRESULT hr = args->TryGetWebMessageAsString(&raw_msg);
         if (FAILED(hr) || !raw_msg) {
-            hr = args->GetWebMessageAsJson(&raw_msg);
+            hr = args->get_WebMessageAsJson(&raw_msg);
         }
         if (SUCCEEDED(hr) && raw_msg) {
             std::string req_utf8 = toUtf8(raw_msg);

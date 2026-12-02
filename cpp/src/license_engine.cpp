@@ -18,8 +18,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #else
 #include <unistd.h>
@@ -131,8 +134,12 @@ std::string LicenseEngine::computeSystemHwid() {
                 char mac[24];
                 std::snprintf(
                     mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-                    p->PhysicalAddress[0], p->PhysicalAddress[1], p->PhysicalAddress[2],
-                    p->PhysicalAddress[3], p->PhysicalAddress[4], p->PhysicalAddress[5]
+                    static_cast<unsigned int>(p->PhysicalAddress[0]),
+                    static_cast<unsigned int>(p->PhysicalAddress[1]),
+                    static_cast<unsigned int>(p->PhysicalAddress[2]),
+                    static_cast<unsigned int>(p->PhysicalAddress[3]),
+                    static_cast<unsigned int>(p->PhysicalAddress[4]),
+                    static_cast<unsigned int>(p->PhysicalAddress[5])
                 );
                 fingerprint += mac;
                 break;
