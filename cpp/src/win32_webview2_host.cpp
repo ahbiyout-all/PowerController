@@ -295,6 +295,40 @@ public:
             state_->webview = wv;
             state_->initialized = true;
 
+            ICoreWebView2_3* wv3 = nullptr;
+            if (SUCCEEDED(wv->QueryInterface(IID_PPV_ARGS(&wv3))) && wv3) {
+                std::string exe_dir = Win32WebView2Host::executableDirectory();
+                std::filesystem::path dist_path = std::filesystem::path(exe_dir) / "dist";
+                std::error_code ec;
+                if (!std::filesystem::exists(dist_path, ec)) {
+                    dist_path = std::filesystem::path(exe_dir);
+                }
+                std::wstring wdist = dist_path.wstring();
+                wv3->SetVirtualHostNameToFolderMapping(
+                    L"powercontroller.local",
+                    wdist.c_str(),
+                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW
+                );
+                wv3->Release();
+            }
+
+            std::string nav_uri = state_->target_uri;
+            if (nav_uri.rfind("file://", 0) == 0) {
+                size_t idx = nav_uri.find("dist/");
+                if (idx != std::string::npos) {
+                    std::string rel = nav_uri.substr(idx + 5);
+                    nav_uri = "http://powercontroller.local/" + rel;
+                } else {
+                    size_t last_slash = nav_uri.find_last_of("/\\");
+                    if (last_slash != std::string::npos) {
+                        std::string fname = nav_uri.substr(last_slash + 1);
+                        nav_uri = "http://powercontroller.local/" + fname;
+                    } else {
+                        nav_uri = "http://powercontroller.local/index.html";
+                    }
+                }
+            }
+
             ICoreWebView2Settings* settings = nullptr;
             if (SUCCEEDED(wv->get_Settings(&settings)) && settings) {
                 settings->put_AreDefaultContextMenusEnabled(FALSE);
@@ -313,8 +347,8 @@ public:
             wv->add_WebMessageReceived(msg_handler, &tok);
             msg_handler->Release();
 
-            if (!state_->target_uri.empty()) {
-                wv->Navigate(state_->target_uri.c_str());
+            if (!nav_uri.empty()) {
+                wv->Navigate(toWide(nav_uri).c_str());
             }
         } else {
             PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
