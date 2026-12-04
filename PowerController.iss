@@ -84,10 +84,9 @@ Name: "startupicon"; Description: "{cm:CreateStartupIcon}"; GroupDescription: "{
 
 [Files]
 ; -------------------------------------------------------------------------------
-; 1. Commercial v3.0 C++20 Win32 + WebView2 Binaries (필수 바이너리 - 누락 시 빌드 즉시 중단)
+; 1. Commercial v3.0 C++20 Win32 + WebView2 Binary (Main Client Agent Only)
 ; -------------------------------------------------------------------------------
 Source: "dist\PowerController.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\PowerNetworkScheduler.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion
 Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -124,21 +123,12 @@ Name: "{autostartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameter
 
 [Run]
 ; -------------------------------------------------------------------------------
-; 1. Windows Defender Firewall 사전 무음 등록 (메인 & 커맨더 관리 타워)
-;    - 기본 앱 이름 및 버전 정보가 포함된 이름(v{#MyAppVersion})으로 인바운드/아웃바운드 동시 등록
-;    - 설치 시 관리자 권한으로 사전 등록하여 '공용 네트워크 액세스 허용' 팝업 원천 차단
+; 1. Windows Defender Firewall 사전 무음 등록 (PowerController 클라이언트 전용)
 ; -------------------------------------------------------------------------------
-; [메인 앱 - PowerController.exe (기본 규칙 및 버전 표기 규칙)]
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerController (Inbound)"" dir=in action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerController (Outbound)"" dir=out action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerController v{#MyAppVersion} (Inbound)"" dir=in action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerController v{#MyAppVersion} (Outbound)"" dir=out action=allow program=""{app}\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
-
-; [커맨더 앱 - PowerNetworkScheduler.exe (기본 규칙 및 버전 표기 규칙)]
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerNetworkScheduler (Inbound)"" dir=in action=allow program=""{app}\PowerNetworkScheduler.exe"" enable=yes profile=any"; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerNetworkScheduler (Outbound)"" dir=out action=allow program=""{app}\PowerNetworkScheduler.exe"" enable=yes profile=any"; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerNetworkScheduler v{#MyAppVersion} (Inbound)"" dir=in action=allow program=""{app}\PowerNetworkScheduler.exe"" enable=yes profile=any"; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerNetworkScheduler v{#MyAppVersion} (Outbound)"" dir=out action=allow program=""{app}\PowerNetworkScheduler.exe"" enable=yes profile=any"; Flags: runhidden
 
 ; [원격 수신 및 통신 포트 허용 (TCP 9988, UDP 9985, UDP 9986)]
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PowerController TCP 9988"" dir=in action=allow protocol=TCP localport=9988 enable=yes profile=any"; Flags: runhidden
@@ -153,18 +143,13 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: now
 
 ; 셀프 업데이트(/SILENT /relaunch=1) 완료 후 실행 중이던 앱 자동 재시작
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldAutoRelaunchApp('PowerController.exe')
-Filename: "{app}\PowerNetworkScheduler.exe"; Flags: nowait; Check: ShouldAutoRelaunchApp('PowerNetworkScheduler.exe')
 
 [UninstallRun]
-; 프로그램 삭제 시 등록된 방화벽 규칙 모두 정리 (기본 및 버전 표기 규칙, RunOnceId 지정으로 재실행 중복 방지 및 컴파일 경고 제거)
+; 프로그램 삭제 시 PowerController 관련 방화벽 규칙 정리
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePCI"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController (Outbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePCO"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController v{#MyAppVersion} (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePCVerI"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController v{#MyAppVersion} (Outbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePCVerO"
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerNetworkScheduler (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePNSI"
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerNetworkScheduler (Outbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePNSO"
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerNetworkScheduler v{#MyAppVersion} (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePNSVerI"
-Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerNetworkScheduler v{#MyAppVersion} (Outbound)"""; Flags: runhidden; RunOnceId: "DelFwRulePNSVerO"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController TCP 9988"""; Flags: runhidden; RunOnceId: "DelFwRulePortTCP"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController UDP 9985"""; Flags: runhidden; RunOnceId: "DelFwRulePortUDP"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""PowerController UDP 9986"""; Flags: runhidden; RunOnceId: "DelFwRulePortUDP9986"
@@ -227,7 +212,6 @@ end;
 procedure KillAllPowerProcesses();
 begin
   ForceKillProcess('PowerController.exe');
-  ForceKillProcess('PowerNetworkScheduler.exe');
   ForceKillProcess('ApplySharedSchedules.exe');
   Sleep(250);
 end;
@@ -261,7 +245,6 @@ begin
     Exit;
 
   UnlockFileLock(AddBackslash(TargetDir) + '{#MyAppExeName}');
-  UnlockFileLock(AddBackslash(TargetDir) + 'PowerNetworkScheduler.exe');
   UnlockFileLock(AddBackslash(TargetDir) + 'ApplySharedSchedules.exe');
 end;
 
@@ -364,11 +347,10 @@ end;
 
 procedure RegisterFirewallRulesSilently();
 var
-  AppDir, MainExe, SchedExe, Ver: String;
+  AppDir, MainExe, Ver: String;
 begin
   AppDir := ExpandConstant('{app}');
   MainExe := AddBackslash(AppDir) + '{#MyAppExeName}';
-  SchedExe := AddBackslash(AppDir) + 'PowerNetworkScheduler.exe';
   Ver := '{#MyAppVersion}';
 
   // 1. 기존 동명 규칙 사전 정리 (중복 생성 방지)
@@ -378,11 +360,6 @@ begin
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController v' + Ver + ' (Outbound)" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController" >nul 2>&1');
 
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler (Inbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler (Outbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' (Inbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' (Outbound)" >nul 2>&1');
-
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController UDP 9986" >nul 2>&1');
@@ -390,7 +367,7 @@ begin
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController v' + Ver + ' UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController v' + Ver + ' UDP 9986" >nul 2>&1');
 
-  // 2. 메인 프로그램 (PowerController.exe) 규칙 사전 등록 (기본 및 버전 표기 규칙 모두 등록)
+  // 2. 메인 프로그램 (PowerController.exe) 규칙 사전 등록
   if FileExists(MainExe) then
   begin
     SilentExec('netsh.exe advfirewall firewall add rule name="PowerController (Inbound)" dir=in action=allow program="' + MainExe + '" enable=yes profile=any >nul 2>&1');
@@ -399,16 +376,7 @@ begin
     SilentExec('netsh.exe advfirewall firewall add rule name="PowerController v' + Ver + ' (Outbound)" dir=out action=allow program="' + MainExe + '" enable=yes profile=any >nul 2>&1');
   end;
 
-  // 3. 커맨더 관리 도구 (PowerNetworkScheduler.exe) 규칙 사전 등록 (기본 및 버전 표기 규칙 모두 등록)
-  if FileExists(SchedExe) then
-  begin
-    SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler (Inbound)" dir=in action=allow program="' + SchedExe + '" enable=yes profile=any >nul 2>&1');
-    SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler (Outbound)" dir=out action=allow program="' + SchedExe + '" enable=yes profile=any >nul 2>&1');
-    SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' (Inbound)" dir=in action=allow program="' + SchedExe + '" enable=yes profile=any >nul 2>&1');
-    SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' (Outbound)" dir=out action=allow program="' + SchedExe + '" enable=yes profile=any >nul 2>&1');
-  end;
-
-  // 4. 전용 통신 포트 규칙 사전 등록 (TCP 9988, UDP 9985, UDP 9986 - 기본 및 버전 표기)
+  // 3. 전용 통신 포트 규칙 사전 등록 (TCP 9988, UDP 9985, UDP 9986)
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerController TCP 9988" dir=in action=allow protocol=TCP localport=9988 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerController UDP 9985" dir=in action=allow protocol=UDP localport=9985 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerController UDP 9986" dir=in action=allow protocol=UDP localport=9986 enable=yes profile=any >nul 2>&1');
@@ -427,11 +395,6 @@ begin
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController v' + Ver + ' (Inbound)" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController v' + Ver + ' (Outbound)" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController" >nul 2>&1');
-
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler (Inbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler (Outbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' (Inbound)" >nul 2>&1');
-  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' (Outbound)" >nul 2>&1');
 
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerController UDP 9985" >nul 2>&1');

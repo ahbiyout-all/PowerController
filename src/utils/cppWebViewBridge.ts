@@ -61,8 +61,34 @@ function ensureMessageListener() {
   messageListenerAttached = true;
 }
 
+export type NativeAppRole = 'client' | 'scheduler';
+
 export function isCppWebView2Runtime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.chrome?.webview?.postMessage);
+}
+
+export function detectNativeAppRole(): NativeAppRole | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const appParam = (params.get('app') || '').trim().toLowerCase();
+    if (appParam === 'network' || appParam === 'scheduler') {
+      return 'scheduler';
+    }
+    if (appParam === 'client' || appParam === 'main') {
+      return 'client';
+    }
+    const host = (window.location.hostname || '').trim().toLowerCase();
+    if (host === 'powernetworkscheduler.local') {
+      return 'scheduler';
+    }
+    if (host === 'powercontroller.local') {
+      return 'client';
+    }
+  } catch {
+    // Ignore URL parsing issues
+  }
+  return isCppWebView2Runtime() ? 'client' : null;
 }
 
 export function postCppHostRpc(method: string, params: Record<string, unknown> = {}): boolean {

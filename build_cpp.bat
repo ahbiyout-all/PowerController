@@ -33,7 +33,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [4/4] Staging Commercial v3.0 Binaries into dist\ ...
+echo [4/4] Staging Dual Commercial v3.0 Binaries into dist\ ...
 copy /Y build_cpp\Release\PowerController.exe dist\PowerController.exe >nul
 if errorlevel 1 exit /b 1
 copy /Y build_cpp\Release\PowerNetworkScheduler.exe dist\PowerNetworkScheduler.exe >nul
@@ -42,7 +42,24 @@ if exist cpp\third_party\webview2\build\native\x64\WebView2Loader.dll (
     copy /Y cpp\third_party\webview2\build\native\x64\WebView2Loader.dll dist\WebView2Loader.dll >nul
 )
 
+if not exist dist\PowerController\dist mkdir dist\PowerController\dist >nul 2>&1
+if not exist dist\PowerNetworkScheduler\dist mkdir dist\PowerNetworkScheduler\dist >nul 2>&1
+copy /Y dist\PowerController.exe dist\PowerController\PowerController.exe >nul
+copy /Y dist\PowerNetworkScheduler.exe dist\PowerNetworkScheduler\PowerNetworkScheduler.exe >nul
+if exist dist\WebView2Loader.dll (
+    copy /Y dist\WebView2Loader.dll dist\PowerController\WebView2Loader.dll >nul
+    copy /Y dist\WebView2Loader.dll dist\PowerNetworkScheduler\WebView2Loader.dll >nul
+)
+if exist dist\index.html (
+    copy /Y dist\index.html dist\PowerController\dist\index.html >nul
+    copy /Y dist\index.html dist\PowerNetworkScheduler\dist\index.html >nul
+)
+if exist dist\assets (
+    xcopy /e /i /y dist\assets dist\PowerController\dist\assets\ >nul 2>&1
+    xcopy /e /i /y dist\assets dist\PowerNetworkScheduler\dist\assets\ >nul 2>&1
+)
+
 echo [OK] Build complete:
-echo   - dist\PowerController.exe (C++20 Win32+WebView2 Commercial Client)
-echo   - dist\PowerNetworkScheduler.exe (C++20 Win32+WebView2 Commercial Control Tower)
+echo   - dist\PowerController\PowerController.exe (C++20 Client Agent)
+echo   - dist\PowerNetworkScheduler\PowerNetworkScheduler.exe (C++20 Control Tower)
 exit /b 0

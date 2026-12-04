@@ -163,7 +163,9 @@ int main(int argc, char** argv) {
     }
 
     if (check_update) {
-        auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", "3.0.0");
+        auto rel = SelfUpdater::checkLatestRelease(
+            "AhBiYout-all", "PowerController", "3.0.0", "PowerNetworkScheduler_Setup_"
+        );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
                     nullptr, rel.current_version, rel.latest_tag, rel.installer_filename, rel.body)) {
@@ -172,11 +174,14 @@ int main(int argc, char** argv) {
                 req.download_url = rel.download_url;
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
+                req.asset_prefix = "PowerNetworkScheduler_Setup_";
                 req.current_version = "3.0.0";
                 req.relaunch_app = "PowerNetworkScheduler.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
-                auto upd = SelfUpdater::performSelfUpdate(req, Win32WebView2Host::writableDataPath("updates"));
+                auto upd = SelfUpdater::performSelfUpdate(
+                    req, Win32WebView2Host::writableDataPath("updates", "PowerNetworkScheduler")
+                );
                 std::cout << "[SelfUpdate] " << upd.message << std::endl;
                 return upd.ok ? 0 : 1;
             }
@@ -191,7 +196,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const std::string lic_path = Win32WebView2Host::writableDataPath("scheduler_v3.lic");
+    const std::string lic_path = Win32WebView2Host::writableDataPath("scheduler_v3.lic", "PowerNetworkScheduler");
     LicenseEngine license;
     license.loadFromFile(lic_path);
 
@@ -200,7 +205,7 @@ int main(int argc, char** argv) {
     hardware.ensureFirewallPorts(9988, 9985, 9986);
 
     FleetControlState fleet;
-    fleet.roster_file = Win32WebView2Host::writableDataPath("fleet_roster_v3.json");
+    fleet.roster_file = Win32WebView2Host::writableDataPath("fleet_roster_v3.json", "PowerNetworkScheduler");
     loadFleetRoster(fleet);
 
     TransportConfig cfg;
@@ -230,6 +235,9 @@ int main(int argc, char** argv) {
     host_cfg.app_version = "3.0.0";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
+    host_cfg.data_dir_name = "PowerNetworkScheduler";
+    host_cfg.virtual_host = "powernetworkscheduler.local";
+    host_cfg.installer_prefix = "PowerNetworkScheduler_Setup_";
     host_cfg.start_minimized_to_tray = start_tray;
 
     int exit_code = 0;

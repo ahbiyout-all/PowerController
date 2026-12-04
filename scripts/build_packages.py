@@ -2,10 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 Windows Official Installer Package Builder for PowerController Commercial v3.0.0
-Builds C++20 Win32 + Microsoft Edge WebView2 native binaries (PowerController.exe
-and PowerNetworkScheduler.exe), 12 Pure Custom Native DLLs, WebView2 dist/ UI
-assets, and packages everything via Inno Setup 6:
-  - PowerController_Setup_vX.Y.Z.exe
+Builds two independent C++20 Win32 + Microsoft Edge WebView2 applications:
+  1. PowerController.exe         -> PowerController_Setup_vX.Y.Z.exe
+  2. PowerNetworkScheduler.exe   -> PowerNetworkScheduler_Setup_vX.Y.Z.exe
 """
 
 import os
@@ -23,6 +22,7 @@ if hasattr(sys.stderr, "reconfigure"):
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD_DIR = os.path.join(ROOT_DIR, "build_output")
 PC_DIR = os.path.join(BUILD_DIR, "pc")
+SCHEDULER_DIR = os.path.join(BUILD_DIR, "scheduler")
 RELEASE_ASSETS_DIR = os.path.join(ROOT_DIR, "release_assets")
 
 
@@ -81,15 +81,22 @@ def build_cpp_binaries():
     """Compile Commercial v3.0.0 C++20 Win32 + WebView2 binaries via CMake or g++."""
     cpp_dir = os.path.join(ROOT_DIR, "cpp")
     dist_dir = os.path.join(ROOT_DIR, "dist")
-    onedir_out = os.path.join(dist_dir, "PowerController")
+    pc_stage = os.path.join(dist_dir, "PowerController")
+    sched_stage = os.path.join(dist_dir, "PowerNetworkScheduler")
     os.makedirs(dist_dir, exist_ok=True)
-    os.makedirs(onedir_out, exist_ok=True)
+    os.makedirs(pc_stage, exist_ok=True)
+    os.makedirs(sched_stage, exist_ok=True)
 
     # Remove stale binaries before rebuilding so failed builds can never silently reuse old artifacts
-    for exe_name in ("PowerController.exe", "PowerNetworkScheduler.exe"):
-        for stale in (os.path.join(dist_dir, exe_name), os.path.join(onedir_out, exe_name)):
-            if os.path.exists(stale):
-                os.remove(stale)
+    for stale in (
+        os.path.join(dist_dir, "PowerController.exe"),
+        os.path.join(dist_dir, "PowerNetworkScheduler.exe"),
+        os.path.join(pc_stage, "PowerController.exe"),
+        os.path.join(pc_stage, "PowerNetworkScheduler.exe"),
+        os.path.join(sched_stage, "PowerNetworkScheduler.exe"),
+    ):
+        if os.path.exists(stale):
+            os.remove(stale)
 
     cmake_exe = shutil.which("cmake")
     cpp_build_dir = os.path.join(ROOT_DIR, "build_cpp")
@@ -127,14 +134,17 @@ def build_cpp_binaries():
                             return False
                         break
 
-                for exe_name in ("PowerController.exe", "PowerNetworkScheduler.exe"):
+                for exe_name, stage_dir in (
+                    ("PowerController.exe", pc_stage),
+                    ("PowerNetworkScheduler.exe", sched_stage),
+                ):
                     for cand in (
                         os.path.join(cpp_build_dir, "Release", exe_name),
                         os.path.join(cpp_build_dir, exe_name),
                     ):
                         if os.path.exists(cand):
                             shutil.copy2(cand, os.path.join(dist_dir, exe_name))
-                            shutil.copy2(cand, os.path.join(onedir_out, exe_name))
+                            shutil.copy2(cand, os.path.join(stage_dir, exe_name))
                             print(f"[✓] Staged C++20 binary: {exe_name} ({os.path.getsize(cand):,} bytes)")
                             if exe_name == "PowerController.exe":
                                 built_pc = True
@@ -160,9 +170,9 @@ def build_cpp_binaries():
             if os.path.exists(os.path.join(wv2_inc, "WebView2.h")):
                 inc_flags.append(f"-I{wv2_inc}")
             win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-lwinhttp", "-mwindows"]
-            for target_exe, app_src in (
-                ("PowerController.exe", "cpp/apps/power_controller_main.cpp"),
-                ("PowerNetworkScheduler.exe", "cpp/apps/network_scheduler_main.cpp"),
+            for target_exe, app_src, stage_dir in (
+                ("PowerController.exe", "cpp/apps/power_controller_main.cpp", pc_stage),
+                ("PowerNetworkScheduler.exe", "cpp/apps/network_scheduler_main.cpp", sched_stage),
             ):
                 out_path = os.path.join(dist_dir, target_exe)
                 res = subprocess.run(
@@ -171,22 +181,23 @@ def build_cpp_binaries():
                     check=False,
                 )
                 if res.returncode == 0 and os.path.exists(out_path):
-                    shutil.copy2(out_path, os.path.join(onedir_out, target_exe))
+                    shutil.copy2(out_path, os.path.join(stage_dir, target_exe))
                     print(f"[✓] MinGW g++ staged: {target_exe}")
                     if target_exe == "PowerController.exe":
                         built_pc = True
                     else:
                         built_sched = True
 
-    # Stage WebView2 UI bundle (dist/index.html + dist/assets) inside dist/PowerController/dist for {app}\dist\index.html resolution
-    wv_stage_dist = os.path.join(onedir_out, "dist")
-    os.makedirs(wv_stage_dist, exist_ok=True)
+    # Stage WebView2 UI bundle (dist/index.html + dist/assets) cleanly inside BOTH app folders
     root_index = os.path.join(dist_dir, "index.html")
-    if os.path.exists(root_index):
-        shutil.copy2(root_index, os.path.join(wv_stage_dist, "index.html"))
     root_assets = os.path.join(dist_dir, "assets")
-    if os.path.isdir(root_assets):
-        shutil.copytree(root_assets, os.path.join(wv_stage_dist, "assets"), dirs_exist_ok=True)
+    for stage_dir in (pc_stage, sched_stage):
+        wv_stage_dist = os.path.join(stage_dir, "dist")
+        os.makedirs(wv_stage_dist, exist_ok=True)
+        if os.path.exists(root_index):
+            shutil.copy2(root_index, os.path.join(wv_stage_dist, "index.html"))
+        if os.path.isdir(root_assets):
+            shutil.copytree(root_assets, os.path.join(wv_stage_dist, "assets"), dirs_exist_ok=True)
 
     # Copy WebView2Loader.dll if bundled in repo root or cpp/third_party
     for wv_cand in (
@@ -195,8 +206,9 @@ def build_cpp_binaries():
     ):
         if os.path.exists(wv_cand):
             shutil.copy2(wv_cand, os.path.join(dist_dir, "WebView2Loader.dll"))
-            shutil.copy2(wv_cand, os.path.join(onedir_out, "WebView2Loader.dll"))
-            print("[✓] Staged WebView2Loader.dll")
+            shutil.copy2(wv_cand, os.path.join(pc_stage, "WebView2Loader.dll"))
+            shutil.copy2(wv_cand, os.path.join(sched_stage, "WebView2Loader.dll"))
+            print("[✓] Staged WebView2Loader.dll (both app folders)")
             break
 
     return built_pc and built_sched
@@ -208,8 +220,10 @@ def compile_native_dlls():
         return
 
     dist_dir = os.path.join(ROOT_DIR, "dist")
-    onedir_out = os.path.join(dist_dir, "PowerController")
-    os.makedirs(onedir_out, exist_ok=True)
+    pc_stage = os.path.join(dist_dir, "PowerController")
+    sched_stage = os.path.join(dist_dir, "PowerNetworkScheduler")
+    os.makedirs(pc_stage, exist_ok=True)
+    os.makedirs(sched_stage, exist_ok=True)
 
     native_specs = [
         ("native/power_core_native.c", "PowerCoreNative.dll", False, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
@@ -243,19 +257,55 @@ def compile_native_dlls():
             subprocess.run([msvc_cl, *flags, src_path, f"/Fe:{out_root}", *msvc_libs], cwd=ROOT_DIR, check=False)
         if os.path.exists(out_root):
             shutil.copy2(out_root, os.path.join(dist_dir, dll_name))
-            shutil.copy2(out_root, os.path.join(onedir_out, dll_name))
+            shutil.copy2(out_root, os.path.join(pc_stage, dll_name))
+            shutil.copy2(out_root, os.path.join(sched_stage, dll_name))
             print(f"[✓] Compiled Pure Custom Native DLL: {dll_name}")
 
     for helper in ["Register_Firewall_Rules.bat", "PowerController.ico", "PowerController.png"]:
         hp = os.path.join(ROOT_DIR, helper)
         if os.path.exists(hp):
-            shutil.copy2(hp, os.path.join(onedir_out, helper))
+            shutil.copy2(hp, os.path.join(pc_stage, helper))
+            if helper != "Register_Firewall_Rules.bat":
+                shutil.copy2(hp, os.path.join(sched_stage, helper))
 
 
-def build_pc_installer():
-    """Build Windows Official Inno Setup 6 Installer (.exe) for Commercial C++20 v3.0.0"""
-    print(f"\n[*] 2. Building Windows Official Installer (PowerController_Setup_v{APP_VER}.exe)...")
+def compile_inno_setup(iscc_path, iss_filename, setup_prefix, output_dir):
+    iss_file = os.path.join(ROOT_DIR, iss_filename)
+    if not os.path.exists(iss_file):
+        print(f"[!] ERROR: Inno Setup script not found: {iss_file}")
+        return False
+
+    print(f"[*] Running Inno Setup 6 compiler on {iss_filename}...")
+    iscc_res = subprocess.run([iscc_path, f"/DMyAppVersion={APP_VER}", iss_file], cwd=ROOT_DIR, check=False)
+    if iscc_res.returncode != 0:
+        print(f"[!] ERROR: ISCC.exe failed for {iss_filename} (exit={iscc_res.returncode})")
+        return False
+
+    setup_name = f"{setup_prefix}v{APP_VER}.exe"
+    setup_exe = os.path.join(ROOT_DIR, "dist", setup_name)
+    if not os.path.exists(setup_exe) or os.path.getsize(setup_exe) == 0:
+        print(f"[!] ERROR: Expected setup installer not generated: {setup_exe}")
+        return False
+
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(RELEASE_ASSETS_DIR, exist_ok=True)
+    target_installer = os.path.join(output_dir, setup_name)
+    release_installer = os.path.join(RELEASE_ASSETS_DIR, setup_name)
+    shutil.copy2(setup_exe, target_installer)
+    shutil.copy2(setup_exe, release_installer)
+    print(f"[✓] Official Windows Installer ready: {setup_name} ({os.path.getsize(target_installer):,} bytes)")
+    return True
+
+
+def build_dual_installers():
+    """Build TWO independent Windows Inno Setup 6 Installers for Commercial C++20 v3.0.0."""
+    print(
+        f"\n[*] 2. Building Dual Windows Official Installers:\n"
+        f"    (a) PowerController_Setup_v{APP_VER}.exe\n"
+        f"    (b) PowerNetworkScheduler_Setup_v{APP_VER}.exe"
+    )
     os.makedirs(PC_DIR, exist_ok=True)
+    os.makedirs(SCHEDULER_DIR, exist_ok=True)
     os.makedirs(RELEASE_ASSETS_DIR, exist_ok=True)
     dist_dir = os.path.join(ROOT_DIR, "dist")
     os.makedirs(dist_dir, exist_ok=True)
@@ -278,49 +328,31 @@ def build_pc_installer():
     # 2) Compile 12 Pure Custom Native DLLs
     compile_native_dlls()
 
-    # 3) Inno Setup ISCC compilation
+    # 3) Inno Setup ISCC compilation for BOTH installers
     iscc_path = find_iscc()
-    iss_file = os.path.join(ROOT_DIR, "PowerController.iss")
-    target_installer = os.path.join(PC_DIR, f"PowerController_Setup_v{APP_VER}.exe")
-    release_installer = os.path.join(RELEASE_ASSETS_DIR, f"PowerController_Setup_v{APP_VER}.exe")
-
     if not iscc_path:
         print("[!] ERROR: Inno Setup 6 Compiler (ISCC.exe) not found!")
         return False
-    if not os.path.exists(iss_file):
-        print(f"[!] ERROR: Inno Setup script not found: {iss_file}")
-        return False
 
-    print(f"[*] (2) Running Inno Setup 6 compiler ({iscc_path})...")
-    iscc_res = subprocess.run([iscc_path, f"/DMyAppVersion={APP_VER}", iss_file], cwd=ROOT_DIR, check=False)
-    if iscc_res.returncode != 0:
-        print(f"[!] ERROR: ISCC.exe exited with code {iscc_res.returncode}")
-        return False
-
-    setup_exe = os.path.join(dist_dir, f"PowerController_Setup_v{APP_VER}.exe")
-    if not os.path.exists(setup_exe) or os.path.getsize(setup_exe) == 0:
-        print(f"[!] ERROR: Expected setup installer not generated: {setup_exe}")
-        return False
-
-    shutil.copy2(setup_exe, target_installer)
-    shutil.copy2(setup_exe, release_installer)
-    print(f"[✓] Official Windows Inno Setup Installer: {target_installer} ({os.path.getsize(target_installer):,} bytes)")
-    return True
+    ok_pc = compile_inno_setup(iscc_path, "PowerController.iss", "PowerController_Setup_", PC_DIR)
+    ok_sched = compile_inno_setup(iscc_path, "PowerNetworkScheduler.iss", "PowerNetworkScheduler_Setup_", SCHEDULER_DIR)
+    return ok_pc and ok_sched
 
 
 def main():
-    print("=" * 68)
-    print(f"  PowerController Commercial C++20 Installer Builder [v{APP_VER}]")
+    print("=" * 72)
+    print(f"  PowerController Dual Commercial C++20 Installer Builder [v{APP_VER}]")
     print("  Architecture : C++20 Win32 + Edge WebView2 + Protocol v3.0")
-    print(f"  Target       : PowerController_Setup_v{APP_VER}.exe (Inno Setup 6)")
-    print("=" * 68)
+    print(f"  Target #1    : PowerController_Setup_v{APP_VER}.exe (Client Agent)")
+    print(f"  Target #2    : PowerNetworkScheduler_Setup_v{APP_VER}.exe (Control Tower)")
+    print("=" * 72)
 
     if not build_web_assets():
         print("[!] ERROR: WebView2 frontend UI build failed.")
         sys.exit(1)
 
-    if not build_pc_installer():
-        print("[!] ERROR: Windows Commercial Setup packaging failed.")
+    if not build_dual_installers():
+        print("[!] ERROR: Windows Commercial Dual Setup packaging failed.")
         sys.exit(1)
 
     print("\n" + "=" * 68)

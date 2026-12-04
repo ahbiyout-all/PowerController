@@ -89,27 +89,40 @@ export function clearLanguagePreference(): AppLang {
  * Synchronizes <html lang>, document.title, and description meta tags
  * with the active application language.
  */
-export function syncDocumentLanguage(lang: AppLang, appVersion: string): void {
+export function syncDocumentLanguage(
+  lang: AppLang,
+  appVersion: string,
+  appRole?: 'client' | 'scheduler' | null
+): void {
   if (typeof document === 'undefined') return;
 
   document.documentElement.lang = lang;
 
-  const title =
-    lang === 'en'
-      ? `PowerController v${appVersion} — Smart Power & Remote Scheduler`
-      : `PowerController v${appVersion} — 스마트 전원 제어 및 원격 스케줄러`;
+  const isScheduler = appRole === 'scheduler';
+  const appName = isScheduler ? 'PowerNetworkScheduler' : 'PowerController';
+
+  const title = isScheduler
+    ? lang === 'en'
+      ? `${appName} v${appVersion} — 50-PC Network Fleet Control Tower`
+      : `${appName} v${appVersion} — 50대 네트워크 통합 관제 타워`
+    : lang === 'en'
+    ? `${appName} v${appVersion} — Smart Power & Remote Scheduler`
+    : `${appName} v${appVersion} — 스마트 전원 제어 및 원격 스케줄러`;
   document.title = title;
 
-  const description =
-    lang === 'en'
-      ? 'Smart remote power controller, scheduler, and Windows PC management dashboard (Native Desktop & Web UI).'
-      : '스마트 원격 전원 제어, 스케줄러 및 시스템 관리 대시보드 (Windows PC Native & Web Dashboard)';
+  const description = isScheduler
+    ? lang === 'en'
+      ? 'Dedicated 50-PC LAN remote power control, bulk schedule broadcast, and WOL management console.'
+      : '50대 컴퓨터실·사무실 LAN 원격 전원 제어, 일괄 스케줄 배포 및 WOL 통합 관제 콘솔'
+    : lang === 'en'
+    ? 'Smart remote power controller, scheduler, and Windows PC management dashboard (Native Desktop & Web UI).'
+    : '스마트 원격 전원 제어, 스케줄러 및 시스템 관리 대시보드 (Windows PC Native & Web Dashboard)';
 
   const metaDesc = document.querySelector('meta[name="description"]');
   if (metaDesc) metaDesc.setAttribute('content', description);
 
   const ogTitle = document.querySelector('meta[property="og:title"]');
-  if (ogTitle) ogTitle.setAttribute('content', `PowerController v${appVersion}`);
+  if (ogTitle) ogTitle.setAttribute('content', `${appName} v${appVersion}`);
 
   const ogDesc = document.querySelector('meta[property="og:description"]');
   if (ogDesc) ogDesc.setAttribute('content', description);

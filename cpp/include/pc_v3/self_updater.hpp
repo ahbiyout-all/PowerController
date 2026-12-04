@@ -25,6 +25,7 @@ struct SelfUpdateRequest {
     std::string download_url;
     std::string installer_filename;
     std::string expected_sha256;
+    std::string asset_prefix = "PowerController_Setup_";
     std::string current_version = "3.0.0";
     std::string relaunch_app = "PowerController.exe";
     bool user_confirmed = false;       // Strictly required before downloading/launching update
@@ -53,10 +54,14 @@ public:
     // SSRF & command-injection safety: strictly HTTPS on official GitHub hosts only
     static bool isTrustedReleaseUrl(const std::string& url);
 
-    // Normalizes installer filename strictly to safe PowerController_Setup_*.exe
+    // Allowlists official installer filename prefix ("PowerController_Setup_" or "PowerNetworkScheduler_Setup_")
+    static std::string sanitizeAssetPrefix(const std::string& raw_prefix);
+
+    // Normalizes installer filename strictly to safe <asset_prefix>*.exe
     static std::string sanitizeInstallerFilename(
         const std::string& raw_name,
-        const std::string& fallback_tag = "3.0.0"
+        const std::string& fallback_tag = "3.0.0",
+        const std::string& asset_prefix = "PowerController_Setup_"
     );
 
     // Allowlists relaunch binary name ("PowerController.exe" or "PowerNetworkScheduler.exe")
@@ -65,12 +70,13 @@ public:
     // Extracts optional 64-hex SHA256 digest from release notes body ("SHA256: <hex>")
     static std::string extractSha256FromBody(const std::string& body);
 
-    // Parses GitHub Releases API JSON response into ReleaseManifest
+    // Parses GitHub Releases API JSON response into ReleaseManifest for a specific app asset_prefix
     static ReleaseManifest parseReleaseApiJson(
         const std::string& json_body,
         const std::string& owner,
         const std::string& repo,
-        const std::string& current_version
+        const std::string& current_version,
+        const std::string& asset_prefix = "PowerController_Setup_"
     );
 
     // Verifies downloaded setup binary (size >= min_bytes, PE "MZ" header, optional SHA-256)
@@ -86,7 +92,8 @@ public:
     static ReleaseManifest checkLatestRelease(
         const std::string& owner = "AhBiYout-all",
         const std::string& repo = "PowerController",
-        const std::string& current_version = "3.0.0"
+        const std::string& current_version = "3.0.0",
+        const std::string& asset_prefix = "PowerController_Setup_"
     );
 
     // Native Win32 confirmation dialog (returns true ONLY when user clicks Yes)

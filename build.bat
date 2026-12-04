@@ -90,7 +90,7 @@ goto MAIN_MENU
 :BUILD_CPP_COMMERCIAL
 echo.
 echo ===============================================================================
-echo   Compiling C++20 Commercial Suite v%APP_VERSION% (PowerController + Scheduler)
+echo   Compiling Dual C++20 Commercial Suite v%APP_VERSION% (2 Independent Apps)
 echo ===============================================================================
 echo.
 taskkill /f /t /im PowerController.exe >nul 2>&1
@@ -100,26 +100,29 @@ if errorlevel 1 (
     echo.
     echo [ERROR] C++20 Commercial Suite build failed.
 ) else (
-    if not exist "dist\PowerController\dist" mkdir "dist\PowerController\dist" >nul 2>&1
-    if exist "dist\PowerController.exe" copy /y "dist\PowerController.exe" "dist\PowerController\" >nul 2>&1
-    if exist "dist\PowerNetworkScheduler.exe" copy /y "dist\PowerNetworkScheduler.exe" "dist\PowerController\" >nul 2>&1
-    if exist "dist\index.html" copy /y "dist\index.html" "dist\PowerController\dist\" >nul 2>&1
-    if exist "dist\assets" xcopy /e /i /y "dist\assets" "dist\PowerController\dist\assets\" >nul 2>&1
-    if exist "PowerController.ico" copy /y "PowerController.ico" "dist\PowerController\" >nul 2>&1
-    if exist "PowerController.png" copy /y "PowerController.png" "dist\PowerController\" >nul 2>&1
+    if exist "PowerController.ico" (
+        copy /y "PowerController.ico" "dist\PowerController\" >nul 2>&1
+        copy /y "PowerController.ico" "dist\PowerNetworkScheduler\" >nul 2>&1
+    )
+    if exist "PowerController.png" (
+        copy /y "PowerController.png" "dist\PowerController\" >nul 2>&1
+        copy /y "PowerController.png" "dist\PowerNetworkScheduler\" >nul 2>&1
+    )
     if exist "Register_Firewall_Rules.bat" copy /y "Register_Firewall_Rules.bat" "dist\PowerController\" >nul 2>&1
 
     for /f "tokens=*" %%i in ('where iscc.exe 2^>nul') do set "CPP_ISCC=%%i"
     if "!CPP_ISCC!"=="" if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "CPP_ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
     if "!CPP_ISCC!"=="" if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "CPP_ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
     if not "!CPP_ISCC!"=="" (
-        echo [*] Packaging C++20 Commercial v%APP_VERSION% Installer via Inno Setup 6...
+        echo [*] Packaging Dual C++20 Commercial v%APP_VERSION% Installers via Inno Setup 6...
         "!CPP_ISCC!" /DMyAppVersion=%APP_VERSION% "PowerController.iss"
+        "!CPP_ISCC!" /DMyAppVersion=%APP_VERSION% "PowerNetworkScheduler.iss"
     )
-    echo [OK] C++20 Commercial Suite build completed successfully!
-    echo [OUTPUT] dist\PowerController.exe
-    echo [OUTPUT] dist\PowerNetworkScheduler.exe
+    echo [OK] Dual C++20 Commercial Suite build completed successfully!
+    echo [OUTPUT] dist\PowerController\PowerController.exe
+    echo [OUTPUT] dist\PowerNetworkScheduler\PowerNetworkScheduler.exe
     if exist "dist\PowerController_Setup_v%APP_VERSION%.exe" echo [OUTPUT] dist\PowerController_Setup_v%APP_VERSION%.exe
+    if exist "dist\PowerNetworkScheduler_Setup_v%APP_VERSION%.exe" echo [OUTPUT] dist\PowerNetworkScheduler_Setup_v%APP_VERSION%.exe
     if exist "dist" start "" "dist"
 )
 echo.

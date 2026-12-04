@@ -6,7 +6,9 @@
 
 ## 💡 주요 기능 소개 (Core Features)
 
-PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 로컬 자동 전원 관리·50대 이상 사내망 원격 제어·HWID 기반 상용 라이선스(`PCR3`)·암호화 v3.0 통신을 제공합니다.
+PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
+* **`PowerController.exe` (`PowerController_Setup_v3.0.0.exe`)**: 개별 PC 로컬 전원 제어 · 다중 스케줄 · 원격 수신 에이전트 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)
+* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.0.0.exe`)**: 실행 즉시 50대 네트워크 관제 전용 대시보드로 진입하는 원격 통합 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`, HWID 상용 라이선스 `PCR3` · 암호화 v3.0 프로토콜 · 개별 셀프 업데이트)
 
 ### 1. ⏱ 실시간 간편 제어 및 시간 타이머 (Timer)
 *   **지연 타이머 예약**: "몇 시간, 몇 분, 몇 초 후에 컴퓨터를 꺼줘"와 같은 시간 차원 지연을 세밀하게 제어할 수 있습니다.

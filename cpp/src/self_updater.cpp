@@ -341,10 +341,20 @@ bool SelfUpdater::isTrustedReleaseUrl(const std::string& url) {
     return false;
 }
 
+std::string SelfUpdater::sanitizeAssetPrefix(const std::string& raw_prefix) {
+    std::string lower = toLowerAscii(trimAscii(raw_prefix));
+    if (lower == "powernetworkscheduler_setup_" || lower == "powernetworkscheduler") {
+        return "PowerNetworkScheduler_Setup_";
+    }
+    return "PowerController_Setup_";
+}
+
 std::string SelfUpdater::sanitizeInstallerFilename(
     const std::string& raw_name,
-    const std::string& fallback_tag
+    const std::string& fallback_tag,
+    const std::string& asset_prefix
 ) {
+    const std::string prefix = sanitizeAssetPrefix(asset_prefix);
     std::string base = raw_name;
     size_t slash = base.find_last_of("/\\");
     if (slash != std::string::npos) {
@@ -359,9 +369,9 @@ std::string SelfUpdater::sanitizeInstallerFilename(
         }
     }
 
-    auto hasSafePrefix = [](const std::string& s) {
-        return s.rfind("PowerController_Setup_", 0) == 0 &&
-               s.size() > 27 &&
+    auto hasSafePrefix = [&prefix](const std::string& s) {
+        return s.rfind(prefix, 0) == 0 &&
+               s.size() > prefix.size() + 5 &&
                toLowerAscii(s.substr(s.size() - 4)) == ".exe" &&
                s.find("..") == std::string::npos;
     };
@@ -380,7 +390,7 @@ std::string SelfUpdater::sanitizeInstallerFilename(
     if (clean_tag[0] != 'v' && clean_tag[0] != 'V') {
         clean_tag = "v" + clean_tag;
     }
-    return "PowerController_Setup_" + clean_tag + ".exe";
+    return prefix + clean_tag + ".exe";
 }
 
 std::string SelfUpdater::sanitizeRelaunchApp(const std::string& raw_app) {
@@ -419,8 +429,11 @@ ReleaseManifest SelfUpdater::parseReleaseApiJson(
     const std::string& json_body,
     const std::string& owner,
     const std::string& repo,
-    const std::string& current_version
+    const std::string& current_version,
+    const std::string& asset_prefix
 ) {
+    const std::string prefix = sanitizeAssetPrefix(asset_prefix);
+    const std::string lower_prefix = toLowerAscii(prefix);
     ReleaseManifest m;
     m.current_version = current_version;
 
@@ -438,10 +451,10 @@ ReleaseManifest SelfUpdater::parseReleaseApiJson(
                      .value_or("https://github.com/" + owner + "/" + repo + "/releases");
     m.body = jsonExtractString(json_body, "body").value_or("");
     m.expected_sha256 = extractSha256FromBody(m.body);
-    m.installer_filename = sanitizeInstallerFilename("", m.latest_tag);
+    m.installer_filename = sanitizeInstallerFilename("", m.latest_tag, prefix);
     m.update_available = isNewerVersion(m.latest_tag, current_version);
 
-    // Search "browser_download_url" values inside release JSON for official PowerController_Setup_*.exe asset
+    // Search "browser_download_url" values inside release JSON strictly matching this app's asset_prefix
     size_t search_pos = 0;
     std::string chosen_url;
     while (search_pos < json_body.size()) {
@@ -450,17 +463,16 @@ ReleaseManifest SelfUpdater::parseReleaseApiJson(
         auto candidate = jsonExtractString(json_body.substr(found), "browser_download_url");
         if (candidate.has_value() && isTrustedReleaseUrl(*candidate)) {
             std::string lower = toLowerAscii(*candidate);
-            if (lower.find("powercontroller_setup_") != std::string::npos &&
-                lower.size() > 4 && lower.substr(lower.size() - 4) == ".exe") {
+            size_t slash = candidate->find_last_of('/');
+            std::string fname_lower = (slash == std::string::npos) ? lower : toLowerAscii(candidate->substr(slash + 1));
+            if (fname_lower.rfind(lower_prefix, 0) == 0 &&
+                fname_lower.size() > lower_prefix.size() + 4 &&
+                fname_lower.substr(fname_lower.size() - 4) == ".exe") {
                 chosen_url = *candidate;
-                size_t slash = chosen_url.find_last_of('/');
                 if (slash != std::string::npos) {
-                    m.installer_filename = sanitizeInstallerFilename(chosen_url.substr(slash + 1), m.latest_tag);
+                    m.installer_filename = sanitizeInstallerFilename(candidate->substr(slash + 1), m.latest_tag, prefix);
                 }
                 break;
-            }
-            if (chosen_url.empty() && lower.size() > 4 && lower.substr(lower.size() - 4) == ".exe") {
-                chosen_url = *candidate;
             }
         }
         search_pos = found + 22;
@@ -531,7 +543,8 @@ bool SelfUpdater::verifyInstallerFile(
 ReleaseManifest SelfUpdater::checkLatestRelease(
     const std::string& owner,
     const std::string& repo,
-    const std::string& current_version
+    const std::string& current_version,
+    const std::string& asset_prefix
 ) {
     ReleaseManifest out;
     out.current_version = current_version;
@@ -543,10 +556,11 @@ ReleaseManifest SelfUpdater::checkLatestRelease(
         out.error_message = err;
         return out;
     }
-    return parseReleaseApiJson(body, owner, repo, current_version);
+    return parseReleaseApiJson(body, owner, repo, current_version, asset_prefix);
 #else
     (void)owner;
     (void)repo;
+    (void)asset_prefix;
     out.error_message = "Native WinHTTP update check is available on Windows runtime";
     return out;
 #endif
@@ -564,8 +578,10 @@ bool SelfUpdater::promptWin32UserConfirmation(
     if (preview.size() > 360) {
         preview = preview.substr(0, 357) + "...";
     }
+    const bool is_sched = toLowerAscii(installer_filename).find("powernetworkscheduler") != std::string::npos;
+    const std::string app_label = is_sched ? "PowerNetworkScheduler" : "PowerController";
     std::string msg_utf8 =
-        "[PowerController 셀프 업데이트 확인]\n\n"
+        "[" + app_label + " 셀프 업데이트 확인]\n\n"
         "새로운 공식 버전이 감지되었습니다.\n"
         "  • 현재 버전: v" + current_version + "\n"
         "  • 최신 버전: " + latest_tag + "\n"
@@ -578,11 +594,14 @@ bool SelfUpdater::promptWin32UserConfirmation(
         "자동 업데이트(완료 후 자동 재시작)를 진행하시겠습니까?";
 
     std::wstring wMsg = utf8ToWide(msg_utf8);
+    std::wstring wTitle = is_sched
+        ? L"PowerNetworkScheduler Self-Update Confirmation"
+        : L"PowerController Self-Update Confirmation";
     HWND parent = reinterpret_cast<HWND>(hwnd_parent);
     int choice = MessageBoxW(
         parent,
         wMsg.c_str(),
-        L"PowerController Self-Update Confirmation",
+        wTitle.c_str(),
         MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON1 | MB_TOPMOST
     );
     return choice == IDYES;
@@ -602,11 +621,12 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
     void* hwnd_parent
 ) {
     SelfUpdateResult res;
+    const std::string prefix = sanitizeAssetPrefix(req.asset_prefix);
 
     // 1. Strict User Confirmation Gate (never auto-install silently without explicit consent)
     bool confirmed = req.user_confirmed;
     if (!confirmed && req.show_native_confirm) {
-        std::string safe_name = sanitizeInstallerFilename(req.installer_filename, req.tag_name);
+        std::string safe_name = sanitizeInstallerFilename(req.installer_filename, req.tag_name, prefix);
         confirmed = promptWin32UserConfirmation(
             hwnd_parent,
             req.current_version,
@@ -630,7 +650,7 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
         return res;
     }
 
-    std::string safe_filename = sanitizeInstallerFilename(req.installer_filename, req.tag_name);
+    std::string safe_filename = sanitizeInstallerFilename(req.installer_filename, req.tag_name, prefix);
     std::string safe_relaunch = sanitizeRelaunchApp(req.relaunch_app);
 
     std::error_code ec;

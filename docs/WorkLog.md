@@ -55,7 +55,10 @@
    - `PowerController.iss` 핵심 바이너리 `skipifsourcedoesntexist` 제거 및 `scripts/build_packages.py`·`release.yml`의 컴파일·테스트·실행파일·인스톨러 검증 게이트(실패 시 비정상 종료 강제) 적용.
 5. **사용자 확인 후 셀프 업데이트 구조(`SelfUpdater`) 완성 (`self_updater.cpp`, `win32_webview2_host.cpp`, `GitHubUpdateBanner.tsx`, `PowerController.iss`)**:
    - WinHTTP 기반 GitHub Releases 최신 버전 조회, HTTPS 공식 호스트 화이트리스트/파일명 새니타이징/PE `MZ`+SHA-256 무결성 검증, WebView2 2단계 사용자 확인 및 Win32 폴백 확인 창(`MessageBoxW`) 적용.
-   - 승인 시 `%LOCALAPPDATA%\PowerController\updates\`에 저장 후 `ShellExecuteExW`(`runas`)로 `/SILENT /relaunch=1 /relaunchapp=...` 인스톨러를 실행하고 앱을 안전 종료하여 업데이트 완료 후 자동 재시작되도록 구성.
+   - 승인 시 `%LOCALAPPDATA%\<AppName>\updates\`에 저장 후 `ShellExecuteExW`(`runas`)로 `/SILENT /relaunch=1 /relaunchapp=...` 인스톨러를 실행하고 앱을 안전 종료하여 업데이트 완료 후 자동 재시작되도록 구성.
+6. **메인앱 · 네트워크 관리용앱 2종 완전 분리 빌드 및 전용 UI/인스톨러/셀프 업데이트 격리 (`AppRole`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `scripts/build_packages.py`, `.github/workflows/release.yml`)**:
+   - `AppRole::ClientAgent` (`PowerController.exe`, `powercontroller.local`, `%LOCALAPPDATA%\PowerController`)와 `AppRole::NetworkScheduler` (`PowerNetworkScheduler.exe`, `powernetworkscheduler.local`, `%LOCALAPPDATA%\PowerNetworkScheduler`)로 캐시·설정·가상 호스트·Inno Setup `AppId`·방화벽 규칙·GitHub 릴리스 에셋 접두사(`PowerController_Setup_` vs `PowerNetworkScheduler_Setup_`)를 완전 분리.
+   - `PowerNetworkScheduler.exe` 실행 시 시뮬레이터 전환 바 없이 **50대 네트워크 관제 전용 UI**로 바로 진입하도록 `App.tsx`/`DesktopAppView.tsx` 역할 잠금 구현 및 GitHub Releases 에셋 클리너(`clean_github_release_assets.py`)에 2종 설치 파일 동시 보존 규칙 적용.
 
 ---
 

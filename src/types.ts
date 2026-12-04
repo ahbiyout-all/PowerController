@@ -7,12 +7,16 @@ export const APP_RELEASE_DATE = '2026-12-01';
 export const COMMERCIAL_PROTOCOL_VERSION = '3.0';
 export const DEFAULT_PORT = 3032;
 export const DEVELOPER_NAME = 'AhBiYout';
+export const COPYRIGHT_OWNER = 'AhBiYout';
 export const GITHUB_REPO_OWNER = 'AhBiYout-all';
+export const GITHUB_PROFILE_URL = `https://github.com/${GITHUB_REPO_OWNER}`;
 export const GITHUB_REPO_NAME = 'PowerController';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
 export const OFFICIAL_BLOG_URL = 'https://ahbiyoutvibe.blogspot.com/';
 export const COMPANY_URL = 'https://www.cisnet.co.kr';
+export const COMPANY_NAME_KO = '(주)청운정보시스템';
+export const COMPANY_NAME_EN = 'Cheongun Information System Co., Ltd.';
 
 export type LicenseTier = 'TRIAL' | 'PRO' | 'ENTERPRISE';
 

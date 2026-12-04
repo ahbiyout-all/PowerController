@@ -68,7 +68,7 @@ jobs:
         run: |
           python scripts/build_packages.py
 
-      - name: Gather Clean Release Assets (Installer ONLY)
+      - name: Gather Clean Release Assets (Dual Setup Installers ONLY)
         shell: bash
         run: |
           set -euo pipefail
@@ -76,16 +76,20 @@ jobs:
           test -s dist/PowerNetworkScheduler.exe
           test -s dist/index.html
           mkdir -p release_assets
-          # Collect ONLY official setup installer .exe
           cp -v build_output/pc/PowerController_Setup_*.exe release_assets/ 2>/dev/null || true
+          cp -v build_output/scheduler/PowerNetworkScheduler_Setup_*.exe release_assets/ 2>/dev/null || true
 
           if ! ls release_assets/PowerController_Setup_*.exe >/dev/null 2>&1; then
-            echo "[ERR] Official Setup Installer was not generated!"
+            echo "[ERR] PowerController_Setup installer was not generated!"
+            exit 1
+          fi
+          if ! ls release_assets/PowerNetworkScheduler_Setup_*.exe >/dev/null 2>&1; then
+            echo "[ERR] PowerNetworkScheduler_Setup installer was not generated!"
             exit 1
           fi
 
           echo "================================================================"
-          echo "Verified Staged Binaries & Release Assets:"
+          echo "Verified Staged Binaries & Dual Release Installers:"
           ls -lh dist/PowerController.exe dist/PowerNetworkScheduler.exe dist/index.html release_assets/
           echo "================================================================"
 
@@ -106,7 +110,7 @@ jobs:
       - name: Upload Artifacts to Actions Run
         uses: actions/upload-artifact@v4
         with:
-          name: PowerController-Setup-${{ steps.vars.outputs.tag }}
+          name: PowerController-Dual-Setup-${{ steps.vars.outputs.tag }}
           path: release_assets/*
           retention-days: 30
 
@@ -117,20 +121,24 @@ jobs:
           TAG_NAME: ${{ steps.vars.outputs.tag }}
         run: |
           echo "================================================================"
-          echo "Deploying Official Windows Release Asset for: $TAG_NAME"
+          echo "Deploying Dual Official Windows Installers for: $TAG_NAME"
           echo "================================================================"
 
           cat << 'EOF' > release_notes.md
-          ## 🚀 PowerController ${{ steps.vars.outputs.tag }} Commercial C++20 공식 릴리스
+          ## 🚀 PowerController & PowerNetworkScheduler ${{ steps.vars.outputs.tag }} 분리 배포 릴리스
 
-          ### ⚡ C++20 Win32 + Microsoft Edge WebView2 상용 아키텍처 전환
-          - **초경량 네이티브 바이너리**: `PowerController.exe` & `PowerNetworkScheduler.exe` (C++20 / Win32 COM + WebView2)
-          - **상용 전용 v3.0 암호화 프로토콜**: HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][Ciphertext]` 무결성 봉인, UTC `±60s` 및 `8,192`-슬롯 Nonce `ReplayGuard` (구버전 v2.9.x 원천 차단)
+          ### 📦 독립 설치 패키지 2종 (완전 분리 아키텍처)
+          1. **`PowerController_Setup_${{ steps.vars.outputs.tag }}.exe`** — 메인 PC 전원 제어 에이전트
+             * 설치 경로: `%ProgramFiles%\PowerController\` · 데이터/캐시: `%LOCALAPPDATA%\PowerController\`
+             * 전용 자동 업데이트(`PowerController_Setup_*.exe`만 추적/검증/재시작)
+          2. **`PowerNetworkScheduler_Setup_${{ steps.vars.outputs.tag }}.exe`** — 50대 네트워크 통합 관제 타워 전용 앱
+             * 설치 경로: `%ProgramFiles%\PowerNetworkScheduler\` · 데이터/캐시: `%LOCALAPPDATA%\PowerNetworkScheduler\`
+             * 실행 시 관제 전용 UI 직결 진입 & 독립 자동 업데이트(`PowerNetworkScheduler_Setup_*.exe`만 추적/검증/재시작)
+
+          ### ⚡ C++20 Win32 + Microsoft Edge WebView2 상용 보안 엔진
+          - **상용 전용 v3.0 암호화 프로토콜**: HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][Ciphertext]` 무결성 봉인, UTC `±60s` 및 `8,192`-슬롯 Nonce `ReplayGuard`
           - **HWID 바인딩 상용 라이선스 엔진 (`PCR3`)**: Trial(5대) / Pro(50대) / Enterprise(무제한)
-          - **12종 순수 네이티브 C/C++ DLL + Inno Setup 6 공식 설치 마법사**: `PowerController_Setup_${{ steps.vars.outputs.tag }}.exe`
-            * `%LOCALAPPDATA%\PowerController\` 자동 분리 저장으로 `Program Files` 비관리자 권한 실행 지원
-            * 기존 설치본 감지 시 클린 설치/덮어쓰기 선택 및 무인 설치(`/SILENT`, `/VERYSILENT`) 지원
-            * Windows Defender 방화벽 규칙 자동 등록 (TCP 9988, UDP 9985/9986)
+          - **Windows Defender 방화벽 규칙 개별 자동 등록** (TCP 9988, UDP 9985/9986)
 
           ---
           ### 📌 제작자 및 공식 채널 안내

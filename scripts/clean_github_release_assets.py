@@ -3,7 +3,9 @@
 """
 GitHub Release Non-Installer Assets Cleaner
 Deletes unwanted assets (.zip, temporary files, non-setup binaries) from GitHub Releases,
-keeping ONLY the official installer: PowerController_Setup_v*.exe
+keeping ONLY the two official Windows installers:
+  - PowerController_Setup_v*.exe
+  - PowerNetworkScheduler_Setup_v*.exe
 """
 
 import os
@@ -73,12 +75,12 @@ def prune_release_assets(token=None, tag_name=None):
     for a in assets:
         print(f"    - {a.get('name')} ({a.get('size', 0):,} bytes)")
 
-    # 2. Identify assets to delete (Keep ONLY Windows Official Setup Installer .exe)
+    # 2. Identify assets to delete (Keep ONLY the two official Windows Setup Installers .exe)
     to_delete = []
     to_keep = []
     for a in assets:
         name = a.get("name", "")
-        if name.startswith("PowerController_Setup_") and name.endswith(".exe"):
+        if (name.startswith("PowerController_Setup_") or name.startswith("PowerNetworkScheduler_Setup_")) and name.endswith(".exe"):
             to_keep.append(a)
         else:
             to_delete.append(a)

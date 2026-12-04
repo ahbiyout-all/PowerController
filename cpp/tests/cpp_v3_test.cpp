@@ -248,13 +248,19 @@ static void testSelfUpdaterAndUserConfirmation() {
     assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com@evil.com/a.exe"));
     assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/a.exe&calc.exe"));
 
-    // 3. Installer filename & relaunch target sanitization
+    // 3. Installer filename, prefix & relaunch target sanitization
+    assert(SelfUpdater::sanitizeAssetPrefix("PowerController_Setup_") == "PowerController_Setup_");
+    assert(SelfUpdater::sanitizeAssetPrefix("PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_");
+    assert(SelfUpdater::sanitizeAssetPrefix("Evil_Setup_") == "PowerController_Setup_");
+
     assert(SelfUpdater::sanitizeInstallerFilename("PowerController_Setup_v3.1.0.exe", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    assert(SelfUpdater::sanitizeInstallerFilename("PowerNetworkScheduler_Setup_v3.1.0.exe", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
     assert(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    assert(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
     assert(SelfUpdater::sanitizeRelaunchApp("PowerNetworkScheduler.exe") == "PowerNetworkScheduler.exe");
     assert(SelfUpdater::sanitizeRelaunchApp("cmd.exe") == "PowerController.exe");
 
-    // 4. GitHub Release JSON manifest parsing + SHA-256 extraction
+    // 4. GitHub Release JSON manifest parsing with dual-app assets + SHA-256 extraction
     std::vector<uint8_t> fake_pe(256, 0x90);
     fake_pe[0] = 'M';
     fake_pe[1] = 'Z';
@@ -266,13 +272,23 @@ static void testSelfUpdaterAndUserConfirmation() {
         "\"published_at\": \"2026-12-10T00:00:00Z\", "
         "\"html_url\": \"https://github.com/AhBiYout-all/PowerController/releases/tag/v3.1.0\", "
         "\"body\": \"SHA256: " + expected_sha + "\\nFixes\", "
-        "\"assets\": [{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe\"}]}";
+        "\"assets\": ["
+        "{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe\"},"
+        "{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerNetworkScheduler_Setup_v3.1.0.exe\"}"
+        "]}";
 
-    auto manifest = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0");
-    assert(manifest.ok && manifest.update_available);
-    assert(manifest.latest_tag == "v3.1.0");
-    assert(manifest.installer_filename == "PowerController_Setup_v3.1.0.exe");
-    assert(manifest.expected_sha256 == expected_sha);
+    auto manifest_client = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerController_Setup_");
+    assert(manifest_client.ok && manifest_client.update_available);
+    assert(manifest_client.latest_tag == "v3.1.0");
+    assert(manifest_client.installer_filename == "PowerController_Setup_v3.1.0.exe");
+    assert(manifest_client.download_url.find("PowerController_Setup_v3.1.0.exe") != std::string::npos);
+    assert(manifest_client.expected_sha256 == expected_sha);
+
+    auto manifest_sched = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerNetworkScheduler_Setup_");
+    assert(manifest_sched.ok && manifest_sched.update_available);
+    assert(manifest_sched.latest_tag == "v3.1.0");
+    assert(manifest_sched.installer_filename == "PowerNetworkScheduler_Setup_v3.1.0.exe");
+    assert(manifest_sched.download_url.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
 
     // 5. Strict User Confirmation enforcement + PE MZ & SHA-256 integrity verification via Win32WebView2Host RPC
     std::filesystem::path tmp_updates = std::filesystem::temp_directory_path() / "pc_v3_self_update_test";
@@ -280,6 +296,11 @@ static void testSelfUpdaterAndUserConfirmation() {
     std::filesystem::path staged_exe = tmp_updates / "PowerController_Setup_v3.1.0.exe";
     {
         std::ofstream out(staged_exe, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(fake_pe.data()), static_cast<std::streamsize>(fake_pe.size()));
+    }
+    std::filesystem::path staged_sched_exe = tmp_updates / "PowerNetworkScheduler_Setup_v3.1.0.exe";
+    {
+        std::ofstream out(staged_sched_exe, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(fake_pe.data()), static_cast<std::streamsize>(fake_pe.size()));
     }
 
@@ -292,7 +313,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     std::string denied = host.handleWebRpcMessage(
         "{\"id\":\"u1\",\"method\":\"perform_self_update\","
         "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"download_url\":\"" + manifest_client.download_url + "\","
         "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
         "\"expected_sha256\":\"" + expected_sha + "\","
         "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
@@ -305,7 +326,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     std::string approved = host.handleWebRpcMessage(
         "{\"id\":\"u2\",\"method\":\"perform_self_update\","
         "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"download_url\":\"" + manifest_client.download_url + "\","
         "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
         "\"expected_sha256\":\"" + expected_sha + "\","
         "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
@@ -321,7 +342,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     std::string rejected_hash = host.handleWebRpcMessage(
         "{\"id\":\"u3\",\"method\":\"perform_self_update\","
         "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest.download_url + "\","
+        "\"download_url\":\"" + manifest_client.download_url + "\","
         "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
         "\"expected_sha256\":\"" + bad_sha + "\","
         "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
@@ -330,9 +351,40 @@ static void testSelfUpdaterAndUserConfirmation() {
     assert(rejected_hash.find("\"ok\": false") != std::string::npos);
     assert(rejected_hash.find("\"stage\": \"verify\"") != std::string::npos);
 
+    // 6. Role isolation checks for ClientAgent vs NetworkScheduler
+    std::string client_info = host.handleWebRpcMessage("{\"id\":\"r1\",\"method\":\"get_host_info\"}");
+    assert(client_info.find("\"role\": \"client\"") != std::string::npos);
+    assert(client_info.find("\"data_dir\": \"PowerController\"") != std::string::npos);
+    assert(client_info.find("\"virtual_host\": \"powercontroller.local\"") != std::string::npos);
+    assert(client_info.find("\"installer_prefix\": \"PowerController_Setup_\"") != std::string::npos);
+    assert(client_info.find("\"relaunch_exe\": \"PowerController.exe\"") != std::string::npos);
+
+    WebHostConfig sched_cfg;
+    sched_cfg.role = AppRole::NetworkScheduler;
+    sched_cfg.app_title = "PowerNetworkScheduler v3.0.0";
+    Win32WebView2Host sched_host(sched_cfg, lic, tr, hw);
+    std::string sched_info = sched_host.handleWebRpcMessage("{\"id\":\"r2\",\"method\":\"get_host_info\"}");
+    assert(sched_info.find("\"role\": \"scheduler\"") != std::string::npos);
+    assert(sched_info.find("\"data_dir\": \"PowerNetworkScheduler\"") != std::string::npos);
+    assert(sched_info.find("\"virtual_host\": \"powernetworkscheduler.local\"") != std::string::npos);
+    assert(sched_info.find("\"installer_prefix\": \"PowerNetworkScheduler_Setup_\"") != std::string::npos);
+    assert(sched_info.find("\"relaunch_exe\": \"PowerNetworkScheduler.exe\"") != std::string::npos);
+
+    std::string sched_approved = sched_host.handleWebRpcMessage(
+        "{\"id\":\"u4\",\"method\":\"perform_self_update\","
+        "\"tag_name\":\"v3.1.0\","
+        "\"download_url\":\"" + manifest_sched.download_url + "\","
+        "\"installer_filename\":\"PowerNetworkScheduler_Setup_v3.1.0.exe\","
+        "\"expected_sha256\":\"" + expected_sha + "\","
+        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
+        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
+    );
+    assert(sched_approved.find("\"ok\": true") != std::string::npos);
+    assert(sched_approved.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
+
     std::error_code ec;
     std::filesystem::remove_all(tmp_updates, ec);
-    std::cout << "[PASS] Self-Updater (SemVer, HTTPS Allowlist, User Confirmation Gate, PE/SHA-256 Verify)\n";
+    std::cout << "[PASS] Self-Updater & Dual-App Role Isolation (SemVer, Asset Filter, User Gate, PE/SHA-256)\n";
 }
 
 int main() {

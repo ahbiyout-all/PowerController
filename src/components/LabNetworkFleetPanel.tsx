@@ -1,26 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   CheckSquare,
+  Clock,
+  Cpu,
+  Crown,
   Download,
   FileSpreadsheet,
   Globe,
   Grid,
+  KeyRound,
   List,
   Moon,
   Monitor,
+  Pause,
   Power,
   RefreshCw,
   RotateCcw,
   RotateCw,
   Search,
   Send,
+  SlidersHorizontal,
   Square,
+  Terminal,
   Upload,
   Zap,
-  Cpu,
-  SlidersHorizontal,
-  KeyRound,
 } from 'lucide-react';
 import {
   HostControlBridge,
@@ -38,8 +43,8 @@ import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridg
 export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   {
     id: 'standard-day',
-    nameKo: '🏫 1. 정규 컴퓨터실 일과 (08:50 알람 + 12:30 재부팅 + 17:30 종료)',
-    nameEn: '🏫 1. Standard Lab Day (08:50 Bell + 12:30 Reboot + 17:30 Shutdown)',
+    nameKo: '1. 정규 컴퓨터실 일과 (08:50 알람 + 12:30 재부팅 + 17:30 종료)',
+    nameEn: '1. Standard Lab Day (08:50 Bell + 12:30 Reboot + 17:30 Shutdown)',
     descKo: '평일 수업 준비 알람, 점심 리프레시 재부팅, 방과후 일괄 종료 3종 규칙 일괄 배포',
     descEn: 'Deploys 3 weekday rules: 08:50 bell, 12:30 lunch reboot, and 17:30 shutdown.',
     rulesCount: 3,
@@ -51,8 +56,8 @@ export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   },
   {
     id: 'after-hours-eco',
-    nameKo: '🌙 2. 야간·방과후 절전 & 안전 종료 (18:00 절전 + 21:30 최종 종료)',
-    nameEn: '🌙 2. After-Hours Eco Policy (18:00 Sleep + 21:30 Final Shutdown)',
+    nameKo: '2. 야간·방과후 절전 & 안전 종료 (18:00 절전 + 21:30 최종 종료)',
+    nameEn: '2. After-Hours Eco Policy (18:00 Sleep + 21:30 Final Shutdown)',
     descKo: '방과후 미사용 좌석 자동 절전 후 야간 보안 소등 최종 종료 규칙 배포',
     descEn: 'Enters Sleep on idle after 18:00 and enforces hard shutdown at 21:30.',
     rulesCount: 2,
@@ -63,8 +68,8 @@ export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   },
   {
     id: 'exam-focus',
-    nameKo: '📝 3. 실기시험·수업 집중 통제 (11:45 알람 + 11:50 화면 끄기/잠금)',
-    nameEn: '📝 3. Exam / Class Focus Control (11:45 Alert + 11:50 Lock/Screen Off)',
+    nameKo: '3. 실기시험·수업 집중 통제 (11:45 알람 + 11:50 화면 끄기/잠금)',
+    nameEn: '3. Exam / Class Focus Control (11:45 Alert + 11:50 Lock/Screen Off)',
     descKo: '시험 종료 5분 전 예고 알람 후 일괄 화면 소등 및 워크스테이션 잠금',
     descEn: 'Triggers 5-min warning bell then locks screens across all seats.',
     rulesCount: 2,
@@ -75,8 +80,8 @@ export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   },
   {
     id: 'weekend-maint',
-    nameKo: '🛠️ 4. 주말 대청소 & 임시파일 초기화 (일 04:00 리셋 + 04:30 종료)',
-    nameEn: '🛠️ 4. Weekend Clean Reset (Sun 04:00 Reboot + 04:30 Off)',
+    nameKo: '4. 주말 대청소 & 임시파일 초기화 (일 04:00 리셋 + 04:30 종료)',
+    nameEn: '4. Weekend Clean Reset (Sun 04:00 Reboot + 04:30 Off)',
     descKo: '일요일 새벽 %TEMP% 정리 재부팅 후 월요일 수업 전까지 안전 종료 대기',
     descEn: 'Sunday 04:00 clean-temp reboot followed by 04:30 safe shutdown.',
     rulesCount: 2,
@@ -324,6 +329,8 @@ export interface LabNetworkFleetPanelProps {
   onToast?: (msg: string, type?: 'success' | 'info' | 'error') => void;
   onPlaySound?: (kind: 'buttonClick' | 'actionSuccess' | 'timerAlarm') => void;
   onTargetIpsSync?: (ipsJoined: string) => void;
+  authToolbarAction?: React.ReactNode;
+  authDrawerContent?: React.ReactNode;
 }
 
 export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
@@ -347,6 +354,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   onToast,
   onPlaySound,
   onTargetIpsSync,
+  authToolbarAction,
+  authDrawerContent,
 }) => {
   const isEn = lang === 'en';
   const L = (ko: string, en: string) => (isEn ? en : ko);
@@ -486,7 +495,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   ) => {
     if (batchRunning) return;
     if (targetList.length === 0) {
-      onToast?.(L('⚠️ 제어할 PC를 최소 1대 이상 선택해주세요.', '⚠️ Select at least one target PC first.'), 'error');
+      onToast?.(L('제어할 PC를 최소 1대 이상 선택해주세요.', 'Select at least one target PC first.'), 'error');
       return;
     }
 
@@ -495,14 +504,14 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       if (!quota.allowed) {
         appendLog(
           L(
-            `🔒 [라이선스 초과 차단] ${licenseInfo.tier} 에디션은 최대 ${quota.maxSeats}대까지 제어 가능 (요청 ${targetList.length}대)`,
-            `🔒 [QUOTA BLOCKED] ${licenseInfo.tier} edition limited to ${quota.maxSeats} seats (requested ${targetList.length})`
+            `[라이선스 초과 차단] ${licenseInfo.tier} 에디션은 최대 ${quota.maxSeats}대까지 제어 가능 (요청 ${targetList.length}대)`,
+            `[QUOTA BLOCKED] ${licenseInfo.tier} edition limited to ${quota.maxSeats} seats (requested ${targetList.length})`
           )
         );
         onToast?.(
           L(
-            `🔒 ${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro 50석 또는 Enterprise 키를 활성화하세요.`,
-            `🔒 Exceeded ${licenseInfo.tier} seat limit (${quota.maxSeats}). Activate Pro or Enterprise license.`
+            `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro 50석 또는 Enterprise 키를 활성화하세요.`,
+            `Exceeded ${licenseInfo.tier} seat limit (${quota.maxSeats}). Activate Pro or Enterprise license.`
           ),
           'error'
         );
@@ -573,8 +582,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         );
         onToast?.(
           totalFail > 0
-            ? L(`⚠️ ${label}: 성공 ${totalOk}대 / 실패 ${totalFail}대`, `⚠️ ${label}: ${totalOk} OK, ${totalFail} failed`)
-            : L(`✅ ${label}: ${totalOk}대 C++ v3.0 전송 완료`, `✅ ${label}: Dispatched to ${totalOk} PCs`),
+            ? L(`${label}: 성공 ${totalOk}대 / 실패 ${totalFail}대`, `${label}: ${totalOk} OK, ${totalFail} failed`)
+            : L(`${label}: ${totalOk}대 C++ v3.0 전송 완료`, `${label}: Dispatched to ${totalOk} PCs`),
           totalFail > 0 ? 'info' : 'success'
         );
         return;
@@ -689,10 +698,10 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     onToast?.(
       fail > 0
         ? L(
-            `⚠️ ${label}: 성공 ${ok}대 / 실패 ${fail}대 ("실패 재시도" 버튼으로 재전송 가능)`,
-            `⚠️ ${label}: ${ok} succeeded, ${fail} failed (use Retry Failed).`
+            `${label}: 성공 ${ok}대 / 실패 ${fail}대 ("실패 PC 재시도" 버튼으로 재전송 가능)`,
+            `${label}: ${ok} succeeded, ${fail} failed (use Retry Failed).`
           )
-        : L(`✅ ${label}: ${ok}대 PC에 병렬 전송 완료`, `✅ ${label}: Dispatched to ${ok} PC(s)`),
+        : L(`${label}: ${ok}대 PC에 병렬 전송 완료`, `${label}: Dispatched to ${ok} PC(s)`),
       fail > 0 ? 'info' : 'success'
     );
   };
@@ -710,7 +719,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         : filteredDevices.filter(d => d.status !== 'online' && d.mac).map(d => d.ip);
 
     if (fallbackTargets.length === 0) {
-      onToast?.(L('⚡ 깨울 오프라인/WOL 대상 PC가 없습니다.', '⚡ No offline WOL targets selected.'), 'info');
+      onToast?.(L('깨울 오프라인/WOL 대상 PC가 없습니다.', 'No offline WOL targets selected.'), 'info');
       return;
     }
 
@@ -719,8 +728,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       if (!quota.allowed) {
         onToast?.(
           L(
-            `🔒 ${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro/Enterprise 인증이 필요합니다.`,
-            `🔒 Exceeded ${licenseInfo.tier} limit (${quota.maxSeats} seats) for Staggered WOL.`
+            `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro/Enterprise 인증이 필요합니다.`,
+            `Exceeded ${licenseInfo.tier} limit (${quota.maxSeats} seats) for Staggered WOL.`
           ),
           'error'
         );
@@ -765,14 +774,14 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     setBatchRunning(false);
     appendLog(
       L(
-        `⚡ 순차 WOL 기상 완료: ${fallbackTargets.length}대 (${wolStepMs}ms 간격)`,
-        `⚡ Staggered WOL completed: ${fallbackTargets.length} PC(s) at ${wolStepMs}ms step.`
+        `순차 WOL 기상 완료: ${fallbackTargets.length}대 (${wolStepMs}ms 간격)`,
+        `Staggered WOL completed: ${fallbackTargets.length} PC(s) at ${wolStepMs}ms step.`
       )
     );
     onToast?.(
       L(
-        `⚡ ${fallbackTargets.length}대 PC에 ${wolStepMs}ms 간격 순차 WOL 패킷 전송 완료`,
-        `⚡ Dispatched staggered WOL (${wolStepMs}ms step) to ${fallbackTargets.length} PCs.`
+        `${fallbackTargets.length}대 PC에 ${wolStepMs}ms 간격 순차 WOL 패킷 전송 완료`,
+        `Dispatched staggered WOL (${wolStepMs}ms step) to ${fallbackTargets.length} PCs.`
       ),
       'success'
     );
@@ -814,8 +823,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       setGroupFilter('ALL');
       setShowRangeScanner(false);
       onPlaySound?.('actionSuccess');
-      appendLog(L(`🌐 IP 대역 스캔 완료: ${rangeStartIp}~${rangeEndIp} (${scanned.length}대 좌석 매핑)`, `🌐 Scanned ${scanned.length} seats (${rangeStartIp}–${rangeEndIp}).`));
-      onToast?.(L(`🌐 ${scanned.length}대 좌석 대역 등록 완료`, `🌐 Registered ${scanned.length} lab seats.`), 'success');
+      appendLog(L(`IP 대역 스캔 완료: ${rangeStartIp}~${rangeEndIp} (${scanned.length}대 좌석 매핑)`, `Scanned ${scanned.length} seats (${rangeStartIp}–${rangeEndIp}).`));
+      onToast?.(L(`${scanned.length}대 좌석 대역 등록 완료`, `Registered ${scanned.length} lab seats.`), 'success');
     } catch (err) {
       onToast?.(String(err instanceof Error ? err.message : err), 'error');
     }
@@ -839,7 +848,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     onPlaySound?.('actionSuccess');
-    appendLog(L(`📤 CSV 내보내기 완료 (${devices.length}대)`, `📤 Exported CSV (${devices.length} seats).`));
+    appendLog(L(`CSV 내보내기 완료 (${devices.length}대)`, `Exported CSV (${devices.length} seats).`));
   };
 
   const handleImportCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -850,15 +859,15 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       const text = String(reader.result || '');
       const parsed = parseCsvRoster(text);
       if (parsed.length === 0) {
-        onToast?.(L('⚠️ CSV에서 유효한 IP 행을 찾지 못했습니다.', '⚠️ No valid IP rows found in CSV.'), 'error');
+        onToast?.(L('CSV에서 유효한 IP 행을 찾지 못했습니다.', 'No valid IP rows found in CSV.'), 'error');
         return;
       }
       setDevices(parsed);
       setSelectedIps(parsed.map(p => p.ip));
       setFailedIps([]);
       onPlaySound?.('actionSuccess');
-      appendLog(L(`📥 CSV 좌석 대장 불러오기 완료 (${parsed.length}대)`, `📥 Imported ${parsed.length} seats from CSV.`));
-      onToast?.(L(`📥 ${parsed.length}대 PC CSV 등록 완료`, `📥 Imported ${parsed.length} lab PCs.`), 'success');
+      appendLog(L(`CSV 좌석 대장 불러오기 완료 (${parsed.length}대)`, `Imported ${parsed.length} seats from CSV.`));
+      onToast?.(L(`${parsed.length}대 PC CSV 등록 완료`, `Imported ${parsed.length} lab PCs.`), 'success');
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
@@ -869,25 +878,51 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     setSelectedIps(prev => (prev.includes(ip) ? prev.filter(x => x !== ip) : [...prev, ip]));
   };
 
-  const panelSurface = isLight
-    ? theme === 'beige'
-      ? 'bg-[#e6d8c3] border-[#cbb89d] text-[#2c2217]'
-      : 'bg-slate-50 border-slate-200 text-slate-900'
-    : 'bg-slate-900/70 border-slate-700/70 text-slate-100';
+  const panelSurface = theme === 'dark'
+    ? 'bg-[#161b27] border-[#252c3e] text-slate-100'
+    : theme === 'gray'
+    ? 'bg-[#1e293b] border-[#3b4a62] text-slate-100'
+    : theme === 'white'
+    ? 'bg-slate-50 border-slate-200 text-slate-900'
+    : 'bg-[#f3ebde] border-[#d3c5b0] text-[#2c2217]';
 
-  const cardSurface = isLight
-    ? theme === 'beige'
-      ? 'bg-[#efe4d4] border-[#cbb89d]'
-      : 'bg-white border-slate-200'
-    : 'bg-slate-950/75 border-slate-800';
+  const cardSurface = theme === 'dark'
+    ? 'bg-[#1b2130] border-[#2a3247] text-slate-100'
+    : theme === 'gray'
+    ? 'bg-[#2b374b] border-[#42536e] text-slate-100'
+    : theme === 'white'
+    ? 'bg-white border-slate-200 text-slate-900'
+    : 'bg-[#fdfaf4] border-[#d8cbb8] text-[#2c2217]';
 
-  const inputSurface = isLight
-    ? theme === 'beige'
-      ? 'bg-[#f8f1e6] border-[#c2aa8b] text-[#2c2217]'
-      : 'bg-white border-slate-300 text-slate-900'
-    : 'bg-slate-950 border-slate-700 text-slate-100';
+  const inputSurface = theme === 'dark'
+    ? 'bg-[#11151f] border-[#2f384e] text-slate-100'
+    : theme === 'gray'
+    ? 'bg-[#172030] border-[#475569] text-slate-100'
+    : theme === 'white'
+    ? 'bg-white border-slate-300 text-slate-900'
+    : 'bg-[#faf5ec] border-[#c8bcaa] text-[#2c2217]';
 
-  const subText = isLight ? (theme === 'beige' ? 'text-[#6c5942]' : 'text-slate-600') : 'text-slate-400';
+  const subtleBtn = theme === 'dark'
+    ? 'bg-[#202738] hover:bg-[#2a3349] border-[#303a52] text-slate-200'
+    : theme === 'gray'
+    ? 'bg-[#293548] hover:bg-[#334259] border-[#475569] text-slate-100'
+    : theme === 'white'
+    ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+    : 'bg-[#ebe1d1] hover:bg-[#e1d4bf] border-[#c8bcaa] text-[#2c2217]';
+
+  const dividerBorder = theme === 'dark'
+    ? 'border-[#252c3e]'
+    : theme === 'gray'
+    ? 'border-[#3b4a62]'
+    : theme === 'white'
+    ? 'border-slate-200'
+    : 'border-[#d3c5b0]';
+
+  const subText = theme === 'beige'
+    ? 'text-[#6c5942]'
+    : isLight
+    ? 'text-slate-600'
+    : 'text-slate-400';
 
   const activeProfile = LAB_SCHEDULE_PROFILES.find(p => p.id === selectedProfileId) || LAB_SCHEDULE_PROFILES[0];
 
@@ -895,34 +930,29 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     <div className="space-y-3 text-xs">
       <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCsvFile} className="hidden" />
 
-      {/* Top KPI & Onboarding Action Strip */}
-      <div className={`border rounded-lg p-3 space-y-2.5 ${panelSurface}`}>
+      {/* Top Utility Toolbar: Fleet KPIs + Roster Actions + Filters */}
+      <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-bold text-sm flex items-center gap-2">
-              <Monitor className="w-4 h-4 text-blue-500" />
-              <span>{L('50대 컴퓨터실 원격 통합 관제 타워', '50-PC Computer Lab Control Tower')}</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+            <div className="font-bold text-[13px] flex items-center gap-1.5 whitespace-nowrap">
+              <Monitor className="w-4 h-4 text-blue-500 shrink-0" />
+              <span>{L('50대 컴퓨터실 원격 통합 관제 타워', '50-PC Lab Control Tower')}</span>
             </div>
-            <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${subText}`}>
+            <div className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${subText}`}>
               {L(
-                `전체 ${kpis.total}대 · 온라인 ${kpis.online}대 · 오프라인 ${kpis.offline}대 · 실패 ${kpis.failed}대 · 선택 ${kpis.selected}대`,
+                `전체 ${kpis.total} · 온라인 ${kpis.online} · 오프라인 ${kpis.offline} · 실패 ${kpis.failed} · 선택 ${kpis.selected}`,
                 `Total ${kpis.total} · Online ${kpis.online} · Offline ${kpis.offline} · Failed ${kpis.failed} · Selected ${kpis.selected}`
-              )}
-              {licenseInfo && (
-                <span>
-                  {' · '}
-                  {licenseInfo.tier} ({licenseInfo.maxSeats === 0 ? L('무제한', 'Unlimited') : `${licenseInfo.maxSeats} seats`}) · v3.0 HMAC
-                </span>
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {authToolbarAction}
             {onOpenCommercialLicense && (
               <button
                 type="button"
                 onClick={onOpenCommercialLicense}
-                className={`px-2.5 py-1.5 rounded border font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+                className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
               >
                 <KeyRound className="w-3.5 h-3.5 text-amber-500" />
                 <span>{licenseInfo ? `${licenseInfo.tier} (${licenseInfo.maxSeats === 0 ? '∞' : licenseInfo.maxSeats})` : 'v3.0 License'}</span>
@@ -937,16 +967,16 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 setFailedIps([]);
                 setGroupFilter('ALL');
                 onPlaySound?.('actionSuccess');
-                appendLog(L('🏫 컴퓨터실 50대 표준 좌석셋 (192.168.10.101~150) 로드됨', '🏫 Loaded 50-PC standard lab roster (.101–.150).'));
+                appendLog(L('컴퓨터실 50대 표준 좌석셋 (192.168.10.101~150) 로드됨', 'Loaded 50-PC standard lab roster (.101–.150).'));
               }}
-              className="px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
             >
-              {L('🏫 50대 실습실 로드', '🏫 Load 50-PC Lab')}
+              {L('50대 실습실 로드', 'Load 50-PC Lab')}
             </button>
             <button
               type="button"
               onClick={() => setShowRangeScanner(v => !v)}
-              className={`px-2.5 py-1.5 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
             >
               <Globe className="w-3.5 h-3.5 text-teal-500" />
               <span>{L('IP 대역 스캔', 'IP Range')}</span>
@@ -954,35 +984,35 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className={`px-2.5 py-1.5 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
             >
               <Upload className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{L('CSV 등록', 'CSV Import')}</span>
+              <span>{L('CSV 등록', 'Import')}</span>
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className={`px-2.5 py-1.5 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
             >
               <Download className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{L('CSV 저장', 'CSV Export')}</span>
+              <span>{L('CSV 저장', 'Export')}</span>
             </button>
             {onOpenDeviceController && (
               <button
                 type="button"
                 onClick={onOpenDeviceController}
-                className="px-2.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 title={L('DeviceController.exe 개별 제어 창으로 전환', 'Open DeviceController.exe per-PC panel')}
               >
                 <Cpu className="w-3.5 h-3.5" />
-                <span>{L('개별 제어(DeviceController)', 'DeviceController')}</span>
+                <span>{L('개별 제어', 'DeviceController')}</span>
               </button>
             )}
             {onOpenMainController && (
               <button
                 type="button"
                 onClick={onOpenMainController}
-                className={`px-2.5 py-1.5 rounded border font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${inputSurface}`}
+                className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
                 title={L('메인 컨트롤러(PowerController)로 전환', 'Open Main PowerController')}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" />
@@ -992,16 +1022,19 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           </div>
         </div>
 
+        {/* Optional Collapsible Admin Security Auth Drawer */}
+        {authDrawerContent}
+
         {/* Collapsible IP Range Scanner Drawer */}
         {showRangeScanner && (
-          <div className={`border rounded-md p-2.5 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end ${cardSurface}`}>
+          <div className={`border rounded p-2.5 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end ${cardSurface}`}>
             <div>
               <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('시작 IP', 'Start IP')}</label>
               <input
                 type="text"
                 value={rangeStartIp}
                 onChange={e => setRangeStartIp(e.target.value)}
-                className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+                className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
               />
             </div>
             <div>
@@ -1010,7 +1043,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 type="text"
                 value={rangeEndIp}
                 onChange={e => setRangeEndIp(e.target.value)}
-                className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+                className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
               />
             </div>
             <div>
@@ -1036,14 +1069,14 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
               onClick={handleRunRangeScan}
               className="py-1.5 px-3 bg-teal-600 hover:bg-teal-500 text-white rounded font-bold text-[11px] cursor-pointer whitespace-nowrap"
             >
-              {L('🔍 대역 일괄 생성/스캔', '🔍 Scan & Map')}
+              {L('대역 스캔 및 매핑', 'Scan & Map')}
             </button>
           </div>
         )}
 
         {/* Filter, Search, Layout View Switch, Cols & Auto-Poll */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-500/15">
-          <div className="relative flex-1 min-w-[150px]">
+        <div className={`flex flex-wrap items-center gap-2 pt-2 border-t ${dividerBorder}`}>
+          <div className="relative flex-1 min-w-[160px]">
             <Search className={`w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 ${subText}`} />
             <input
               type="text"
@@ -1061,7 +1094,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           >
             {groups.map(g => (
               <option key={g} value={g}>
-                {g === 'ALL' ? L('📁 전체 그룹', '📁 All Groups') : g}
+                {g === 'ALL' ? L('전체 그룹', 'All Groups') : g}
               </option>
             ))}
           </select>
@@ -1072,7 +1105,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition-colors ${
+                className={`px-2 py-0.5 rounded text-[10.5px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
                   statusFilter === st
                     ? st === 'failed'
                       ? 'bg-red-600 text-white'
@@ -1095,7 +1128,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('grid')}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+              className={`px-2 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                 viewMode === 'grid' ? 'bg-blue-600 text-white' : subText
               }`}
             >
@@ -1105,7 +1138,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+              className={`px-2 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                 viewMode === 'table' ? 'bg-blue-600 text-white' : subText
               }`}
             >
@@ -1118,7 +1151,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             <select
               value={gridCols}
               onChange={e => setGridCols(Number(e.target.value) as 5 | 8 | 10)}
-              className={`border rounded px-1.5 py-1 text-[11px] font-mono cursor-pointer ${inputSurface}`}
+              className={`border rounded px-1.5 py-1 text-[11px] font-mono tabular-nums cursor-pointer ${inputSurface}`}
               title={L('좌석 배치 열 수', 'Seat Map Columns')}
             >
               <option value={5}>5 {L('열', 'cols')}</option>
@@ -1127,417 +1160,463 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             </select>
           )}
 
-          <label className="flex items-center gap-1 text-[11px] font-semibold cursor-pointer select-none">
+          <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer select-none whitespace-nowrap">
             <input
               type="checkbox"
               checked={autoPoll}
               onChange={e => setAutoPoll(e.target.checked)}
-              className="rounded border-gray-500 text-emerald-500 focus:ring-0"
+              className="rounded border-gray-500 text-emerald-600 focus:ring-0"
             />
-            <span className={autoPoll ? 'text-emerald-500 font-bold' : subText}>
+            <span className={autoPoll ? (isLight ? 'text-emerald-700 font-bold' : 'text-emerald-400 font-bold') : subText}>
               {L('15초 폴링', '15s Poll')}
             </span>
           </label>
         </div>
+      </div>
 
-        {/* Quick Select & Poll & Staggered WOL Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedIps(filteredDevices.map(d => d.ip));
-                onPlaySound?.('buttonClick');
-              }}
-              className={`px-2 py-1 border rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${inputSurface}`}
-            >
-              <CheckSquare className="w-3 h-3 text-blue-500" />
-              <span>{L('표시 전체', 'All Visible')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedIps([]);
-                onPlaySound?.('buttonClick');
-              }}
-              className={`px-2 py-1 border rounded text-[10px] font-semibold flex items-center gap-1 cursor-pointer ${inputSurface}`}
-            >
-              <Square className="w-3 h-3" />
-              <span>{L('해제', 'Clear')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedIps(filteredDevices.filter(d => d.status === 'online').map(d => d.ip))}
-              className="px-2 py-1 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-500 font-bold text-[10px] cursor-pointer"
-            >
-              {L('온라인만', 'Online Only')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedIps(filteredDevices.filter(d => d.status === 'offline').map(d => d.ip))}
-              className="px-2 py-1 rounded bg-indigo-600/20 border border-indigo-500/40 text-indigo-400 font-bold text-[10px] cursor-pointer"
-            >
-              {L('오프라인(WOL)', 'Offline (WOL)')}
-            </button>
-            {failedIps.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedIps(failedIps)}
-                className="px-2 py-1 rounded bg-red-600/20 border border-red-500/40 text-red-400 font-bold text-[10px] cursor-pointer"
+      {/* Main 2-Column Asymmetric Workspace: Left 50-PC Seat Map + Right Sticky Control Rail */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+        {/* LEFT COLUMN (68%): Seat Matrix / Data Table + Batch Progress */}
+        <div className="lg:col-span-8 space-y-2.5 min-w-0">
+          <div className={`border rounded-lg p-2.5 ${panelSurface}`}>
+            {filteredDevices.length === 0 ? (
+              <div className={`text-center py-10 text-xs ${subText}`}>
+                {L('조건에 맞는 컴퓨터실 장비가 없습니다. 필터를 변경하거나 [50대 실습실 로드]를 클릭하세요.', 'No devices match filter. Adjust filters or load 50-PC lab preset.')}
+              </div>
+            ) : viewMode === 'grid' ? (
+              <div
+                className="grid gap-1.5 max-h-[460px] overflow-y-auto pr-0.5 [scrollbar-width:thin]"
+                style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
               >
-                {L(`실패만 (${failedIps.length})`, `Failed (${failedIps.length})`)}
-              </button>
+                {filteredDevices.map(pc => {
+                  const isSelected = selectedIps.includes(pc.ip);
+                  const shortIp = `.${pc.ip.split('.').slice(-1)[0]}`;
+                  const tileStyle = isSelected
+                    ? isLight
+                      ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-500'
+                      : 'bg-blue-950/60 border-blue-400 ring-1 ring-blue-400'
+                    : pc.status === 'failed'
+                    ? isLight
+                      ? 'bg-red-50 border-red-400'
+                      : 'bg-red-950/40 border-red-500/70'
+                    : pc.status === 'online'
+                    ? theme === 'beige'
+                      ? 'bg-[#fdfaf4] border-emerald-600/50 hover:border-emerald-600'
+                      : isLight
+                      ? 'bg-white border-emerald-400/80 hover:border-emerald-500'
+                      : 'bg-[#1b2130] border-emerald-500/40 hover:border-emerald-400'
+                    : theme === 'beige'
+                    ? 'bg-[#e7dcc9] border-[#c8bcaa] opacity-80'
+                    : isLight
+                    ? 'bg-slate-100 border-slate-300 opacity-80'
+                    : 'bg-[#11151f] border-[#23293a] opacity-75';
+
+                  return (
+                    <button
+                      key={pc.ip}
+                      type="button"
+                      onClick={() => toggleSelectIp(pc.ip)}
+                      title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · MAC: ${pc.mac} · ${pc.lastAck || ''}`}
+                      className={`text-left border rounded p-1.5 transition-colors cursor-pointer select-none flex flex-col justify-between gap-0.5 ${tileStyle}`}
+                    >
+                      <div className="flex items-center justify-between gap-1 w-full">
+                        <span className="font-mono tabular-nums font-bold text-[10px] truncate flex items-center gap-0.5">
+                          {pc.seatNo.replace('LAB-', '#')}
+                          {pc.isSelf && <Crown className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
+                        </span>
+                        <span
+                          className={`font-mono text-[9px] font-bold shrink-0 ${
+                            pc.status === 'online'
+                              ? isLight ? 'text-emerald-700' : 'text-emerald-400'
+                              : pc.status === 'failed'
+                              ? isLight ? 'text-red-700' : 'text-red-400'
+                              : subText
+                          }`}
+                        >
+                          {pc.status === 'online' ? 'ON' : pc.status === 'failed' ? 'ERR' : 'OFF'}
+                        </span>
+                      </div>
+                      <div className={`font-mono tabular-nums text-[10px] font-semibold truncate ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
+                        {shortIp}
+                      </div>
+                      <div className={`text-[9px] font-mono tabular-nums truncate flex items-center gap-1 ${subText}`}>
+                        {pc.timerRunning && pc.remainingSeconds ? (
+                          <>
+                            {pc.timerPaused ? <Pause className="w-2.5 h-2.5 shrink-0" /> : <Clock className="w-2.5 h-2.5 shrink-0" />}
+                            <span>{formatTimerShort(pc.remainingSeconds)}</span>
+                          </>
+                        ) : (
+                          <span>{`R:${pc.rulesCount} · ${pc.latencyMs ? `${pc.latencyMs}ms` : '-'}`}</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="max-h-[460px] overflow-auto [scrollbar-width:thin]">
+                <table className="w-full text-left border-collapse font-mono tabular-nums text-[11px]">
+                  <thead className={`sticky top-0 z-10 border-b ${cardSurface}`}>
+                    <tr>
+                      <th className="py-2 px-2 w-7">
+                        <Check className="w-3 h-3" />
+                      </th>
+                      <th className="py-2 px-2 cursor-pointer" onClick={() => { setSortBy('seatNo'); setSortDesc(s => !s); }}>
+                        {L('좌석', 'Seat')}
+                      </th>
+                      <th className="py-2 px-2 cursor-pointer" onClick={() => { setSortBy('ip'); setSortDesc(s => !s); }}>
+                        IP
+                      </th>
+                      <th className="py-2 px-2">{L('호스트명', 'Host')}</th>
+                      <th className="py-2 px-2">MAC (WOL)</th>
+                      <th className="py-2 px-2 cursor-pointer" onClick={() => { setSortBy('status'); setSortDesc(s => !s); }}>
+                        {L('상태', 'Status')}
+                      </th>
+                      <th className="py-2 px-2">{L('타이머', 'Timer')}</th>
+                      <th className="py-2 px-2 cursor-pointer" onClick={() => { setSortBy('rulesCount'); setSortDesc(s => !s); }}>
+                        {L('규칙', 'Rules')}
+                      </th>
+                      <th className="py-2 px-2">{L('응답', 'ACK')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className={`divide-y ${dividerBorder}`}>
+                    {filteredDevices.map(pc => {
+                      const isSelected = selectedIps.includes(pc.ip);
+                      return (
+                        <tr
+                          key={pc.ip}
+                          onClick={() => toggleSelectIp(pc.ip)}
+                          className={`h-9 cursor-pointer transition-colors ${
+                            isSelected
+                              ? isLight
+                                ? 'bg-blue-50 font-semibold'
+                                : 'bg-blue-600/20 font-semibold'
+                              : isLight
+                              ? 'hover:bg-black/5'
+                              : 'hover:bg-white/5'
+                          }`}
+                        >
+                          <td className="py-1.5 px-2">
+                            <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
+                          </td>
+                          <td className="py-1.5 px-2 font-bold">
+                            <span className="inline-flex items-center gap-1">
+                              {pc.seatNo}
+                              {pc.isSelf && <Crown className="w-3 h-3 text-amber-500" />}
+                            </span>
+                          </td>
+                          <td className={`py-1.5 px-2 ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>{pc.ip}</td>
+                          <td className="py-1.5 px-2 font-sans">{pc.hostname}</td>
+                          <td className={`py-1.5 px-2 ${subText}`}>{pc.mac}</td>
+                          <td className="py-1.5 px-2 font-sans font-bold">
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${
+                                pc.status === 'online'
+                                  ? isLight ? 'text-emerald-700' : 'text-emerald-400'
+                                  : pc.status === 'failed'
+                                  ? isLight ? 'text-red-700' : 'text-red-400'
+                                  : subText
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  pc.status === 'online'
+                                    ? 'bg-emerald-500'
+                                    : pc.status === 'failed'
+                                    ? 'bg-red-500'
+                                    : 'bg-slate-400'
+                                }`}
+                              />
+                              {pc.status === 'online'
+                                ? L('온라인', 'Online')
+                                : pc.status === 'failed'
+                                ? L('실패', 'Failed')
+                                : L('오프라인', 'Offline')}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2 text-amber-500">{pc.timerRunning ? formatTimerShort(pc.remainingSeconds) : '-'}</td>
+                          <td className="py-1.5 px-2">{pc.rulesCount}</td>
+                          <td className={`py-1.5 px-2 font-sans truncate max-w-[120px] ${pc.status === 'failed' ? 'text-red-500' : subText}`}>
+                            {pc.lastError || pc.lastAck || '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets('Poll Status', filteredDevices.map(d => d.ip), { kind: 'poll' })}
-              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded font-bold text-[10px] flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${batchRunning ? 'animate-spin' : ''}`} />
-              <span>{L('상태 일괄 폴링', 'Poll All')}</span>
-            </button>
-
-            <select
-              value={wolStepMs}
-              onChange={e => setWolStepMs(Number(e.target.value))}
-              className={`border rounded px-1.5 py-1 text-[10px] font-mono cursor-pointer ${inputSurface}`}
-              title={L('순차 WOL 간격(돌입전류 방지)', 'Staggered WOL step delay')}
-            >
-              <option value={100}>100ms</option>
-              <option value={250}>250ms</option>
-              <option value={500}>500ms</option>
-              <option value={1000}>1000ms</option>
-            </select>
-
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={runStaggeredWol}
-              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded font-bold text-[10px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Zap className="w-3 h-3" />
-              <span>{L('순차 WOL 기상', 'Staggered WOL')}</span>
-            </button>
+          {/* Batch Progress Bar & Retry Failed */}
+          <div className={`border rounded-lg p-2.5 space-y-1.5 ${panelSurface}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-mono tabular-nums text-[11px] font-bold">
+                {batchProgress.total > 0
+                  ? `${batchProgress.label}: ${batchProgress.done}/${batchProgress.total} · OK ${batchProgress.ok} · Fail ${batchProgress.fail}`
+                  : L(`대기 중 · 선택 ${selectedIps.length}대 준비됨`, `Idle · ${selectedIps.length} target(s) armed`)}
+              </div>
+              {failedIps.length > 0 && lastBatchAction && (
+                <button
+                  type="button"
+                  disabled={batchRunning}
+                  onClick={() =>
+                    runBatchOnTargets(`Retry ${lastBatchAction.label}`, failedIps, {
+                      ...lastBatchAction,
+                      isRetry: true,
+                    })
+                  }
+                  className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{L(`실패 PC 재시도 (${failedIps.length})`, `Retry Failed (${failedIps.length})`)}</span>
+                </button>
+              )}
+            </div>
+            <div className={`w-full h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+              <div
+                className={`h-full transition-all duration-200 ${
+                  batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'
+                }`}
+                style={{
+                  width: batchProgress.total > 0 ? `${Math.round((batchProgress.done / batchProgress.total) * 100)}%` : '0%',
+                }}
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Main Fleet View: Visual Seat Map Grid OR Detailed Table */}
-      <div className={`border rounded-lg p-2.5 ${panelSurface}`}>
-        {filteredDevices.length === 0 ? (
-          <div className={`text-center py-8 text-xs ${subText}`}>
-            {L('조건에 맞는 컴퓨터실 장비가 없습니다. 필터를 변경하거나 [50대 실습실 로드]를 클릭하세요.', 'No devices match filter. Adjust filters or load 50-PC lab preset.')}
-          </div>
-        ) : viewMode === 'grid' ? (
-          <div
-            className="grid gap-1.5 max-h-[300px] overflow-y-auto pr-1 [scrollbar-width:thin]"
-            style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
-          >
-            {filteredDevices.map(pc => {
-              const isSelected = selectedIps.includes(pc.ip);
-              const shortIp = `.${pc.ip.split('.').slice(-1)[0]}`;
-              const tileStyle = isSelected
-                ? isLight
-                  ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-500'
-                  : 'bg-blue-950/60 border-blue-400 ring-1 ring-blue-400'
-                : pc.status === 'failed'
-                ? isLight
-                  ? 'bg-red-50 border-red-400'
-                  : 'bg-red-950/40 border-red-500/70'
-                : pc.status === 'online'
-                ? isLight
-                  ? 'bg-white border-emerald-400/70 hover:border-emerald-500'
-                  : 'bg-slate-900/90 border-emerald-500/40 hover:border-emerald-400'
-                : isLight
-                ? 'bg-slate-100 border-slate-300 opacity-85'
-                : 'bg-slate-950/60 border-slate-800 opacity-75';
+        {/* RIGHT STICKY COMMAND RAIL (32%): Selection, WOL, Parallel Actions, Profile Push, ACK Console */}
+        <div className="lg:col-span-4 lg:sticky lg:top-3 space-y-2.5 min-w-0">
+          {/* Card 1: Target Selection & Poll/WOL */}
+          <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
+            <div className="flex items-center justify-between font-bold">
+              <span>{L('대상 선택 및 기상 (WOL)', 'Target Selection & Wake')}</span>
+              <span className={`font-mono tabular-nums text-[11px] ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
+                {L(`${selectedIps.length}대 선택`, `${selectedIps.length} armed`)}
+              </span>
+            </div>
 
-              return (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIps(filteredDevices.map(d => d.ip));
+                  onPlaySound?.('buttonClick');
+                }}
+                className={`px-2 py-1 border rounded text-[10.5px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              >
+                <CheckSquare className="w-3 h-3 text-blue-500" />
+                <span>{L('표시 전체', 'All Visible')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedIps([]);
+                  onPlaySound?.('buttonClick');
+                }}
+                className={`px-2 py-1 border rounded text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              >
+                <Square className="w-3 h-3" />
+                <span>{L('해제', 'Clear')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIps(filteredDevices.filter(d => d.status === 'online').map(d => d.ip))}
+                className={`px-2 py-1 rounded border text-[10.5px] font-bold cursor-pointer whitespace-nowrap ${
+                  isLight ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100' : 'bg-emerald-600/20 border-emerald-500/40 text-emerald-400 hover:bg-emerald-600/30'
+                }`}
+              >
+                {L('온라인만', 'Online Only')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIps(filteredDevices.filter(d => d.status === 'offline').map(d => d.ip))}
+                className={`px-2 py-1 rounded border text-[10.5px] font-bold cursor-pointer whitespace-nowrap ${
+                  isLight ? 'bg-indigo-50 border-indigo-300 text-indigo-700 hover:bg-indigo-100' : 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30'
+                }`}
+              >
+                {L('오프라인 (WOL)', 'Offline (WOL)')}
+              </button>
+              {failedIps.length > 0 && (
                 <button
-                  key={pc.ip}
                   type="button"
-                  onClick={() => toggleSelectIp(pc.ip)}
-                  title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · MAC: ${pc.mac} · ${pc.lastAck || ''}`}
-                  className={`text-left border rounded p-1.5 transition-all cursor-pointer select-none flex flex-col justify-between gap-0.5 ${tileStyle}`}
+                  onClick={() => setSelectedIps(failedIps)}
+                  className={`px-2 py-1 rounded border text-[10.5px] font-bold cursor-pointer whitespace-nowrap ${
+                    isLight ? 'bg-red-50 border-red-300 text-red-700' : 'bg-red-600/20 border-red-500/40 text-red-400'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-1 w-full">
-                    <span className="font-mono tabular-nums font-bold text-[10px] truncate">
-                      {pc.seatNo.replace('LAB-', '#')}
-                      {pc.isSelf ? ' 👑' : ''}
-                    </span>
-                    <span
-                      className={`font-mono text-[9px] font-bold ${
-                        pc.status === 'online'
-                          ? 'text-emerald-500'
-                          : pc.status === 'failed'
-                          ? 'text-red-500'
-                          : subText
-                      }`}
-                    >
-                      {pc.status === 'online' ? 'ON' : pc.status === 'failed' ? 'ERR' : 'OFF'}
-                    </span>
-                  </div>
-                  <div className="font-mono tabular-nums text-[10px] font-semibold truncate text-blue-500">
-                    {shortIp}
-                  </div>
-                  <div className={`text-[9px] font-mono tabular-nums truncate ${subText}`}>
-                    {pc.timerRunning && pc.remainingSeconds
-                      ? `${pc.timerPaused ? '⏸' : '⏱'} ${formatTimerShort(pc.remainingSeconds)}`
-                      : `R:${pc.rulesCount} · ${pc.latencyMs ? `${pc.latencyMs}ms` : '-'}`}
-                  </div>
+                  {L(`실패만 (${failedIps.length})`, `Failed (${failedIps.length})`)}
                 </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="max-h-[300px] overflow-auto [scrollbar-width:thin]">
-            <table className="w-full text-left border-collapse font-mono tabular-nums text-[11px]">
-              <thead className={`sticky top-0 z-10 border-b ${cardSurface}`}>
-                <tr>
-                  <th className="py-1.5 px-2 w-7">✓</th>
-                  <th className="py-1.5 px-2 cursor-pointer" onClick={() => { setSortBy('seatNo'); setSortDesc(s => !s); }}>
-                    {L('좌석', 'Seat')}
-                  </th>
-                  <th className="py-1.5 px-2 cursor-pointer" onClick={() => { setSortBy('ip'); setSortDesc(s => !s); }}>
-                    IP
-                  </th>
-                  <th className="py-1.5 px-2">{L('호스트명', 'Host')}</th>
-                  <th className="py-1.5 px-2">MAC (WOL)</th>
-                  <th className="py-1.5 px-2 cursor-pointer" onClick={() => { setSortBy('status'); setSortDesc(s => !s); }}>
-                    {L('상태', 'Status')}
-                  </th>
-                  <th className="py-1.5 px-2">{L('타이머', 'Timer')}</th>
-                  <th className="py-1.5 px-2 cursor-pointer" onClick={() => { setSortBy('rulesCount'); setSortDesc(s => !s); }}>
-                    {L('규칙', 'Rules')}
-                  </th>
-                  <th className="py-1.5 px-2">{L('응답', 'ACK')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-500/10">
-                {filteredDevices.map(pc => {
-                  const isSelected = selectedIps.includes(pc.ip);
-                  return (
-                    <tr
-                      key={pc.ip}
-                      onClick={() => toggleSelectIp(pc.ip)}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-blue-50 font-semibold'
-                            : 'bg-blue-600/20 font-semibold'
-                          : isLight
-                          ? 'hover:bg-slate-100'
-                          : 'hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <td className="py-1 px-2">
-                        <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
-                      </td>
-                      <td className="py-1 px-2 font-bold">{pc.seatNo}{pc.isSelf ? ' 👑' : ''}</td>
-                      <td className="py-1 px-2 text-blue-500">{pc.ip}</td>
-                      <td className="py-1 px-2 font-sans">{pc.hostname}</td>
-                      <td className={`py-1 px-2 ${subText}`}>{pc.mac}</td>
-                      <td className="py-1 px-2 font-sans font-bold">
-                        <span
-                          className={
-                            pc.status === 'online'
-                              ? 'text-emerald-500'
-                              : pc.status === 'failed'
-                              ? 'text-red-500'
-                              : subText
-                          }
-                        >
-                          {pc.status === 'online'
-                            ? L('🟢 온라인', '🟢 Online')
-                            : pc.status === 'failed'
-                            ? L('🔴 실패', '🔴 Failed')
-                            : L('⚪ 오프라인', '⚪ Offline')}
-                        </span>
-                      </td>
-                      <td className="py-1 px-2 text-amber-500">{pc.timerRunning ? formatTimerShort(pc.remainingSeconds) : '-'}</td>
-                      <td className="py-1 px-2">{pc.rulesCount}</td>
-                      <td className={`py-1 px-2 font-sans truncate max-w-[120px] ${pc.status === 'failed' ? 'text-red-400' : subText}`}>
-                        {pc.lastError || pc.lastAck || '-'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+              )}
+            </div>
 
-      {/* Batch Progress Bar & One-Click Retry Failed (N) */}
-      <div className={`border rounded-lg p-2.5 space-y-1.5 ${panelSurface}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-mono tabular-nums text-[11px] font-bold">
-            {batchProgress.total > 0
-              ? `${batchProgress.label}: ${batchProgress.done}/${batchProgress.total} · OK ${batchProgress.ok} · Fail ${batchProgress.fail}`
-              : L(`대기 중 · 선택 ${selectedIps.length}대 준비됨`, `Idle · ${selectedIps.length} target(s) armed`)}
+            <div className={`flex flex-wrap items-center gap-1.5 pt-2 border-t ${dividerBorder}`}>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets('Poll Status', filteredDevices.map(d => d.ip), { kind: 'poll' })}
+                className="flex-1 px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3 h-3 ${batchRunning ? 'animate-spin' : ''}`} />
+                <span>{L('상태 일괄 폴링', 'Poll All')}</span>
+              </button>
+
+              <select
+                value={wolStepMs}
+                onChange={e => setWolStepMs(Number(e.target.value))}
+                className={`border rounded px-1.5 py-1.5 text-[10.5px] font-mono tabular-nums cursor-pointer ${inputSurface}`}
+                title={L('순차 WOL 간격(돌입전류 방지)', 'Staggered WOL step delay')}
+              >
+                <option value={100}>100ms</option>
+                <option value={250}>250ms</option>
+                <option value={500}>500ms</option>
+                <option value={1000}>1000ms</option>
+              </select>
+
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={runStaggeredWol}
+                className="flex-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Zap className="w-3 h-3" />
+                <span>{L('순차 WOL 기상', 'Staggered WOL')}</span>
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            {failedIps.length > 0 && lastBatchAction && (
+
+          {/* Card 2: Immediate Remote Power Actions */}
+          <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
+            <div className="flex items-center justify-between font-bold">
+              <span>{L(`즉시 병렬 전원 제어 (${selectedIps.length}대)`, `Immediate Parallel Actions (${selectedIps.length})`)}</span>
+              <span className={`font-mono text-[10px] font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>TCP 9988</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets(L('즉시 종료', 'Shutdown'), selectedIps, { kind: 'power', cmd: 'shutdown' })}
+                className="py-1.5 px-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Power className="w-3 h-3 shrink-0" />
+                <span>{L('종료', 'Shutdown')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets(L('즉시 재시작', 'Reboot'), selectedIps, { kind: 'power', cmd: 'reboot' })}
+                className="py-1.5 px-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCw className="w-3 h-3 shrink-0" />
+                <span>{L('재시작', 'Reboot')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets(L('절전', 'Sleep'), selectedIps, { kind: 'power', cmd: 'sleep' })}
+                className="py-1.5 px-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Moon className="w-3 h-3 shrink-0" />
+                <span>{L('절전', 'Sleep')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets(L('화면끔', 'ScreenOff'), selectedIps, { kind: 'power', cmd: 'screenoff' })}
+                className="py-1.5 px-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Monitor className="w-3 h-3 shrink-0" />
+                <span>{L('화면끔', 'Screen')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => runBatchOnTargets(L('비상 알람', 'Alarm'), selectedIps, { kind: 'power', cmd: 'alarm' })}
+                className="col-span-2 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Bell className="w-3 h-3 shrink-0" />
+                <span>{L('비상 알람 송출', 'Send Alarm')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Card 3: Class-Period / Lab Schedule Profile Bundle Push */}
+          <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
+            <div className="flex items-center justify-between font-bold">
+              <span className="flex items-center gap-1.5">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-teal-500" />
+                <span>{L('교시·일과별 프로필 일괄 배포', 'Class-Period Lab Profile')}</span>
+              </span>
+              <span className={`text-[10px] font-mono tabular-nums ${subText}`}>{activeProfile.rulesCount} rules</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={selectedProfileId}
+                onChange={e => setSelectedProfileId(e.target.value)}
+                className={`flex-1 min-w-0 border rounded px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${inputSurface}`}
+              >
+                {LAB_SCHEDULE_PROFILES.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {isEn ? p.nameEn : p.nameKo}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 disabled={batchRunning}
                 onClick={() =>
-                  runBatchOnTargets(`Retry ${lastBatchAction.label}`, failedIps, {
-                    ...lastBatchAction,
-                    isRetry: true,
-                  })
+                  runBatchOnTargets(
+                    isEn ? `Profile (${activeProfile.rulesCount}R)` : `프로필 (${activeProfile.rulesCount}종)`,
+                    selectedIps,
+                    { kind: 'profile', rulesAdded: activeProfile.rulesCount }
+                  )
                 }
-                className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer shadow"
+                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <RotateCcw className="w-3 h-3" />
-                <span>{L(`실패 PC 재시도 (${failedIps.length})`, `Retry Failed (${failedIps.length})`)}</span>
+                <Send className="w-3 h-3" />
+                <span>{L('일괄 배포', 'Deploy')}</span>
               </button>
-            )}
-          </div>
-        </div>
-        <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`}>
-          <div
-            className={`h-full transition-all duration-200 ${
-              batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'
-            }`}
-            style={{
-              width: batchProgress.total > 0 ? `${Math.round((batchProgress.done / batchProgress.total) * 100)}%` : '0%',
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Immediate Batch Power Actions + Class-Period Schedule Profile Deployment */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-        {/* Immediate Remote Power Actions */}
-        <div className={`border rounded-lg p-3 space-y-2 ${panelSurface}`}>
-          <div className="flex items-center justify-between font-bold">
-            <span>{L(`⚡ 선택 PC (${selectedIps.length}대) 즉시 병렬 제어`, `⚡ Immediate Parallel Actions (${selectedIps.length})`)}</span>
-            <span className="font-mono text-[10px] text-emerald-500">TCP 9988</span>
-          </div>
-          <div className="grid grid-cols-5 gap-1.5">
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets(L('즉시 종료', 'Shutdown'), selectedIps, { kind: 'power', cmd: 'shutdown' })}
-              className="py-1.5 px-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Power className="w-3 h-3" />
-              <span>{L('종료', 'Shut')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets(L('즉시 재시작', 'Reboot'), selectedIps, { kind: 'power', cmd: 'reboot' })}
-              className="py-1.5 px-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <RotateCw className="w-3 h-3" />
-              <span>{L('재시작', 'Reboot')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets(L('절전', 'Sleep'), selectedIps, { kind: 'power', cmd: 'sleep' })}
-              className="py-1.5 px-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Moon className="w-3 h-3" />
-              <span>{L('절전', 'Sleep')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets(L('화면끔', 'ScreenOff'), selectedIps, { kind: 'power', cmd: 'screenoff' })}
-              className="py-1.5 px-1.5 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Monitor className="w-3 h-3" />
-              <span>{L('화면끔', 'Screen')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() => runBatchOnTargets(L('비상 알람', 'Alarm'), selectedIps, { kind: 'power', cmd: 'alarm' })}
-              className="py-1.5 px-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Bell className="w-3 h-3" />
-              <span>{L('알람', 'Alarm')}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Class-Period / Lab Schedule Profile Bundle Push */}
-        <div className={`border rounded-lg p-3 space-y-2 ${panelSurface}`}>
-          <div className="flex items-center justify-between font-bold">
-            <span className="flex items-center gap-1.5">
-              <FileSpreadsheet className="w-3.5 h-3.5 text-teal-500" />
-              <span>{L('교시·일과별 프로필 일괄 배포', 'Class-Period Lab Profile Bundle')}</span>
-            </span>
-            <span className={`text-[10px] font-mono ${subText}`}>{activeProfile.rulesCount} rules</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <select
-              value={selectedProfileId}
-              onChange={e => setSelectedProfileId(e.target.value)}
-              className={`flex-1 min-w-0 border rounded px-2 py-1.5 text-[11px] font-semibold cursor-pointer ${inputSurface}`}
-            >
-              {LAB_SCHEDULE_PROFILES.map(p => (
-                <option key={p.id} value={p.id}>
-                  {isEn ? p.nameEn : p.nameKo}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={batchRunning}
-              onClick={() =>
-                runBatchOnTargets(
-                  isEn ? `Profile (${activeProfile.rulesCount}R)` : `프로필 (${activeProfile.rulesCount}종)`,
-                  selectedIps,
-                  { kind: 'profile', rulesAdded: activeProfile.rulesCount }
-                )
-              }
-              className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Send className="w-3 h-3" />
-              <span>{L('일괄 배포', 'Deploy')}</span>
-            </button>
-          </div>
-          <div className={`text-[10px] ${subText}`}>
-            {activeProfile.summaryRules.map(r => `${r.time} ${isEn ? r.labelEn : r.labelKo}`).join(' · ')}
-          </div>
-        </div>
-      </div>
-
-      {/* Live Remote Execution Console */}
-      <div className={`border rounded-lg p-2 font-mono text-[10px] space-y-1 max-h-24 overflow-y-auto ${cardSurface}`}>
-        <div className={`font-bold flex items-center justify-between pb-1 border-b border-gray-500/15 ${subText}`}>
-          <span>{L('📋 50대 병렬 전송 · TCP 9988 ACK 실시간 콘솔', '📋 Parallel Dispatch · TCP 9988 ACK Console')}</span>
-          <button
-            type="button"
-            onClick={() => {
-              if (onClearConsoleLogs) {
-                onClearConsoleLogs();
-              } else {
-                setInternalConsoleLogs([]);
-              }
-            }}
-            className="hover:underline cursor-pointer"
-          >
-            {L('비우기', 'Clear')}
-          </button>
-        </div>
-        {consoleLogs.length === 0 ? (
-          <div className={subText}>{L('--- 콘솔 로그 없음 ---', '--- Console empty ---')}</div>
-        ) : (
-          consoleLogs.map((l, idx) => (
-            <div key={idx} className="truncate text-emerald-500">
-              {l}
             </div>
-          ))
-        )}
+            <div className={`text-[10.5px] leading-snug ${subText}`}>
+              {activeProfile.summaryRules.map(r => `${r.time} ${isEn ? r.labelEn : r.labelKo}`).join(' · ')}
+            </div>
+          </div>
+
+          {/* Card 4: Live Remote Execution Console */}
+          <div className={`border rounded-lg p-2.5 font-mono tabular-nums text-[10px] space-y-1.5 ${cardSurface}`}>
+            <div className={`font-sans font-bold text-[11px] flex items-center justify-between pb-1.5 border-b ${dividerBorder} ${subText}`}>
+              <span className="flex items-center gap-1.5">
+                <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{L('TCP 9988 ACK 실시간 콘솔', 'TCP 9988 ACK Console')}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onClearConsoleLogs) {
+                    onClearConsoleLogs();
+                  } else {
+                    setInternalConsoleLogs([]);
+                  }
+                }}
+                className="hover:underline cursor-pointer"
+              >
+                {L('비우기', 'Clear')}
+              </button>
+            </div>
+            <div className="max-h-36 overflow-y-auto space-y-1 [scrollbar-width:thin]">
+              {consoleLogs.length === 0 ? (
+                <div className={subText}>{L('--- 콘솔 로그 없음 ---', '--- Console empty ---')}</div>
+              ) : (
+                consoleLogs.map((l, idx) => (
+                  <div key={idx} className={`truncate ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                    {l}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

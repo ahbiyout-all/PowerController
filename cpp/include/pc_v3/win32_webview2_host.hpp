@@ -21,6 +21,9 @@ struct WebHostConfig {
     std::string ui_url = "dist/index.html";
     std::string license_file = "powercontroller_v3.lic";
     std::string site_secret = "CisnetMasterToken2026";
+    std::string data_dir_name;
+    std::string virtual_host;
+    std::string installer_prefix;
     uint16_t tcp_port = 9988;
     uint16_t udp_beacon_port = 9986;
     uint16_t udp_bypass_port = 9985;
@@ -69,13 +72,27 @@ public:
 
     void setCustomRpcHandler(CustomRpcCallback cb);
 
+    // Role-scoped identity helpers (ClientAgent vs NetworkScheduler)
+    static std::string defaultDataDirForRole(AppRole role);
+    static std::string defaultVirtualHostForRole(AppRole role);
+    static std::string defaultInstallerPrefixForRole(AppRole role);
+    static std::string defaultRelaunchExeForRole(AppRole role);
+
+    std::string dataDirName() const;
+    std::string virtualHostName() const;
+    std::string installerPrefix() const;
+    std::string relaunchExeName() const;
+
     // Single-instance named mutex guard (returns false if another instance is already running)
     static bool acquireSingleInstanceMutex(const std::string& mutex_name);
     static void releaseSingleInstanceMutex();
 
-    // Executable directory & UAC-safe writable data path (%LOCALAPPDATA%\PowerController on Windows)
+    // Executable directory & UAC-safe role-isolated writable data path (%LOCALAPPDATA%\<app_folder>)
     static std::string executableDirectory();
-    static std::string writableDataPath(const std::string& filename);
+    static std::string writableDataPath(
+        const std::string& filename,
+        const std::string& app_folder = "PowerController"
+    );
 
     // Resolves local dist/index.html path to a file:/// URI or keeps http(s):// URLs intact
     static std::string resolveUiTargetUri(const std::string& configured_ui_url);

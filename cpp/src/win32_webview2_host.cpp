@@ -207,6 +207,8 @@ struct WebViewRuntimeState {
     HWND hwnd = nullptr;
     Win32WebView2Host* host = nullptr;
     std::wstring target_uri;
+    std::wstring virtual_host = L"powercontroller.local";
+    AppRole role = AppRole::ClientAgent;
     ICoreWebView2Controller* controller = nullptr;
     ICoreWebView2* webview = nullptr;
     std::atomic<bool> window_destroyed{false};
@@ -295,17 +297,25 @@ public:
             state_->webview = wv;
             state_->initialized = true;
 
+            const std::wstring w_vhost = state_->virtual_host.empty()
+                ? L"powercontroller.local"
+                : state_->virtual_host;
+            const std::string vhost_utf8 = toUtf8(w_vhost.c_str());
+            const std::string app_query = (state_->role == AppRole::NetworkScheduler)
+                ? "app=network"
+                : "app=client";
+
             ICoreWebView2_3* wv3 = nullptr;
             if (SUCCEEDED(wv->QueryInterface(IID_PPV_ARGS(&wv3))) && wv3) {
                 std::string exe_dir = Win32WebView2Host::executableDirectory();
-                std::filesystem::path dist_path = std::filesystem::path(exe_dir) / "dist";
+                std::filesystem::path dist_path = fsPathFromUtf8(exe_dir) / L"dist";
                 std::error_code ec;
                 if (!std::filesystem::exists(dist_path, ec)) {
-                    dist_path = std::filesystem::path(exe_dir);
+                    dist_path = fsPathFromUtf8(exe_dir);
                 }
                 std::wstring wdist = dist_path.wstring();
                 wv3->SetVirtualHostNameToFolderMapping(
-                    L"powercontroller.local",
+                    w_vhost.c_str(),
                     wdist.c_str(),
                     COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW
                 );
@@ -317,15 +327,20 @@ public:
                 size_t idx = nav_uri.find("dist/");
                 if (idx != std::string::npos) {
                     std::string rel = nav_uri.substr(idx + 5);
-                    nav_uri = "http://powercontroller.local/" + rel;
+                    nav_uri = "http://" + vhost_utf8 + "/" + rel;
                 } else {
                     size_t last_slash = nav_uri.find_last_of("/\\");
                     if (last_slash != std::string::npos) {
                         std::string fname = nav_uri.substr(last_slash + 1);
-                        nav_uri = "http://powercontroller.local/" + fname;
+                        nav_uri = "http://" + vhost_utf8 + "/" + fname;
                     } else {
-                        nav_uri = "http://powercontroller.local/index.html";
+                        nav_uri = "http://" + vhost_utf8 + "/index.html";
                     }
+                }
+            }
+            if (nav_uri.rfind("http://", 0) == 0 || nav_uri.rfind("https://", 0) == 0) {
+                if (nav_uri.find("app=") == std::string::npos) {
+                    nav_uri += (nav_uri.find('?') == std::string::npos ? "?" : "&") + app_query;
                 }
             }
 
@@ -539,7 +554,50 @@ std::string Win32WebView2Host::executableDirectory() {
 #endif
 }
 
-std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
+std::string Win32WebView2Host::defaultDataDirForRole(AppRole role) {
+    return (role == AppRole::NetworkScheduler) ? "PowerNetworkScheduler" : "PowerController";
+}
+
+std::string Win32WebView2Host::defaultVirtualHostForRole(AppRole role) {
+    return (role == AppRole::NetworkScheduler)
+        ? "powernetworkscheduler.local"
+        : "powercontroller.local";
+}
+
+std::string Win32WebView2Host::defaultInstallerPrefixForRole(AppRole role) {
+    return (role == AppRole::NetworkScheduler)
+        ? "PowerNetworkScheduler_Setup_"
+        : "PowerController_Setup_";
+}
+
+std::string Win32WebView2Host::defaultRelaunchExeForRole(AppRole role) {
+    return (role == AppRole::NetworkScheduler)
+        ? "PowerNetworkScheduler.exe"
+        : "PowerController.exe";
+}
+
+std::string Win32WebView2Host::dataDirName() const {
+    return config_.data_dir_name.empty() ? defaultDataDirForRole(config_.role) : config_.data_dir_name;
+}
+
+std::string Win32WebView2Host::virtualHostName() const {
+    return config_.virtual_host.empty() ? defaultVirtualHostForRole(config_.role) : config_.virtual_host;
+}
+
+std::string Win32WebView2Host::installerPrefix() const {
+    return config_.installer_prefix.empty()
+        ? defaultInstallerPrefixForRole(config_.role)
+        : SelfUpdater::sanitizeAssetPrefix(config_.installer_prefix);
+}
+
+std::string Win32WebView2Host::relaunchExeName() const {
+    return defaultRelaunchExeForRole(config_.role);
+}
+
+std::string Win32WebView2Host::writableDataPath(
+    const std::string& filename,
+    const std::string& app_folder
+) {
 #ifdef _WIN32
     // Check if an explicit override exists alongside the executable in portable setups
     std::error_code ec;
@@ -551,11 +609,12 @@ std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
         }
     }
 
+    const std::string folder = app_folder.empty() ? "PowerController" : app_folder;
     wchar_t local_app[MAX_PATH]{};
     DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
     std::filesystem::path base;
     if (len > 0 && len < MAX_PATH) {
-        base = std::filesystem::path(local_app) / L"PowerController";
+        base = std::filesystem::path(local_app) / fsPathFromUtf8(folder);
     } else if (!exe_dir.empty()) {
         base = fsPathFromUtf8(exe_dir);
     } else {
@@ -564,6 +623,7 @@ std::string Win32WebView2Host::writableDataPath(const std::string& filename) {
     std::filesystem::create_directories(base, ec);
     return fsPathToUtf8(base / fsPathFromUtf8(filename));
 #else
+    (void)app_folder;
     return filename;
 #endif
 }
@@ -711,6 +771,10 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         std::ostringstream oss;
         oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
             << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"data_dir\": \"" << jsonEscape(dataDirName()) << "\", "
+            << "\"virtual_host\": \"" << jsonEscape(virtualHostName()) << "\", "
+            << "\"installer_prefix\": \"" << jsonEscape(installerPrefix()) << "\", "
+            << "\"relaunch_exe\": \"" << jsonEscape(relaunchExeName()) << "\", "
             << "\"proto_ver\": \"3.0\", "
             << "\"tcp_port\": " << transport_.activeTcpPort() << ", "
             << "\"udp_beacon_port\": " << transport_.activeUdpBeaconPort() << ", "
@@ -879,11 +943,15 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
     }
 
     if (method == "check_for_updates") {
-        auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", config_.app_version);
+        auto rel = SelfUpdater::checkLatestRelease(
+            "AhBiYout-all", "PowerController", config_.app_version, installerPrefix()
+        );
         std::ostringstream oss;
         oss << "{\"id\": \"" << jsonEscape(id) << "\", "
             << "\"ok\": " << (rel.ok ? "true" : "false") << ", "
             << "\"update_available\": " << (rel.update_available ? "true" : "false") << ", "
+            << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"asset_prefix\": \"" << jsonEscape(installerPrefix()) << "\", "
             << "\"current_version\": \"" << jsonEscape(rel.current_version) << "\", "
             << "\"latest_tag\": \"" << jsonEscape(rel.latest_tag) << "\", "
             << "\"release_name\": \"" << jsonEscape(rel.release_name) << "\", "
@@ -903,10 +971,9 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         req.download_url = jsonExtractString(rpc_json, "download_url").value_or("");
         req.installer_filename = jsonExtractString(rpc_json, "installer_filename").value_or("");
         req.expected_sha256 = jsonExtractString(rpc_json, "expected_sha256").value_or("");
+        req.asset_prefix = installerPrefix();
         req.current_version = config_.app_version;
-        req.relaunch_app = (config_.role == AppRole::NetworkScheduler)
-                               ? "PowerNetworkScheduler.exe"
-                               : "PowerController.exe";
+        req.relaunch_app = relaunchExeName();
         req.user_confirmed = jsonExtractBool(rpc_json, "user_confirmed").value_or(false);
         req.silent_install = jsonExtractBool(rpc_json, "silent_install").value_or(true);
         req.show_native_confirm = jsonExtractBool(rpc_json, "show_native_confirm").value_or(false);
@@ -914,7 +981,7 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
 
         std::string updates_dir = jsonExtractString(rpc_json, "updates_dir_override").value_or("");
         if (updates_dir.empty()) {
-            updates_dir = writableDataPath("updates");
+            updates_dir = writableDataPath("updates", dataDirName());
         }
 
         void* parent_hwnd = nullptr;
@@ -1018,16 +1085,20 @@ int Win32WebView2Host::runDesktopAppLoop() {
                             rel->latest_tag,
                             rel->installer_filename,
                             rel->body)) {
+                        const AppRole role = (wp != 0) ? AppRole::NetworkScheduler : AppRole::ClientAgent;
                         SelfUpdateRequest req;
                         req.tag_name = rel->latest_tag;
                         req.download_url = rel->download_url;
                         req.installer_filename = rel->installer_filename;
                         req.expected_sha256 = rel->expected_sha256;
+                        req.asset_prefix = defaultInstallerPrefixForRole(role);
                         req.current_version = rel->current_version;
-                        req.relaunch_app = (wp != 0) ? "PowerNetworkScheduler.exe" : "PowerController.exe";
+                        req.relaunch_app = defaultRelaunchExeForRole(role);
                         req.user_confirmed = true;
                         req.silent_install = true;
-                        auto upd = SelfUpdater::performSelfUpdate(req, writableDataPath("updates"), hwnd);
+                        auto upd = SelfUpdater::performSelfUpdate(
+                            req, writableDataPath("updates", defaultDataDirForRole(role)), hwnd
+                        );
                         if (upd.restarted_to_installer) {
                             c->exit_requested = true;
                             DestroyWindow(hwnd);
@@ -1142,7 +1213,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
             ctx.wv_state.hwnd = hwnd;
             ctx.wv_state.host = this;
             ctx.wv_state.target_uri = toWide(ctx.target_uri);
-            std::wstring user_data_folder = toWide(writableDataPath("WebView2Cache"));
+            ctx.wv_state.virtual_host = toWide(virtualHostName());
+            ctx.wv_state.role = config_.role;
+            std::wstring user_data_folder = toWide(writableDataPath("WebView2Cache", dataDirName()));
             auto* env_handler = new EnvCompletedHandler(&ctx.wv_state);
             HRESULT hr = fnCreate(nullptr, user_data_folder.c_str(), nullptr, env_handler);
             env_handler->Release();
@@ -1157,9 +1230,10 @@ int Win32WebView2Host::runDesktopAppLoop() {
         renderFallbackLabel(hwnd, &ctx);
         // When WebView2 Runtime is unavailable, check updates in background and ask user via Win32 confirmation dialog
         const std::string ver = config_.app_version;
+        const std::string prefix = installerPrefix();
         const WPARAM role_flag = (config_.role == AppRole::NetworkScheduler) ? 1 : 0;
-        std::thread([hwnd, ver, role_flag]() {
-            auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", ver);
+        std::thread([hwnd, ver, prefix, role_flag]() {
+            auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", ver, prefix);
             if (rel.ok && rel.update_available && IsWindow(hwnd)) {
                 auto* heap_rel = new ReleaseManifest(std::move(rel));
                 if (!PostMessageW(hwnd, WM_FALLBACK_UPDATE_PROMPT, role_flag, reinterpret_cast<LPARAM>(heap_rel))) {

@@ -15,7 +15,8 @@ export function generatePythonScript(
 
   return `# ==============================================================================
 # ${safeName} v${appVersion} — ${isEn ? 'Standalone Windows Power Control & Timer Agent' : '윈도우 독립 실행형 전원 제어 및 자동 종료 에이전트'}
-# ${isEn ? 'Author: AhBiYout | Official Blog: https://ahbiyoutvibe.blogspot.com/' : '제작자: AhBiYout | 공식 블로그: https://ahbiyoutvibe.blogspot.com/'}
+# ${isEn ? 'Author/Copyright: AhBiYout | Company: Cheongun Information System (https://www.cisnet.co.kr)' : '개발자/저작권: AhBiYout | 소속회사: (주)청운정보시스템 (https://www.cisnet.co.kr)'}
+# ${isEn ? 'GitHub: https://github.com/AhBiYout-all | Official Blog: https://ahbiyoutvibe.blogspot.com/' : 'GitHub 저장소: https://github.com/AhBiYout-all | 공식 구글 블로그: https://ahbiyoutvibe.blogspot.com/'}
 # ${isEn ? 'Auto-generated script with dynamically localized labels & comments (EN)' : '사용자 언어에 맞춰 레이블과 주석이 동적으로 생성된 스크립트 (KO)'}
 # ==============================================================================
 
@@ -328,7 +329,7 @@ class PowerTimerApp:
 
         credit_label = tk.Label(
             self.root,
-            text="${isEn ? 'Developed by AhBiYout · cisnet.co.kr' : '제작자: AhBiYout · cisnet.co.kr'}",
+            text="${isEn ? 'Developer/Copyright: AhBiYout · Cheongun Information System (cisnet.co.kr)' : '개발자/저작권: AhBiYout · (주)청운정보시스템 (cisnet.co.kr)'}",
             font=("Arial", 8),
             fg="#6b7280",
             bg=DARK_BG
@@ -635,7 +636,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "docs\\LICEN
   return `; ===============================================================================
 ; ${safeName} v${appVersion} — ${isEn ? 'Inno Setup 6 Compiler Script' : 'Inno Setup 6 설치 마법사 컴파일 스크립트'}
 ; ${isEn ? 'Flow: Kill Running App -> Uninstall/Overwrite Prompt -> License -> Install -> Desktop Shortcut Check -> Launch' : '진행 순서: 기존 앱 강제 종료 -> 설치됨 감지 시 삭제/덮어쓰기 질의 -> 라이선스 선언 -> 설치 -> 바탕화면 바로가기 체크 -> 앱 실행'}
-; ${isEn ? 'Publisher: AhBiYout | Official Blog: https://ahbiyoutvibe.blogspot.com/' : '제작 및 배포: AhBiYout | 공식 블로그: https://ahbiyoutvibe.blogspot.com/'}
+; ${isEn ? 'Developer/Copyright: AhBiYout | Company: Cheongun Information System (https://www.cisnet.co.kr)' : '개발자/저작권: AhBiYout | 소속회사: (주)청운정보시스템 (https://www.cisnet.co.kr)'}
+; ${isEn ? 'GitHub: https://github.com/AhBiYout-all | Official Blog: https://ahbiyoutvibe.blogspot.com/' : 'GitHub 저장소: https://github.com/AhBiYout-all | 공식 구글 블로그: https://ahbiyoutvibe.blogspot.com/'}
 ; ===============================================================================
 
 #ifndef MyAppVersion
@@ -643,8 +645,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "docs\\LICEN
 #endif
 
 #define MyAppName "${safeName}"
-#define MyAppPublisher "AhBiYout"
-#define MyAppURL "https://ahbiyoutvibe.blogspot.com/"
+#define MyAppPublisher "AhBiYout ((주)청운정보시스템)"
+#define MyAppURL "https://www.cisnet.co.kr"
+#define MyAppSupportURL "https://github.com/AhBiYout-all"
+#define MyAppUpdatesURL "https://ahbiyoutvibe.blogspot.com/"
 #define MyAppExeName "${safeName}.exe"
 
 [Setup]
@@ -655,8 +659,8 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}
-AppUpdatesURL={#MyAppURL}
+AppSupportURL={#MyAppSupportURL}
+AppUpdatesURL={#MyAppUpdatesURL}
 DefaultDirName={autopf}\\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -687,7 +691,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; ===============================================================================
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoTextVersion={#MyAppVersion}
-VersionInfoCompany={#MyAppPublisher}
+VersionInfoCompany=(주)청운정보시스템 (https://www.cisnet.co.kr)
 VersionInfoDescription=${isEn ? `${safeName} - Smart System Power & Remote Shutdown Setup Wizard` : `${safeName} - 스마트 시스템 전원 제어 및 원격 종료 예약 설치 마법사`}
 VersionInfoCopyright=Copyright (c) 2026 AhBiYout. All rights reserved.
 VersionInfoProductName={#MyAppName} - Smart Shutdown Agent

@@ -61,6 +61,13 @@ import {
   ReplayGuardStats,
   SecurityAuditEvent,
   APP_VERSION,
+  DEVELOPER_NAME,
+  COPYRIGHT_OWNER,
+  GITHUB_PROFILE_URL,
+  OFFICIAL_BLOG_URL,
+  COMPANY_URL,
+  COMPANY_NAME_KO,
+  COMPANY_NAME_EN,
 } from './types';
 import { soundEngine, SOUND_THEMES } from './utils/soundEngine';
 import CommandCopier from './components/CommandCopier';
@@ -83,7 +90,13 @@ import {
   validateLicenseKey,
 } from './utils/licenseV3';
 import { buildEnvelopeV3, ReplayGuardV3 } from './utils/protocolV3';
-import { invokeCppHostRpc, isCppWebView2Runtime, postCppHostRpc } from './utils/cppWebViewBridge';
+import {
+  detectNativeAppRole,
+  invokeCppHostRpc,
+  isCppWebView2Runtime,
+  NativeAppRole,
+  postCppHostRpc,
+} from './utils/cppWebViewBridge';
 import {
   AppLang,
   getInitialLanguage,
@@ -118,6 +131,7 @@ interface DraftSettingsState {
 }
 
 export default function App() {
+  const [lockedNativeRole, setLockedNativeRole] = useState<NativeAppRole | null>(() => detectNativeAppRole());
   const [viewMode, setViewMode] = useState<'desktop' | 'web'>('desktop');
 
   const [{ lang: initialLang, source: initialLangSource }] = useState(() => getInitialLanguage());
@@ -125,8 +139,8 @@ export default function App() {
   const [langSource, setLangSource] = useState<'auto' | 'manual'>(initialLangSource);
 
   useEffect(() => {
-    syncDocumentLanguage(lang, APP_VERSION);
-  }, [lang]);
+    syncDocumentLanguage(lang, APP_VERSION, lockedNativeRole);
+  }, [lang, lockedNativeRole]);
 
   const handleLangChange = (newLang: AppLang) => {
     setLang(newLang);
@@ -458,7 +472,9 @@ export default function App() {
   const [historyIndex, setHistoryIndex] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentTimeText, setCurrentTimeText] = useState<string>('');
-  const [desktopActiveWindow, setDesktopActiveWindow] = useState<DesktopWindowType>('main');
+  const [desktopActiveWindow, setDesktopActiveWindow] = useState<DesktopWindowType>(() =>
+    detectNativeAppRole() === 'scheduler' ? 'network' : 'main'
+  );
   const [labDevices, setLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
   const [selectedLabIps, setSelectedLabIps] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
 
@@ -525,6 +541,16 @@ export default function App() {
           licenseKey: licResp.license_key || '',
           statusMessage: licResp.message || 'C++20 Native License Hydrated',
         });
+      }
+
+      const hostResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        role?: string;
+      }>('get_host_info');
+      if (!cancelled && hostResp?.ok && (hostResp.role === 'scheduler' || hostResp.role === 'client')) {
+        setLockedNativeRole(hostResp.role);
+        setDesktopActiveWindow(hostResp.role === 'scheduler' ? 'network' : 'main');
       }
 
       const rgResp = await invokeCppHostRpc<{
@@ -2135,17 +2161,29 @@ export default function App() {
   // Power saving active state (when battery <= 20% and power saving toggle is enabled)
   const isPowerSavingActive = powerSavingMode && (systemStatus?.battery ? systemStatus.battery.level <= 20 : false);
 
-  // Option A: Windows Desktop Native App View (PowerController.exe / Tkinter Mirroring Mode)
-  if (viewMode === 'desktop') {
+  // Option A: Windows Desktop Native App View (Dedicated PowerController.exe or PowerNetworkScheduler.exe)
+  if (viewMode === 'desktop' || lockedNativeRole !== null) {
+    const nativeRuntime = isCppWebView2Runtime();
+    const resolvedActiveApp: DesktopWindowType =
+      lockedNativeRole === 'scheduler'
+        ? 'network'
+        : lockedNativeRole === 'client'
+        ? 'main'
+        : desktopActiveWindow;
+
     return (
       <div className={selectedFont}>
         <DesktopAppView
-          onSwitchToWeb={() => setViewMode('web')}
+          onSwitchToWeb={() => {
+            if (!nativeRuntime) setViewMode('web');
+          }}
           onOpenLicense={() => {
             setLicenseModalLang(lang);
             setIsLicenseOpen(true);
           }}
-          isWebAvailable={true}
+          isWebAvailable={!nativeRuntime}
+          lockedRole={lockedNativeRole}
+          isNativeRuntime={nativeRuntime}
           battery={systemStatus?.battery}
           isPowerSavingActive={isPowerSavingActive}
           soundTheme={soundTheme}
@@ -2162,8 +2200,11 @@ export default function App() {
           onLangChange={handleLangChange}
           langSource={langSource}
           onResetLangAuto={handleResetLangAuto}
-          activeApp={desktopActiveWindow}
-          onActiveAppChange={setDesktopActiveWindow}
+          activeApp={resolvedActiveApp}
+          onActiveAppChange={(nextApp) => {
+            if (lockedNativeRole) return;
+            setDesktopActiveWindow(nextApp);
+          }}
           labDevices={labDevices}
           onLabDevicesChange={setLabDevices}
           selectedIps={selectedLabIps}
@@ -2486,7 +2527,10 @@ Copyright (c) 2026 AhBiYout
             style={{ minHeight: '740px' }}
           >
             {/* GitHub Releases Real-time Live Update Notification */}
-            <GitHubUpdateBanner lang={lang} />
+            <GitHubUpdateBanner
+              lang={lang}
+              appRole={lockedNativeRole || (activeFolder === 'network' ? 'scheduler' : 'client')}
+            />
 
           {/* 1. App Window Title Bar */}
           <div className={`p-2.5 px-4 flex items-center justify-between border-b select-none ${currentThemeConfig.titleBar}`}>
@@ -2591,7 +2635,7 @@ Copyright (c) 2026 AhBiYout
               handleLangChange(lang === 'ko' ? 'en' : 'ko');
             }} className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}>{lang === 'en' ? 'Language(L)' : '한/영(L)'}</button>
             
-            <button onClick={() => triggerNotification(lang === 'en' ? `Power Auto Shutdown Controller v${APP_VERSION}\nAuthor: AhBiYout\nCompany: cisnet.co.kr\nGoogle Blog: https://ahbiyoutvibe.blogspot.com/` : `전원 자동 오프 제어기 v${APP_VERSION}\n제작자: AhBiYout\n회사: cisnet.co.kr\n구글 블로그: https://ahbiyoutvibe.blogspot.com/`, 'info')} className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}>{lang === 'en' ? 'Help(H)' : '도움말(H)'}</button>
+            <button onClick={() => triggerNotification(lang === 'en' ? `PowerController v${APP_VERSION}\nDeveloper: ${DEVELOPER_NAME}\nCopyright: ${COPYRIGHT_OWNER}\nGitHub: ${GITHUB_PROFILE_URL}\nGoogle Blog: ${OFFICIAL_BLOG_URL}\nAffiliation: ${COMPANY_URL}\nCompany: ${COMPANY_NAME_EN} (${COMPANY_NAME_KO})` : `PowerController v${APP_VERSION}\n[제작자 및 공식 채널 안내]\n개발자: ${DEVELOPER_NAME}\n저작권: ${COPYRIGHT_OWNER}\nGitHub 저장소: ${GITHUB_PROFILE_URL}\n공식 구글 블로그: ${OFFICIAL_BLOG_URL}\n소속: ${COMPANY_URL}\n소속회사: ${COMPANY_NAME_KO}`, 'info')} className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}>{lang === 'en' ? 'Help(H)' : '도움말(H)'}</button>
           </div>
 
           {/* 3. Tab Navigation Header Bar */}
@@ -3242,33 +3286,46 @@ Copyright (c) 2026 AhBiYout
                  </div>
 
                 {/* Author Info */}
-                <div className={`text-center text-[13.5px] font-mono select-none ${isLight ? (theme === 'white' ? 'text-slate-800' : 'text-[#3d3222]') : 'text-gray-300'}`}>
+                <div className={`text-center text-[13px] font-mono select-none ${isLight ? (theme === 'white' ? 'text-slate-800' : 'text-[#3d3222]') : 'text-gray-300'}`}>
                   <div className="flex flex-col items-center gap-1 mt-1">
-                    <div className="flex items-center justify-center gap-2 flex-wrap text-[13.5px]">
-                      <span>{lang === 'en' ? 'Developer: AhBiYout' : '개발자: AhBiYout'}</span>
+                    <div className="flex items-center justify-center gap-2 flex-wrap">
+                      <span>{lang === 'en' ? `Developer: ${DEVELOPER_NAME}` : `개발자: ${DEVELOPER_NAME}`}</span>
                       <span>|</span>
+                      <span>{lang === 'en' ? `Copyright: ${COPYRIGHT_OWNER}` : `저작권: ${COPYRIGHT_OWNER}`}</span>
+                      <span>|</span>
+                      <span>{lang === 'en' ? `Company: ${COMPANY_NAME_EN}` : `소속회사: ${COMPANY_NAME_KO}`}</span>
+                      <span>|</span>
+                      <span className={`${isLight ? 'text-blue-800' : 'text-blue-400'} font-semibold`}>v{APP_VERSION}</span>
+                    </div>
+                    <div className="flex items-center justify-center gap-3 flex-wrap text-[12.5px]">
                       <span>
-                        {lang === 'en' ? 'Organization: ' : '소 속: '}
+                        {lang === 'en' ? 'Affiliation: ' : '소속: '}
                         <a
-                          href="http://www.cisnet.co.kr/"
+                          href={COMPANY_URL}
                           target="_blank"
                           rel="noopener noreferrer"
                           className={`${isLight ? 'text-blue-700 hover:underline font-bold' : 'text-blue-400 hover:underline'} cursor-pointer`}
                         >
-                          http://www.cisnet.co.kr/
+                          {COMPANY_URL}
                         </a>
                       </span>
                       <span>|</span>
-                      <span className={`${isLight ? 'text-blue-800' : 'text-blue-400'} font-semibold`}>v{APP_VERSION}</span>
-                    </div>
-                    <div className="flex items-center justify-center gap-2 flex-wrap text-[13.5px]">
                       <a
-                        href="https://ahbiyoutvibe.blogspot.com/"
+                        href={GITHUB_PROFILE_URL}
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`${isLight ? 'text-blue-700 hover:underline font-bold' : 'text-blue-400 hover:underline'} cursor-pointer`}
                       >
-                        {lang === 'en' ? 'Google Blog: https://ahbiyoutvibe.blogspot.com/' : '구글블로그: https://ahbiyoutvibe.blogspot.com/'}
+                        {lang === 'en' ? `GitHub: ${GITHUB_PROFILE_URL}` : `GitHub 저장소: ${GITHUB_PROFILE_URL}`}
+                      </a>
+                      <span>|</span>
+                      <a
+                        href={OFFICIAL_BLOG_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`${isLight ? 'text-blue-700 hover:underline font-bold' : 'text-blue-400 hover:underline'} cursor-pointer`}
+                      >
+                        {lang === 'en' ? `Official Blog: ${OFFICIAL_BLOG_URL}` : `공식 구글 블로그: ${OFFICIAL_BLOG_URL}`}
                       </a>
                     </div>
                     <button
@@ -3279,7 +3336,7 @@ Copyright (c) 2026 AhBiYout
                       }}
                       className={`${isLight ? (theme === 'white' ? 'text-slate-700 hover:text-blue-700' : 'text-[#5c4d38] hover:text-blue-700') : 'text-gray-300 hover:text-blue-400'} underline cursor-pointer font-semibold`}
                     >
-                      {lang === 'en' ? '📄 View License & Terms Agreement Notice' : '📄 라이선스 및 약관 동의 고지서'}
+                      {lang === 'en' ? 'View License & Terms Agreement Notice (EULA)' : '라이선스 및 약관 동의 고지서 (EULA)'}
                     </button>
                   </div>
                 </div>
