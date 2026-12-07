@@ -78,16 +78,18 @@ import AdvancedScheduler from './components/AdvancedScheduler';
 import CompactWidget, { CompactWidgetDesign } from './components/CompactWidget';
 import StartupTodayTasksModal from './components/StartupTodayTasksModal';
 import DesktopAppView, { DesktopWindowType } from './components/DesktopAppView';
-import { LabNetworkFleetPanel, generate50LabPreset } from './components/LabNetworkFleetPanel';
+import { LabNetworkFleetPanel } from './components/LabNetworkFleetPanel';
 import { GitHubUpdateBanner } from './components/GitHubUpdateBanner';
 import BatteryHistoryChart from './components/BatteryHistoryChart';
 import { CommercialLicenseModal } from './components/CommercialLicenseModal';
 import {
   createTrialLicense,
   getOrCreateDeviceHwid,
+  getSavedLicenseKey,
+  issueDemoLicenseKeyRemote,
   loadSavedLicense,
   saveLicenseKey,
-  validateLicenseKey,
+  verifyLicenseKeyRemote,
 } from './utils/licenseV3';
 import { buildEnvelopeV3, ReplayGuardV3 } from './utils/protocolV3';
 import {
@@ -184,9 +186,16 @@ export default function App() {
   const [isDesktopLocked, setIsDesktopLocked] = useState<boolean>(false);
   const lastUserActivityRef = useRef<number>(Date.now());
 
-  // Theme & Window properties
+  // Theme & Window properties (Initial startup defaults cleanly to Cozy Beige)
+  const [webLogoFailed, setWebLogoFailed] = useState<boolean>(false);
   const [theme, setTheme] = useState<ThemeType>(() => {
     try {
+      const v3DefaultApplied = localStorage.getItem('power_theme_v3_default_applied');
+      if (!v3DefaultApplied) {
+        localStorage.setItem('power_theme', 'beige');
+        localStorage.setItem('power_theme_v3_default_applied', '1');
+        return 'beige';
+      }
       const saved = localStorage.getItem('power_theme') as ThemeType;
       return (saved && ['dark', 'gray', 'white', 'beige'].includes(saved)) ? saved : 'beige';
     } catch {
@@ -238,8 +247,8 @@ export default function App() {
       setSoundVolume(0);
       triggerNotification(
         lang === 'en'
-          ? '🔇 All sounds muted (Volume set to 0%)'
-          : '🔇 모든 효과음 및 알림이 음소거되었습니다 (볼륨 0%).',
+          ? 'All sounds muted (Volume set to 0%)'
+          : '모든 효과음 및 알림이 음소거되었습니다 (볼륨 0%).',
         'info'
       );
     } else {
@@ -248,8 +257,8 @@ export default function App() {
       setSoundVolume(restoreVol);
       triggerNotification(
         lang === 'en'
-          ? `🔊 Sound restored to ${restoreVol}%`
-          : `🔊 사운드 볼륨이 ${restoreVol}%로 원복되었습니다.`,
+          ? `Sound restored to ${restoreVol}%`
+          : `사운드 볼륨이 ${restoreVol}%로 원복되었습니다.`,
         'success'
       );
     }
@@ -475,8 +484,8 @@ export default function App() {
   const [desktopActiveWindow, setDesktopActiveWindow] = useState<DesktopWindowType>(() =>
     detectNativeAppRole() === 'scheduler' ? 'network' : 'main'
   );
-  const [labDevices, setLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
-  const [selectedLabIps, setSelectedLabIps] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
+  const [labDevices, setLabDevices] = useState<LabDevice[]>([]);
+  const [selectedLabIps, setSelectedLabIps] = useState<string[]>([]);
 
   // Unified Remote Network Security & Console State (shared across Main Controller, Network Scheduler, DeviceController)
   const [networkReceiveEnabled, setNetworkReceiveEnabled] = useState<boolean>(() => {
@@ -489,27 +498,63 @@ export default function App() {
   });
   const [hostAuthToken, setHostAuthToken] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem('power_host_auth_token');
-      return saved !== null ? saved : 'CisnetMasterToken2026';
+      return localStorage.getItem('power_host_auth_token') ?? '';
     } catch {
-      return 'CisnetMasterToken2026';
+      return '';
     }
   });
   const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem('power_scheduler_auth_token');
-      return saved !== null ? saved : 'CisnetMasterToken2026';
+      return localStorage.getItem('power_scheduler_auth_token') ?? '';
     } catch {
-      return 'CisnetMasterToken2026';
+      return '';
     }
   });
-  const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('PowerRescue#2026!Admin');
+  const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('');
   const [deviceHwid, setDeviceHwid] = useState<string>(() => getOrCreateDeviceHwid());
   const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicense(getOrCreateDeviceHwid()));
   const [isCommercialLicenseOpen, setIsCommercialLicenseOpen] = useState<boolean>(false);
   const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(60, 120, 8192));
   const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
   const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
+
+  useEffect(() => {
+    if (isCppWebView2Runtime()) return;
+    let cancelled = false;
+    (async () => {
+      const savedKey = getSavedLicenseKey();
+      if (savedKey) {
+        const verified = await verifyLicenseKeyRemote(savedKey, deviceHwid);
+        if (!cancelled && verified.valid) {
+          setLicenseInfo(verified);
+        }
+      }
+      try {
+        const secRes = await fetch('/api/fleet/security');
+        if (secRes.ok) {
+          const secData = (await secRes.json()) as {
+            ok?: boolean;
+            siteSecret?: string;
+            replayStats?: ReplayGuardStats;
+          };
+          if (!cancelled && secData.ok) {
+            if (secData.siteSecret && !hostAuthToken) {
+              setHostAuthToken(secData.siteSecret);
+            }
+            if (secData.siteSecret && !schedulerAuthToken) {
+              setSchedulerAuthToken(secData.siteSecret);
+            }
+            if (secData.replayStats) {
+              setReplayStats(secData.replayStats);
+            }
+          }
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceHwid]);
 
   useEffect(() => {
     if (!isCppWebView2Runtime()) return;
@@ -658,8 +703,17 @@ export default function App() {
     try {
       localStorage.setItem('power_host_auth_token', token);
     } catch {}
-    if (isCppWebView2Runtime() && token.trim()) {
-      postCppHostRpc('set_site_secret', { site_secret: token.trim() });
+    const trimmed = token.trim();
+    if (trimmed.length >= 8) {
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('set_site_secret', { site_secret: trimmed });
+      } else {
+        void fetch('/api/fleet/security', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ siteSecret: trimmed }),
+        }).catch(() => undefined);
+      }
     }
   };
 
@@ -668,8 +722,17 @@ export default function App() {
     try {
       localStorage.setItem('power_scheduler_auth_token', token);
     } catch {}
-    if (isCppWebView2Runtime() && token.trim()) {
-      postCppHostRpc('set_site_secret', { site_secret: token.trim() });
+    const trimmed = token.trim();
+    if (trimmed.length >= 8) {
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('set_site_secret', { site_secret: trimmed });
+      } else {
+        void fetch('/api/fleet/security', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ siteSecret: trimmed }),
+        }).catch(() => undefined);
+      }
     }
   };
 
@@ -678,25 +741,31 @@ export default function App() {
     setReplayStats(replayGuardRef.current.getStats());
   };
 
-  const handleActivateCommercialLicense = (rawKey: string): { ok: boolean; message: string } => {
-    const res = validateLicenseKey(rawKey, deviceHwid);
+  const handleActivateCommercialLicense = async (
+    rawKey: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await verifyLicenseKeyRemote(rawKey, deviceHwid);
     if (!res.valid) {
-      addLog(`🔒 [License v3.0] ${res.statusMessage}`);
+      addLog(`[License v3.0] ${res.statusMessage}`);
       return { ok: false, message: res.statusMessage };
     }
     setLicenseInfo(res);
     saveLicenseKey(res.licenseKey);
-    if (isCppWebView2Runtime()) {
-      postCppHostRpc('activate_license', { license_key: res.licenseKey });
-    }
-    addLog(`🔑 [License v3.0] ${res.statusMessage}`);
+    addLog(`[License v3.0] ${res.statusMessage}`);
     triggerNotification(
       lang === 'en'
-        ? `🔑 Activated ${res.tier} License (${res.maxSeats === 0 ? 'Unlimited' : res.maxSeats} seats)`
-        : `🔑 ${res.tier} 상용 라이선스 인증 완료 (${res.maxSeats === 0 ? '무제한' : `${res.maxSeats}대`})`,
+        ? `Activated ${res.tier} License (${res.maxSeats === 0 ? 'Unlimited' : res.maxSeats} seats)`
+        : `${res.tier} 상용 라이선스 인증 완료 (${res.maxSeats === 0 ? '무제한' : `${res.maxSeats}대`})`,
       'success'
     );
     return { ok: true, message: res.statusMessage };
+  };
+
+  const handleIssueDemoLicenseKey = async (
+    tier: LicenseInfo['tier']
+  ): Promise<{ ok: boolean; key?: string; message: string }> => {
+    const res = await issueDemoLicenseKeyRemote(tier, deviceHwid);
+    return { ok: res.ok, key: res.licenseKey, message: res.message };
   };
 
   const handleResetToTrialLicense = () => {
@@ -706,11 +775,11 @@ export default function App() {
     if (isCppWebView2Runtime()) {
       postCppHostRpc('reset_to_trial');
     }
-    addLog('🔑 [License v3.0] Reset to Commercial Trial Edition (5 seats).');
+    addLog('[License v3.0] Reset to Commercial Trial Edition (5 seats).');
   };
 
   const handleReplayGuardTest = (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => {
-    const secret = hostAuthToken || 'CisnetMasterToken2026';
+    const secret = hostAuthToken.trim();
     const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
 
     if (isCppWebView2Runtime()) {
@@ -723,6 +792,16 @@ export default function App() {
           );
         }
       });
+    }
+
+    if (!secret) {
+      triggerNotification(
+        lang === 'en'
+          ? 'Configure a site secret (at least 8 chars) before running replay tests.'
+          : '리플레이 보안 테스트 전에 8자 이상의 현장 보안 키를 먼저 입력하세요.',
+        'error'
+      );
+      return;
     }
 
     if (scenario === 'replay') {
@@ -745,7 +824,7 @@ export default function App() {
       });
       appendRemoteControlLog(`[${ts}] [ReplayGuard v3.0] ${second.errorMessage}`);
       triggerNotification(
-        lang === 'en' ? '🛡️ Replay attack packet blocked as expected.' : '🛡️ 중복 Nonce 리플레이 공격 패킷이 정상 차단되었습니다.',
+        lang === 'en' ? 'Replay attack packet blocked as expected.' : '중복 Nonce 리플레이 공격 패킷이 정상 차단되었습니다.',
         'success'
       );
       return;
@@ -764,7 +843,7 @@ export default function App() {
       });
       appendRemoteControlLog(`[${ts}] [Protocol v3.0] ${res.errorMessage}`);
       triggerNotification(
-        lang === 'en' ? '⛔ Legacy v2.9.2 packet rejected strictly.' : '⛔ 구버전 v2.9.2 다운그레이드 패킷이 엄격 거부되었습니다.',
+        lang === 'en' ? 'Legacy v2.9.2 packet rejected strictly.' : '구버전 v2.9.2 다운그레이드 패킷이 엄격 거부되었습니다.',
         'success'
       );
       return;
@@ -782,7 +861,7 @@ export default function App() {
     });
     appendRemoteControlLog(`[${ts}] [HMAC-SHA256] ${resTamper.errorMessage}`);
     triggerNotification(
-      lang === 'en' ? '🔐 Tampered HMAC packet rejected.' : '🔐 위변조된 HMAC 서명 패킷이 즉시 차단되었습니다.',
+      lang === 'en' ? 'Tampered HMAC packet rejected.' : '위변조된 HMAC 서명 패킷이 즉시 차단되었습니다.',
       'success'
     );
   };
@@ -794,13 +873,18 @@ export default function App() {
       const msg = lang === 'en'
         ? 'Host TCP 9988 receiver is disabled (locked)'
         : '호스트 TCP 9988 원격 수신이 비활성화되어 거부됨';
-      addLog(`🚫 [TCP 9988] ${msg}`);
+      addLog(`[TCP 9988] ${msg}`);
       return { ok: false, message: msg };
     }
 
     // Strict Commercial v3.0 HMAC + Anti-Replay Verification when envelope is provided
     if (command.envelope) {
-      const secret = hostAuthToken || 'CisnetMasterToken2026';
+      const secret = hostAuthToken.trim();
+      if (!secret) {
+        const msg = lang === 'en' ? 'Host site secret is not configured' : '호스트 보안 키가 설정되지 않았습니다';
+        addLog(`[v3.0 ReplayGuard] ${msg}`);
+        return { ok: false, message: msg };
+      }
       const vr = replayGuardRef.current.verifyAndUnseal(command.envelope, secret);
       recordSecurityAuditEvent({
         id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
@@ -810,19 +894,19 @@ export default function App() {
         detail: vr.ok ? `proto_ver=3.0 HMAC verified (${command.cmd || command.kind})` : vr.errorMessage,
       });
       if (!vr.ok) {
-        addLog(`🔒 [v3.0 ReplayGuard] ${vr.errorMessage}`);
+        addLog(`[v3.0 ReplayGuard] ${vr.errorMessage}`);
         return { ok: false, message: vr.errorMessage };
       }
     } else if (command.kind !== 'poll') {
       const tokenMatches =
         !hostAuthToken ||
         command.authToken === hostAuthToken ||
-        (command.masterKey && command.masterKey === masterRecoveryKey);
+        (Boolean(masterRecoveryKey) && command.masterKey === masterRecoveryKey);
       if (!tokenMatches) {
         const msg = lang === 'en'
           ? 'HMAC / Auth token mismatch rejected by Host PC'
           : '보안 인증 토큰 불일치로 호스트 PC에서 거부됨';
-        addLog(`🔒 [TCP 9988] ${msg}`);
+        addLog(`[TCP 9988] ${msg}`);
         return { ok: false, message: msg };
       }
     }
@@ -842,7 +926,7 @@ export default function App() {
       const msg = lang === 'en'
         ? `Remote profile synced (+${added} rules merged on Host PC)`
         : `원격 스케줄 프로필 수신 (+${added}개 규칙 호스트 PC 반영)`;
-      addLog(`📡 [TCP 9988] ${msg}`);
+      addLog(`[TCP 9988] ${msg}`);
       return { ok: true, message: msg };
     }
 
@@ -851,7 +935,7 @@ export default function App() {
       const msg = lang === 'en'
         ? 'Remote rules cleared on Host PC'
         : '호스트 PC 원격 스케줄 규칙 초기화 완료';
-      addLog(`🧹 [TCP 9988] ${msg}`);
+      addLog(`[TCP 9988] ${msg}`);
       return { ok: true, message: msg };
     }
 
@@ -874,7 +958,7 @@ export default function App() {
       setIsDesktopLocked(true);
       if (soundEnabled) soundEngine.play(soundTheme, 'warningTick');
       const msg = lang === 'en' ? 'Remote session lock executed on Host PC' : '호스트 PC 원격 화면 잠금 실행됨';
-      addLog(`🔒 [TCP 9988] ${msg}`);
+      addLog(`[TCP 9988] ${msg}`);
       return { ok: true, message: msg };
     }
 
@@ -882,7 +966,7 @@ export default function App() {
     if (mappedMode === 'alarm') {
       if (soundEnabled) soundEngine.play(soundTheme, 'timerAlarm');
       const msg = lang === 'en' ? 'Remote emergency alarm sounded on Host PC' : '호스트 PC 원격 비상 알람 경보 울림';
-      addLog(`🚨 [TCP 9988] ${msg}`);
+      addLog(`[TCP 9988] ${msg}`);
       return { ok: true, message: msg };
     }
 
@@ -891,7 +975,7 @@ export default function App() {
     const msg = lang === 'en'
       ? `Remote command [${mappedMode}] ACK received by Host PC`
       : `호스트 PC 원격 명령 [${getPowerModeKorean(mappedMode)}] 수신 및 실행 ACK`;
-    addLog(`📡 [TCP 9988] ${msg}`);
+    addLog(`[TCP 9988] ${msg}`);
     return { ok: true, message: msg };
   };
 
@@ -1254,9 +1338,9 @@ export default function App() {
     pauseTimerBtn: lang === 'ko' ? '일시 정지' : 'Pause',
     resumeTimerBtn: lang === 'ko' ? '다시 시작' : 'Resume',
     resetTimerBtn: lang === 'ko' ? '로그 세션 리셋 익스펜드' : 'Reset Timer Session',
-    systemErrorPrefix: lang === 'ko' ? '⚠️ 경고: 대기 시간은 최소 1초 이상이어야 시작 가능합니다.' : '⚠️ Warning: Remaining duration must be at least 1 second to start.',
+    systemErrorPrefix: lang === 'ko' ? '경고: 대기 시간은 최소 1초 이상이어야 시작 가능합니다.' : 'Warning: Remaining duration must be at least 1 second to start.',
     logsNoticeSaved: lang === 'ko' ? '시스템 로그를 텍스트 파일(.txt)로 다운로드 완료했습니다.' : 'Successfully downloaded system logs to text file (.txt).',
-    logsNoticeNoLogs: lang === 'ko' ? '⚠️ 다운로드할 로그가 없습니다.' : '⚠️ No logs to download.',
+    logsNoticeNoLogs: lang === 'ko' ? '다운로드할 로그가 없습니다.' : 'No logs to download.',
     logsTabTitleFile: lang === 'ko' ? '파일(F)' : 'File(F)',
     logsTabTitleEdit: lang === 'ko' ? '편집(E)' : 'Edit(E)',
     logsTabTitleFormat: lang === 'ko' ? '서식(O)' : 'Format(O)',
@@ -1277,7 +1361,7 @@ export default function App() {
     } else if (newTheme === 'white') {
       document.body.style.backgroundColor = '#f8fafc';
     } else if (newTheme === 'beige') {
-      document.body.style.backgroundColor = '#f5f0e6';
+      document.body.style.backgroundColor = '#eee6d8';
     }
   };
 
@@ -1308,9 +1392,20 @@ export default function App() {
   useEffect(() => {
     addLog(lang === 'en' ? 'System Sleep & Power Control Explorer fully loaded.' : '시스템 수면 전원 제어 탐색기 로드 완료.');
     addLog((lang === 'en' ? 'Current Time: ' : '현재 시간: ') + new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR'));
-    
-    const saved = localStorage.getItem('power_theme') as ThemeType;
-    const initialTheme = (saved && ['dark', 'gray', 'white', 'beige'].includes(saved)) ? saved : 'beige';
+
+    let initialTheme: ThemeType = 'beige';
+    try {
+      const v3DefaultApplied = localStorage.getItem('power_theme_v3_default_applied');
+      if (!v3DefaultApplied) {
+        localStorage.setItem('power_theme', 'beige');
+        localStorage.setItem('power_theme_v3_default_applied', '1');
+      } else {
+        const saved = localStorage.getItem('power_theme') as ThemeType;
+        if (saved && ['dark', 'gray', 'white', 'beige'].includes(saved)) {
+          initialTheme = saved;
+        }
+      }
+    } catch {}
     setTheme(initialTheme);
     applyThemeStyles(initialTheme);
   }, []);
@@ -1331,8 +1426,8 @@ export default function App() {
         }
         const hourStr = curHour.toString().padStart(2, '0') + ':00';
         const msg = lang === 'en'
-          ? `🔔 [Hourly Chime] It is now ${hourStr}`
-          : `🔔 [정각 알림] 현재 시각: ${hourStr} 입니다.`;
+          ? `[Hourly Chime] It is now ${hourStr}`
+          : `[정각 알림] 현재 시각: ${hourStr} 입니다.`;
         addLog(msg);
         triggerNotification(msg, 'info');
       }
@@ -1532,8 +1627,8 @@ export default function App() {
           soundEngine.play(soundTheme, 'warningTick');
         }
         const warnMsg = lang === 'en'
-          ? `⚠️ [Battery Warning] Battery is critically low (${battery.level}%) during active timer! Connect AC power.`
-          : `⚠️ [배터리 경고] 타이머 실행 중 배터리가 15% 이하(${battery.level}%)입니다! 충전기를 연결해 주세요.`;
+          ? `[Battery Warning] Battery is critically low (${battery.level}%) during active timer! Connect AC power.`
+          : `[배터리 경고] 타이머 실행 중 배터리가 15% 이하(${battery.level}%)입니다! 충전기를 연결해 주세요.`;
         addLog(warnMsg);
       }
     } else {
@@ -1541,8 +1636,8 @@ export default function App() {
       if (lowBatteryToast) {
         if (battery?.charging) {
           const resolvedMsg = lang === 'en'
-            ? `⚡ [AC Power Connected] Battery is now charging (${battery.level}%). Scheduled timer is safe.`
-            : `⚡ [전원 어댑터 연결됨] 배터리 충전이 시작되었습니다 (${battery.level}%). 전원 타이머가 안전하게 유지됩니다.`;
+            ? `[AC Power Connected] Battery is now charging (${battery.level}%). Scheduled timer is safe.`
+            : `[전원 어댑터 연결됨] 배터리 충전이 시작되었습니다 (${battery.level}%). 전원 타이머가 안전하게 유지됩니다.`;
           addLog(resolvedMsg);
           triggerNotification(resolvedMsg, 'success');
         }
@@ -1575,9 +1670,9 @@ export default function App() {
           soundEngine.play(soundTheme, 'warningTick');
         }
         if (lang === 'en') {
-          addLog(`🔒 [Auto-Lock] Desktop session automatically locked due to system idle (${idleLockMinutes}m) while timer is running.`);
+          addLog(`[Auto-Lock] Desktop session automatically locked due to system idle (${idleLockMinutes}m) while timer is running.`);
         } else {
-          addLog(`🔒 [자동 화면 잠금] 타이머 가동 중 유휴 상태(${idleLockMinutes}분)가 감지되어 데스크톱 세션을 안전하게 잠갔습니다.`);
+          addLog(`[자동 화면 잠금] 타이머 가동 중 유휴 상태(${idleLockMinutes}분)가 감지되어 데스크톱 세션을 안전하게 잠갔습니다.`);
         }
       }
     }, 1000);
@@ -1603,9 +1698,9 @@ export default function App() {
           soundEngine.play(soundTheme, 'actionSuccess');
         }
         if (lang === 'en') {
-          addLog('🔓 [Session Unlocked] Desktop session unlocked via keyboard.');
+          addLog('[Session Unlocked] Desktop session unlocked via keyboard.');
         } else {
-          addLog('🔓 [세션 잠금 해제] 키보드 입력으로 화면 잠금이 정상 해제되었습니다.');
+          addLog('[세션 잠금 해제] 키보드 입력으로 화면 잠금이 정상 해제되었습니다.');
         }
       }
     };
@@ -1707,9 +1802,9 @@ export default function App() {
   const handleTriggerRule = (mode: PowerMode, label: string, forceCloseApps: boolean, warningNotification: boolean) => {
     setPowerMode(mode);
     if (lang === 'en') {
-      addLog(`📢 [Scheduler Offline Trigger] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
+      addLog(`[Scheduler Offline Trigger] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
     } else {
-      addLog(`📢 [스케줄 오프라인 트리거] "${label}" 자동화 예약이 격발되었습니다. (모드: ${getPowerModeKorean(mode)})`);
+      addLog(`[스케줄 오프라인 트리거] "${label}" 자동화 예약이 격발되었습니다. (모드: ${getPowerModeKorean(mode)})`);
     }
     
     if (soundEnabled) {
@@ -1758,9 +1853,9 @@ export default function App() {
       } else if (warningTimes.includes(secondsRemaining)) {
         playAlertChime();
         if (lang === 'en') {
-          addLog(`🔔 [Warning] Scheduled action executes in ${formatKoreanTime(secondsRemaining)}!`);
+          addLog(`[Warning] Scheduled action executes in ${formatKoreanTime(secondsRemaining)}!`);
         } else {
-          addLog(`🔔 [사전 경고 알림] 예정 동작 실행 ${formatKoreanTime(secondsRemaining)} 전입니다!`);
+          addLog(`[사전 경고 알림] 예정 동작 실행 ${formatKoreanTime(secondsRemaining)} 전입니다!`);
         }
       }
     }
@@ -1932,9 +2027,9 @@ export default function App() {
       const total = (inputH * 3600) + (inputM * 60) + inputS;
       if (total <= 0) {
         if (lang === 'en') {
-          addLog('⚠️ Warning: Remaining duration must be at least 1 second to start.');
+          addLog('Warning: Remaining duration must be at least 1 second to start.');
         } else {
-          addLog('⚠️ 경고: 대기 시간은 최소 1초 이상이어야 시작 가능합니다.');
+          addLog('경고: 대기 시간은 최소 1초 이상이어야 시작 가능합니다.');
         }
         return;
       }
@@ -1949,9 +2044,9 @@ export default function App() {
     } else {
       if (inputH < 0 || inputH > 23 || inputM < 0 || inputM > 59) {
         if (lang === 'en') {
-          addLog('⚠️ Error: Please enter hours between 0-23 and minutes between 0-59.');
+          addLog('Error: Please enter hours between 0-23 and minutes between 0-59.');
         } else {
-          addLog('⚠️ 오류: 시는 0~23 사이, 분은 0~59 사이로 입력하여 주십시오.');
+          addLog('오류: 시는 0~23 사이, 분은 0~59 사이로 입력하여 주십시오.');
         }
         return;
       }
@@ -2023,9 +2118,9 @@ export default function App() {
   const handleDownloadLogs = () => {
     if (logs.length === 0) {
       if (lang === 'en') {
-        addLog('⚠️ No logs available for download.');
+        addLog('No logs available for download.');
       } else {
-        addLog('⚠️ 다운로드할 로그가 없습니다.');
+        addLog('다운로드할 로그가 없습니다.');
       }
       return;
     }
@@ -2233,10 +2328,11 @@ export default function App() {
           theme={theme}
           deviceHwid={deviceHwid}
           licenseInfo={licenseInfo}
-          siteSecret={hostAuthToken || 'CisnetMasterToken2026'}
+          siteSecret={hostAuthToken}
           replayStats={replayStats}
           securityEvents={securityAuditEvents}
           onActivateLicense={handleActivateCommercialLicense}
+          onIssueDemoKey={handleIssueDemoLicenseKey}
           onResetToTrial={handleResetToTrialLicense}
           onSiteSecretChange={next => {
             handleHostAuthTokenChange(next);
@@ -2263,7 +2359,7 @@ export default function App() {
               >
                 <div className="flex items-center justify-between pb-3 border-b border-gray-800">
                   <span className="text-sm font-bold flex items-center gap-1.5 text-white">
-                    📄 {licenseModalLang === 'en' ? 'License & Terms Agreement Notice' : '사용권 계약 및 오픈소스 라이선스 약관 고지'}
+                    {licenseModalLang === 'en' ? 'License & Terms Agreement Notice' : '사용권 계약 및 오픈소스 라이선스 약관 고지'}
                   </span>
                   <div className="flex items-center gap-2">
                     <div className="flex items-center bg-gray-800 rounded p-0.5 border border-gray-700 text-xs">
@@ -2271,13 +2367,13 @@ export default function App() {
                         onClick={() => setLicenseModalLang('ko')}
                         className={`px-2 py-0.5 rounded cursor-pointer ${licenseModalLang === 'ko' ? 'bg-blue-600 text-white font-bold' : 'text-gray-400 hover:text-white'}`}
                       >
-                        🇰🇷 한국어
+                        한국어 (KO)
                       </button>
                       <button
                         onClick={() => setLicenseModalLang('en')}
                         className={`px-2 py-0.5 rounded cursor-pointer ${licenseModalLang === 'en' ? 'bg-blue-600 text-white font-bold' : 'text-gray-400 hover:text-white'}`}
                       >
-                        🇺🇸 English
+                        English (EN)
                       </button>
                     </div>
                     <button
@@ -2424,7 +2520,7 @@ Copyright (c) 2026 AhBiYout
             className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Monitor className="w-3.5 h-3.5" />
-            <span>{lang === 'en' ? '🖥️ Desktop App View' : '🖥️ 데스크톱 앱 화면으로 전환'}</span>
+            <span>{lang === 'en' ? 'Desktop App View' : '데스크톱 앱 화면으로 전환'}</span>
           </button>
         </div>
       </div>
@@ -2535,12 +2631,20 @@ Copyright (c) 2026 AhBiYout
           {/* 1. App Window Title Bar */}
           <div className={`p-2.5 px-4 flex items-center justify-between border-b select-none ${currentThemeConfig.titleBar}`}>
             <div className="flex items-center gap-2.5">
-              <div className="relative w-6 h-6 rounded-lg overflow-hidden ring-1 ring-cyan-400/40 shadow-sm shadow-cyan-500/20 flex-shrink-0 bg-slate-950">
-                <img
-                  src="/PowerController.png"
-                  alt="App Icon"
-                  className="w-full h-full object-cover scale-105"
-                />
+              <div className="relative w-6 h-6 rounded-lg overflow-hidden ring-1 ring-blue-500/30 flex-shrink-0 bg-blue-600 flex items-center justify-center">
+                {!webLogoFailed ? (
+                  <img
+                    src="./PowerController.png"
+                    alt="App Icon"
+                    onError={() => setWebLogoFailed(true)}
+                    onLoad={(e) => {
+                      if (e.currentTarget.naturalWidth === 0) setWebLogoFailed(true);
+                    }}
+                    className="w-full h-full object-cover scale-105"
+                  />
+                ) : (
+                  <Power className="w-3.5 h-3.5 text-white" />
+                )}
               </div>
               <span className="text-[13.5px] font-bold tracking-tight">
                 {lang === 'en' ? 'Power Control Center' : '전원 종료/재시작 타이머'}
@@ -2652,7 +2756,7 @@ Copyright (c) 2026 AhBiYout
                   : 'bg-black/20 hover:bg-white/5 text-gray-200'
               }`}
             >
-              ⏱ {lang === 'en' ? 'Control' : '간편 제어'}
+              {lang === 'en' ? 'Control' : '간편 제어'}
             </button>
             <button
               onClick={() => setActiveFolder('scheduler')}
@@ -2666,7 +2770,7 @@ Copyright (c) 2026 AhBiYout
                   : 'bg-black/20 hover:bg-white/5 text-gray-200'
               }`}
             >
-              📅 {lang === 'en' ? 'Scheduler' : '스케줄러'}
+              {lang === 'en' ? 'Scheduler' : '스케줄러'}
             </button>
             <button
               onClick={() => setActiveFolder('network')}
@@ -2680,7 +2784,7 @@ Copyright (c) 2026 AhBiYout
                   : 'bg-black/20 hover:bg-white/5 text-gray-200'
               }`}
             >
-              🌐 {lang === 'en' ? 'Lab Fleet 50' : '50대 관제'}
+              {lang === 'en' ? 'Lab Fleet 50' : '50대 관제'}
             </button>
             <button
               onClick={() => setActiveFolder('logs')}
@@ -2694,7 +2798,7 @@ Copyright (c) 2026 AhBiYout
                   : 'bg-black/20 hover:bg-white/5 text-gray-200'
               }`}
             >
-              📋 {lang === 'en' ? 'Logs' : '동작 기록'}
+              {lang === 'en' ? 'Logs' : '동작 기록'}
             </button>
           </div>
 
@@ -2707,15 +2811,15 @@ Copyright (c) 2026 AhBiYout
                   <div className="flex items-center justify-between text-xs font-bold px-0.5">
                     <div className="flex items-center gap-1.5">
                       <span className={currentThemeConfig.subtext}>
-                        ⚡ {lang === 'en' ? 'Power Action:' : '전원 동작 모드:'}
+                        {lang === 'en' ? 'Power Action:' : '전원 동작 모드:'}
                       </span>
                       <span className="font-extrabold text-blue-500 dark:text-blue-400">
-                        {powerMode === 'shutdown' && (lang === 'en' ? '🛑 Shutdown' : '🛑 시스템 종료')}
-                        {powerMode === 'restart' && (lang === 'en' ? '🔄 Restart' : '🔄 다시 시작')}
-                        {powerMode === 'sleep' && (lang === 'en' ? '🌙 Sleep' : '🌙 절전 모드')}
-                        {powerMode === 'screenoff' && (lang === 'en' ? '📺 Screen Off' : '📺 화면 끄기')}
-                        {powerMode === 'logout' && (lang === 'en' ? '🚪 Sign Out' : '🚪 로그아웃')}
-                        {powerMode === 'alarm' && (lang === 'en' ? '🔔 Alarm Only' : '🔔 알람 알림')}
+                        {powerMode === 'shutdown' && (lang === 'en' ? 'Shutdown' : '시스템 종료')}
+                        {powerMode === 'restart' && (lang === 'en' ? 'Restart' : '다시 시작')}
+                        {powerMode === 'sleep' && (lang === 'en' ? 'Sleep' : '절전 모드')}
+                        {powerMode === 'screenoff' && (lang === 'en' ? 'Screen Off' : '화면 끄기')}
+                        {powerMode === 'logout' && (lang === 'en' ? 'Sign Out' : '로그아웃')}
+                        {powerMode === 'alarm' && (lang === 'en' ? 'Alarm Only' : '알람 알림')}
                       </span>
                     </div>
                     <button
@@ -2730,8 +2834,8 @@ Copyright (c) 2026 AhBiYout
                       title={powerModeDisplayMode === 'dropdown' ? (lang === 'en' ? 'Expand all buttons' : '모든 버튼 그리드로 펼치기') : (lang === 'en' ? 'Collapse into clean dropdown' : '드롭다운으로 깔끔히 접기')}
                     >
                       {powerModeDisplayMode === 'dropdown'
-                        ? (lang === 'en' ? '🔲 Grid View' : '🔲 버튼 펼치기')
-                        : (lang === 'en' ? '📋 Dropdown View' : '📋 풀다운 깔끔 접기')}
+                        ? (lang === 'en' ? 'Grid View' : '버튼 펼치기')
+                        : (lang === 'en' ? 'Dropdown View' : '풀다운 깔끔 접기')}
                     </button>
                   </div>
 
@@ -2748,20 +2852,20 @@ Copyright (c) 2026 AhBiYout
                             : 'bg-black/20 dark:bg-white/5 border-gray-500/20 text-gray-100 hover:border-blue-500/50'
                         }`}
                       >
-                        <option value="shutdown" className="bg-gray-900 text-gray-100">🛑 1. {lang === 'en' ? 'Shutdown - Fully close apps & power off PC' : '시스템 종료 (Shutdown) - 모든 앱을 닫고 PC 전원을 완전히 끕니다'}</option>
-                        <option value="restart" className="bg-gray-900 text-gray-100">🔄 2. {lang === 'en' ? 'Restart - Safely reboot system OS' : '다시 시작 (Restart) - 운영체제를 안전하게 재부팅합니다'}</option>
-                        <option value="sleep" className="bg-gray-900 text-gray-100">🌙 3. {lang === 'en' ? 'Sleep - Preserve memory into low-power standby' : '절전 모드 (Sleep) - 작업 상태를 RAM에 유지하고 저전력 대기로 전환'}</option>
-                        <option value="screenoff" className="bg-gray-900 text-gray-100">📺 4. {lang === 'en' ? 'Screen Off - Turn display off while keeping tasks' : '화면 끄기 (Screen Off) - 백그라운드 유지 상태에서 모니터만 절전'}</option>
-                        <option value="logout" className="bg-gray-900 text-gray-100">🚪 5. {lang === 'en' ? 'Sign Out - Close user session safely' : '로그아웃 (Sign Out) - 현재 계정 세션을 안전하게 종료합니다'}</option>
-                        <option value="alarm" className="bg-gray-900 text-gray-100">🔔 6. {lang === 'en' ? 'Alarm Only - Trigger alarm sound & alert without power off' : '알람 알림 (Alarm Only) - 전원 차단 없이 알림음과 팝업만 발생'}</option>
+                        <option value="shutdown" className="bg-gray-900 text-gray-100">1. {lang === 'en' ? 'Shutdown - Fully close apps & power off PC' : '시스템 종료 (Shutdown) - 모든 앱을 닫고 PC 전원을 완전히 끕니다'}</option>
+                        <option value="restart" className="bg-gray-900 text-gray-100">2. {lang === 'en' ? 'Restart - Safely reboot system OS' : '다시 시작 (Restart) - 운영체제를 안전하게 재부팅합니다'}</option>
+                        <option value="sleep" className="bg-gray-900 text-gray-100">3. {lang === 'en' ? 'Sleep - Preserve memory into low-power standby' : '절전 모드 (Sleep) - 작업 상태를 RAM에 유지하고 저전력 대기로 전환'}</option>
+                        <option value="screenoff" className="bg-gray-900 text-gray-100">4. {lang === 'en' ? 'Screen Off - Turn display off while keeping tasks' : '화면 끄기 (Screen Off) - 백그라운드 유지 상태에서 모니터만 절전'}</option>
+                        <option value="logout" className="bg-gray-900 text-gray-100">5. {lang === 'en' ? 'Sign Out - Close user session safely' : '로그아웃 (Sign Out) - 현재 계정 세션을 안전하게 종료합니다'}</option>
+                        <option value="alarm" className="bg-gray-900 text-gray-100">6. {lang === 'en' ? 'Alarm Only - Trigger alarm sound & alert without power off' : '알람 알림 (Alarm Only) - 전원 차단 없이 알림음과 팝업만 발생'}</option>
                       </select>
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm pointer-events-none">
-                        {powerMode === 'shutdown' && '🛑'}
-                        {powerMode === 'restart' && '🔄'}
-                        {powerMode === 'sleep' && '🌙'}
-                        {powerMode === 'screenoff' && '📺'}
-                        {powerMode === 'logout' && '🚪'}
-                        {powerMode === 'alarm' && '🔔'}
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-blue-500">
+                        {powerMode === 'shutdown' && <Power className="w-4 h-4" />}
+                        {powerMode === 'restart' && <RotateCw className="w-4 h-4" />}
+                        {powerMode === 'sleep' && <Moon className="w-4 h-4" />}
+                        {powerMode === 'screenoff' && <Monitor className="w-4 h-4" />}
+                        {powerMode === 'logout' && <LogOut className="w-4 h-4" />}
+                        {powerMode === 'alarm' && <Volume2 className="w-4 h-4" />}
                       </span>
                       <ChevronDown className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
@@ -2859,7 +2963,7 @@ Copyright (c) 2026 AhBiYout
                         : currentThemeConfig.btnInactive
                     }`}
                   >
-                    ⏳ {lang === 'en' ? 'Timer (Delay)' : '시간 타이머 (후)'}
+                    {lang === 'en' ? 'Timer (Delay)' : '시간 타이머 (후)'}
                   </button>
                   <button
                     onClick={() => {
@@ -2879,7 +2983,7 @@ Copyright (c) 2026 AhBiYout
                         : currentThemeConfig.btnInactive
                     }`}
                   >
-                    ⏰ {lang === 'en' ? 'Clock (Specific)' : '특정 시각 예약 (정시)'}
+                    {lang === 'en' ? 'Clock (Specific)' : '특정 시각 예약 (정시)'}
                   </button>
                 </div>
 
@@ -3082,7 +3186,7 @@ Copyright (c) 2026 AhBiYout
                           className="py-2.5 bg-amber-500 hover:bg-amber-400 text-white rounded font-bold text-[13.5px] transition-all cursor-pointer flex items-center justify-center gap-1.5"
                         >
                           <Pause className="w-3.5 h-3.5" />
-                          {lang === 'en' ? '⏸ Pause' : '⏸ 일시정지'}
+                          {lang === 'en' ? 'Pause' : '일시정지'}
                         </button>
                       ) : (
                         <button
@@ -3098,7 +3202,7 @@ Copyright (c) 2026 AhBiYout
                         className="py-2.5 bg-gray-600 hover:bg-gray-500 text-white rounded font-bold text-[13.5px] transition-all cursor-pointer flex items-center justify-center gap-1.5"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        {lang === 'en' ? '🔄 Reset' : '🔄 리셋'}
+                        {lang === 'en' ? 'Reset' : '리셋'}
                       </button>
                       <button
                         onClick={handleTimerComplete}
@@ -3127,7 +3231,7 @@ Copyright (c) 2026 AhBiYout
                            : `${currentThemeConfig.btnInactive} text-[13.5px]`
                        }`}
                      >
-                       ⚡ {lang === 'en' ? 'Quick Slots' : '단축 퀵 슬롯'}
+                       {lang === 'en' ? 'Quick Slots' : '단축 퀵 슬롯'}
                      </button>
                      <button
                        onClick={() => setActiveFolder('packager')}
@@ -3141,7 +3245,7 @@ Copyright (c) 2026 AhBiYout
                            : `${currentThemeConfig.btnInactive} text-[13.5px]`
                        }`}
                      >
-                       📦 {lang === 'en' ? 'File Builder' : '단일 파일 빌더'}
+                       {lang === 'en' ? 'File Builder' : '단일 파일 빌더'}
                      </button>
                      <button
                        onClick={() => setActiveFolder('command')}
@@ -3155,7 +3259,7 @@ Copyright (c) 2026 AhBiYout
                            : `${currentThemeConfig.btnInactive} text-[13.5px]`
                        }`}
                      >
-                       💻 {lang === 'en' ? 'CLI Script' : 'CLI 명령창'}
+                       {lang === 'en' ? 'CLI Script' : 'CLI 명령창'}
                      </button>
                    </div>
 
@@ -3171,7 +3275,7 @@ Copyright (c) 2026 AhBiYout
                              className="rounded border-gray-500 text-rose-600 focus:ring-0 cursor-pointer"
                            />
                            <span className="font-bold text-rose-500 flex items-center gap-1">
-                             ⚡ {lang === 'en' ? 'Force Close Running Apps (/f)' : '실행 중인 앱 강제 종료 (/f)'}
+                             {lang === 'en' ? 'Force Close Running Apps (/f)' : '실행 중인 앱 강제 종료 (/f)'}
                            </span>
                          </label>
                          <span className="text-[13.5px] text-gray-400 font-medium">
@@ -3182,7 +3286,7 @@ Copyright (c) 2026 AhBiYout
                        <div className="space-y-1.5">
                          <div className="flex items-center justify-between text-[13.5px] font-bold pl-0.5">
                            <span className={currentThemeConfig.subtext}>
-                             ⚡ {lang === 'en' ? 'Quick Delay Presets (Pull-down & Fast Slots)' : '지연 시간 프리셋 (풀다운 / 빠른 슬롯)'}
+                             {lang === 'en' ? 'Quick Delay Presets (Pull-down & Fast Slots)' : '지연 시간 프리셋 (풀다운 / 빠른 슬롯)'}
                            </span>
                            <span className="text-[11px] text-blue-400 font-mono">
                              {lang === 'en' ? 'One-click' : '단축 설정'}
@@ -3211,8 +3315,8 @@ Copyright (c) 2026 AhBiYout
                                  soundEngine.play(soundTheme, 'buttonClick');
                                  triggerNotification(
                                    lang === 'en'
-                                     ? `⚡ Preset set to ${h > 0 ? `${h}h ` : ''}${m}m`
-                                     : `⚡ ${h > 0 ? `${h}시간 ` : ''}${m}분 프리셋이 즉시 설정되었습니다.`,
+                                     ? `Preset set to ${h > 0 ? `${h}h ` : ''}${m}m`
+                                     : `${h > 0 ? `${h}시간 ` : ''}${m}분 프리셋이 즉시 설정되었습니다.`,
                                    'success'
                                  );
                                }
@@ -3224,8 +3328,8 @@ Copyright (c) 2026 AhBiYout
                                  : 'bg-black/20 dark:bg-white/5 border-gray-500/20 text-gray-200'
                              }`}
                            >
-                             <option value="">⏱️ {lang === 'en' ? 'Frequently used time presets (Pull-down)...' : '자주 쓰는 시간 프리셋 풀다운...'}</option>
-                             <optgroup label={lang === 'en' ? '➕ Add Delay Time' : '➕ 시간 추가 (현재 시간에 누적)'}>
+                             <option value="">{lang === 'en' ? 'Frequently used time presets (Pull-down)...' : '자주 쓰는 시간 프리셋 풀다운...'}</option>
+                             <optgroup label={lang === 'en' ? '+ Add Delay Time' : '+ 시간 추가 (현재 시간에 누적)'}>
                                <option value="add:3">+3분 {lang === 'en' ? 'Delay' : '추가'}</option>
                                <option value="add:5">+5분 {lang === 'en' ? 'Delay' : '추가'}</option>
                                <option value="add:10">+10분 {lang === 'en' ? 'Delay' : '추가'}</option>
@@ -3236,11 +3340,11 @@ Copyright (c) 2026 AhBiYout
                                <option value="add:120">+2시간 {lang === 'en' ? 'Delay' : '추가'}</option>
                                <option value="add:180">+3시간 {lang === 'en' ? 'Delay' : '추가'}</option>
                              </optgroup>
-                             <optgroup label={lang === 'en' ? '⚡ Reset & Set Directly' : '⚡ 즉시 지정 (지정 시간으로 타이머 리셋)'}>
-                               <option value="set:900">⚡ 15분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                               <option value="set:1800">⚡ 30분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                               <option value="set:3600">⚡ 1시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                               <option value="set:7200">⚡ 2시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
+                             <optgroup label={lang === 'en' ? 'Reset & Set Directly' : '즉시 지정 (지정 시간으로 타이머 리셋)'}>
+                               <option value="set:900">15분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
+                               <option value="set:1800">30분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
+                               <option value="set:3600">1시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
+                               <option value="set:7200">2시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
                              </optgroup>
                            </select>
                            <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3267,7 +3371,7 @@ Copyright (c) 2026 AhBiYout
 
                        <div className="flex-1 flex flex-col min-h-[110px]">
                          <span className={`block text-[13.5px] uppercase font-bold pl-0.5 mb-1 flex items-center gap-1 ${currentThemeConfig.subtext}`}>
-                           ⭐ <span>{lang === 'en' ? 'Click preset to load' : '클릭 시 즉시 단축 예약 로드'}</span>
+                           <span>{lang === 'en' ? 'Click preset to load' : '클릭 시 즉시 단축 예약 로드'}</span>
                          </span>
                          <div className={`flex-1 rounded border p-1 overflow-hidden flex flex-col transition-colors duration-300 ${currentThemeConfig.favoritesBoxBg}`}>
                            <FavoritesManager onFavSelect={handleFavoriteSelect} lang={lang} theme={theme} />
@@ -3392,7 +3496,7 @@ Copyright (c) 2026 AhBiYout
             {activeFolder === 'logs' && (
               <div className="flex-1 flex flex-col min-h-[480px]">
                 <div className={`text-[13.5px] font-bold mb-2 pl-1 select-none ${currentThemeConfig.subtext}`}>
-                  📋 {lang === 'en' ? 'Power Control & Timer Logs' : '시스템 전원 제어 및 타이머 동작 기록'}
+                  {lang === 'en' ? 'Power Control & Timer Logs' : '시스템 전원 제어 및 타이머 동작 기록'}
                 </div>
                 {/* Notepad Container */}
                 <div className={`rounded border p-1 font-mono text-[13.5px] flex-1 flex flex-col mb-3 transition-colors duration-300 ${currentThemeConfig.logsPanelBg} ${currentThemeConfig.text}`}>
@@ -3426,7 +3530,7 @@ Copyright (c) 2026 AhBiYout
                   onClick={handleCleanLogs}
                   className="w-full py-2 bg-rose-600 hover:bg-rose-500 text-white rounded font-bold text-[13.5px] cursor-pointer transition-colors"
                 >
-                  🗑️ {lang === 'en' ? 'Clear Logs' : '로그 기록 초기화'}
+                  {lang === 'en' ? 'Clear Logs' : '로그 기록 초기화'}
                 </button>
               </div>
             )}
@@ -3590,7 +3694,7 @@ Copyright (c) 2026 AhBiYout
             </p>
             <div className="flex items-center justify-between pt-1 border-t border-rose-500/20">
               <span className="text-[10.5px] text-rose-300/80">
-                {lang === 'en' ? '⚡ Persistent warning until plugged in' : '⚡ 전원 연결 또는 닫기 시까지 유지됨'}
+                {lang === 'en' ? 'Persistent warning until plugged in' : '전원 연결 또는 닫기 시까지 유지됨'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -3612,10 +3716,11 @@ Copyright (c) 2026 AhBiYout
         theme={theme}
         deviceHwid={deviceHwid}
         licenseInfo={licenseInfo}
-        siteSecret={hostAuthToken || 'CisnetMasterToken2026'}
+        siteSecret={hostAuthToken}
         replayStats={replayStats}
         securityEvents={securityAuditEvents}
         onActivateLicense={handleActivateCommercialLicense}
+        onIssueDemoKey={handleIssueDemoLicenseKey}
         onResetToTrial={handleResetToTrialLicense}
         onSiteSecretChange={next => {
           handleHostAuthTokenChange(next);
@@ -3642,7 +3747,7 @@ Copyright (c) 2026 AhBiYout
             >
               <div className="flex items-center justify-between pb-3 border-b border-gray-500/10">
                 <span className={`text-sm font-bold flex items-center gap-1.5 ${currentThemeConfig.text}`}>
-                  📄 {licenseModalLang === 'en' ? 'License & Terms Agreement Notice' : '사용권 계약 및 오픈소스 라이선스 약관 고지'}
+                  {licenseModalLang === 'en' ? 'License & Terms Agreement Notice' : '사용권 계약 및 오픈소스 라이선스 약관 고지'}
                 </span>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center bg-gray-800/80 rounded p-0.5 border border-gray-700/50 text-xs">
@@ -3650,13 +3755,13 @@ Copyright (c) 2026 AhBiYout
                       onClick={() => setLicenseModalLang('ko')}
                       className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${licenseModalLang === 'ko' ? 'bg-blue-600 text-white font-bold' : 'text-gray-400 hover:text-gray-200'}`}
                     >
-                      🇰🇷 한국어
+                      한국어 (KO)
                     </button>
                     <button
                       onClick={() => setLicenseModalLang('en')}
                       className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${licenseModalLang === 'en' ? 'bg-blue-600 text-white font-bold' : 'text-gray-400 hover:text-gray-200'}`}
                     >
-                      🇺🇸 English
+                      English (EN)
                     </button>
                   </div>
                   <button
@@ -3757,7 +3862,7 @@ Copyright (c) 2026 AhBiYout
               </div>
 
               <div className="text-center text-[13.5px] text-rose-400 font-bold mb-3">
-                ⚠️ {licenseModalLang === 'en' ? 'Active timer has been stopped due to license viewing.' : '고지서 열람으로 인해 가동 중이던 타이머가 즉시 정지되었습니다.'}
+                {licenseModalLang === 'en' ? 'Active timer has been stopped due to license viewing.' : '고지서 열람으로 인해 가동 중이던 타이머가 즉시 정지되었습니다.'}
               </div>
 
               <button
@@ -3816,7 +3921,7 @@ Copyright (c) 2026 AhBiYout
                 <div className="flex flex-col gap-1.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
                   <div className="flex items-center justify-between">
                     <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1">
-                      🌐 {lang === 'en' ? 'Display & Script Language' : '화면 및 생성 스크립트 언어'}
+                      {lang === 'en' ? 'Display & Script Language' : '화면 및 생성 스크립트 언어'}
                     </span>
                     <span className="text-[10.5px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono">
                       {langSource === 'auto'
@@ -3834,7 +3939,7 @@ Copyright (c) 2026 AhBiYout
                           : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700'
                       }`}
                     >
-                      🇰🇷 한국어 (Korean)
+                      한국어 (KO)
                     </button>
                     <button
                       type="button"
@@ -3845,7 +3950,7 @@ Copyright (c) 2026 AhBiYout
                           : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700'
                       }`}
                     >
-                      🇺🇸 English (Global)
+                      English (EN)
                     </button>
                     <button
                       type="button"
@@ -3859,17 +3964,17 @@ Copyright (c) 2026 AhBiYout
 
                 {/* 1. Theme Selection */}
                 <div className="flex flex-col gap-1.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-                  <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1">🎨 {lang === 'en' ? 'Theme Style (Pull-down)' : '테마 스타일 (풀다운)'}</span>
+                  <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1">{lang === 'en' ? 'Theme Style (Pull-down)' : '테마 스타일 (풀다운)'}</span>
                   <div className="relative mt-0.5">
                     <select
                       value={draftSettings.theme}
                       onChange={(e) => setDraftSettings({ ...draftSettings, theme: e.target.value as ThemeType })}
                       className="w-full bg-gray-800/90 border border-gray-700 hover:border-blue-500/70 rounded-lg px-3 py-2 text-xs font-bold text-gray-200 appearance-none focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer pr-8 shadow-inner"
                     >
-                      <option value="dark" className="bg-gray-900">🌑 {lang === 'en' ? 'Fluent Dark (Default Modern Dark)' : '다크 (Fluent Dark - 기본 현대적 어두운 테마)'}</option>
-                      <option value="gray" className="bg-gray-900">🌫️ {lang === 'en' ? 'Simple Gray (Balanced Neutral Slate)' : '그레이 (Simple Gray - 차분한 뉴트럴 슬레이트)'}</option>
-                      <option value="white" className="bg-gray-900">☀️ {lang === 'en' ? 'Clean White (Bright Modern Minimalist)' : '화이트 (Clean White - 깔끔하고 밝은 미니멀 테마)'}</option>
-                      <option value="beige" className="bg-gray-900">☕ {lang === 'en' ? 'Cozy Beige (Warm & Soft Amber)' : '베이지 (Cozy Beige - 눈이 편안한 부드러운 웜톤)'}</option>
+                      <option value="dark" className="bg-gray-900">{lang === 'en' ? 'Fluent Dark (Modern Dark)' : '다크 (Fluent Dark - 현대적 어두운 테마)'}</option>
+                      <option value="gray" className="bg-gray-900">{lang === 'en' ? 'Simple Gray (Balanced Neutral Slate)' : '그레이 (Simple Gray - 차분한 뉴트럴 슬레이트)'}</option>
+                      <option value="white" className="bg-gray-900">{lang === 'en' ? 'Clean White (Bright Modern Minimalist)' : '화이트 (Clean White - 깔끔하고 밝은 미니멀 테마)'}</option>
+                      <option value="beige" className="bg-gray-900">{lang === 'en' ? 'Cozy Beige (Default Warm & Soft Amber)' : '베이지 (Cozy Beige - 기본 따뜻한 웜톤 테마)'}</option>
                     </select>
                     <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
@@ -3879,7 +3984,7 @@ Copyright (c) 2026 AhBiYout
                 <div className="flex flex-col gap-2.5 p-3.5 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
                   <div className="flex items-center justify-between">
                     <span className="text-[13.5px] font-bold text-emerald-400 flex items-center gap-1.5">
-                      🎵 {lang === 'en' ? 'Sound & Alerts (Pixabay Soundbank)' : '효과음 & 알림 사운드 뱅크 (Pixabay 선별)'}
+                      {lang === 'en' ? 'Sound & Alerts (Soundbank)' : '효과음 & 알림 사운드 뱅크'}
                     </span>
                     <span className="text-[11px] font-mono font-bold text-emerald-300/80 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                       {draftSettings.soundVolume}% Vol
@@ -3897,7 +4002,7 @@ Copyright (c) 2026 AhBiYout
                       className="p-1 rounded hover:bg-white/10 text-gray-300 text-xs font-bold"
                       title={lang === 'en' ? 'Mute / Unmute' : '음소거 / 해제'}
                     >
-                      {draftSettings.soundVolume === 0 ? '🔇' : draftSettings.soundVolume < 50 ? '🔉' : '🔊'}
+                      {draftSettings.soundVolume === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
                     </button>
                     <input
                       type="range"
@@ -3922,7 +4027,7 @@ Copyright (c) 2026 AhBiYout
                     <div className="flex items-center justify-between text-[11px] text-gray-300 font-semibold">
                       <span>{lang === 'en' ? 'Sound Theme Preset (Pull-down):' : '알림음 테마 선택 (드롭다운 / 풀다운):'}</span>
                       <span className="text-[10px] text-emerald-400 font-mono">
-                        ✓ {lang === 'en' ? SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.nameEn : SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.nameKo}
+                        {lang === 'en' ? SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.nameEn : SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.nameKo}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -3938,13 +4043,11 @@ Copyright (c) 2026 AhBiYout
                         >
                           {SOUND_THEMES.map((th) => (
                             <option key={th.id} value={th.id} className="bg-gray-900 text-gray-100 py-1 font-medium">
-                              {th.icon} {lang === 'en' ? th.nameEn : th.nameKo} ({th.id}) - {lang === 'en' ? th.descEn : th.descKo}
+                              {lang === 'en' ? th.nameEn : th.nameKo} ({th.id}) - {lang === 'en' ? th.descEn : th.descKo}
                             </option>
                           ))}
                         </select>
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm pointer-events-none">
-                          {SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.icon || '🔔'}
-                        </span>
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       </div>
                       <button
@@ -3958,14 +4061,14 @@ Copyright (c) 2026 AhBiYout
                       </button>
                     </div>
                     <div className="text-[10px] text-gray-400 pl-1">
-                      ℹ️ {lang === 'en' ? SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.descEn : SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.descKo}
+                      {lang === 'en' ? SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.descEn : SOUND_THEMES.find(t => t.id === draftSettings.soundTheme)?.descKo}
                     </div>
                   </div>
 
                   {/* Sound Trigger Audition Test Hub (Pull-down) */}
                   <div className="bg-black/20 p-2.5 rounded-lg border border-gray-500/10 space-y-1.5">
                     <span className="text-[11px] text-gray-300 font-bold flex items-center gap-1">
-                      🎯 {lang === 'en' ? 'Sound Trigger Preview Test (Pull-down):' : '상황별 알림음 동작 테스트 (풀다운):'}
+                      {lang === 'en' ? 'Sound Trigger Preview Test (Pull-down):' : '상황별 알림음 동작 테스트 (풀다운):'}
                     </span>
                     <div className="flex items-center gap-2">
                       <div className="relative flex-1">
@@ -3974,11 +4077,11 @@ Copyright (c) 2026 AhBiYout
                           onChange={(e) => setWebSoundTestTrigger(e.target.value as any)}
                           className="w-full bg-gray-800/90 border border-gray-700 hover:border-blue-500/70 rounded-lg px-3 py-2 text-xs text-gray-200 appearance-none focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer pr-8 font-medium shadow-inner"
                         >
-                          <option value="preview" className="bg-gray-900">🔔 1. {lang === 'en' ? 'Theme Signature Preview' : '테마 대표 시그니처 톤 (미리듣기)'}</option>
-                          <option value="warningTick" className="bg-gray-900">⏱️ 2. {lang === 'en' ? '10s Countdown Warning Tick' : '10초 카운트다운 틱 경고음 (Tick)'}</option>
-                          <option value="hourlyChime" className="bg-gray-900">🏛️ 3. {lang === 'en' ? 'Hourly Clock Chime (00 Min)' : '매시 정각 시계탑 차임벨 (00분 정각)'}</option>
-                          <option value="timerAlarm" className="bg-gray-900">🚨 4. {lang === 'en' ? 'Timer Alarm / Finish Alert' : '타이머 만료 알람 경보음 (Alarm)'}</option>
-                          <option value="actionSuccess" className="bg-gray-900">✨ 5. {lang === 'en' ? 'Operation Success Chime' : '전원 명령 실행 및 작업 완료음'}</option>
+                          <option value="preview" className="bg-gray-900">1. {lang === 'en' ? 'Theme Signature Preview' : '테마 대표 시그니처 톤 (미리듣기)'}</option>
+                          <option value="warningTick" className="bg-gray-900">2. {lang === 'en' ? '10s Countdown Warning Tick' : '10초 카운트다운 틱 경고음 (Tick)'}</option>
+                          <option value="hourlyChime" className="bg-gray-900">3. {lang === 'en' ? 'Hourly Clock Chime (00 Min)' : '매시 정각 시계탑 차임벨 (00분 정각)'}</option>
+                          <option value="timerAlarm" className="bg-gray-900">4. {lang === 'en' ? 'Timer Alarm / Finish Alert' : '타이머 만료 알람 경보음 (Alarm)'}</option>
+                          <option value="actionSuccess" className="bg-gray-900">5. {lang === 'en' ? 'Operation Success Chime' : '전원 명령 실행 및 작업 완료음'}</option>
                         </select>
                         <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       </div>
@@ -3997,7 +4100,7 @@ Copyright (c) 2026 AhBiYout
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-gray-500/10 mt-1">
                     <div className="flex flex-col">
                       <span className="text-[10px] text-gray-300 flex items-center gap-1 font-medium">
-                        🖱️ {lang === 'en' ? 'UI Sound Effects & Button Feedback' : 'UI 조작 및 버튼 클릭 효과음 (피드백)'}
+                        {lang === 'en' ? 'UI Sound Effects & Button Feedback' : 'UI 조작 및 버튼 클릭 효과음 (피드백)'}
                       </span>
                       <span className="text-[9px] text-gray-400 pl-4">
                         {lang === 'en'
@@ -4022,7 +4125,7 @@ Copyright (c) 2026 AhBiYout
                   {/* Hourly Chime Toggle */}
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-gray-500/10 mt-1">
                     <span className="text-[10px] text-gray-300 flex items-center gap-1">
-                      🔔 {lang === 'en' ? 'Hourly Chime Notification (Every 00 Min)' : '매 정각 알림 기능 (시계 종소리)'}
+                      {lang === 'en' ? 'Hourly Chime Notification (Every 00 Min)' : '매 정각 알림 기능 (시계 종소리)'}
                     </span>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none">
                       <input
@@ -4038,7 +4141,7 @@ Copyright (c) 2026 AhBiYout
                   {/* Startup Tasks Alert Toggle */}
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-gray-500/10">
                     <span className="text-[10px] text-gray-300 flex items-center gap-1">
-                      📅 {lang === 'en' ? 'Tray Briefing for Today Tasks on Startup' : '컴퓨터 부팅/시작 시 오늘 예약 작업 트레이 브리핑'}
+                      {lang === 'en' ? 'Tray Briefing for Today Tasks on Startup' : '컴퓨터 부팅/시작 시 오늘 예약 작업 트레이 브리핑'}
                     </span>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none">
                       <input
@@ -4055,7 +4158,7 @@ Copyright (c) 2026 AhBiYout
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-gray-500/10">
                     <div className="flex flex-col">
                       <span className="text-[10px] text-gray-300 flex items-center gap-1 font-medium">
-                        🔋 {lang === 'en' ? 'Low Battery Alert (<15%) on Active Timer' : '타이머 가동 중 배터리 15% 이하 시 지속적 알림(토스트)'}
+                        {lang === 'en' ? 'Low Battery Alert (<15%) on Active Timer' : '타이머 가동 중 배터리 15% 이하 시 지속적 알림(토스트)'}
                       </span>
                       <span className="text-[9px] text-gray-400 pl-4">
                         {lang === 'en'
@@ -4078,7 +4181,7 @@ Copyright (c) 2026 AhBiYout
                   <div className="flex items-center justify-between gap-4 pt-2 border-t border-gray-500/10">
                     <div className="flex flex-col">
                       <span className="text-[10px] text-gray-300 flex items-center gap-1 font-medium">
-                        🍃 {lang === 'en' ? 'Smart Power Saving Mode (<20% Battery)' : '스마트 절전 모드 (배터리 20% 이하 시 자동 절전)'}
+                        {lang === 'en' ? 'Smart Power Saving Mode (<20% Battery)' : '스마트 절전 모드 (배터리 20% 이하 시 자동 절전)'}
                       </span>
                       <span className="text-[9px] text-gray-400 pl-4">
                         {lang === 'en'
@@ -4100,7 +4203,7 @@ Copyright (c) 2026 AhBiYout
 
                 {/* 3. Compact Floating Widget Designs & Size Controls */}
                 <div className="flex flex-col gap-2.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-                  <span className="text-[13.5px] font-bold text-indigo-400 flex items-center gap-1">📌 {lang === 'en' ? 'Compact Widget Style & Size' : '상단고정창 디자인 및 크기 조절'}</span>
+                  <span className="text-[13.5px] font-bold text-indigo-400 flex items-center gap-1">{lang === 'en' ? 'Compact Widget Style & Size' : '상단고정창 디자인 및 크기 조절'}</span>
                   
                   {/* Design Preset Selector (Clean Pull-down) */}
                   <div className="flex flex-col gap-1">
@@ -4113,11 +4216,11 @@ Copyright (c) 2026 AhBiYout
                         onChange={(e) => setDraftSettings({ ...draftSettings, widgetDesign: e.target.value as CompactWidgetDesign })}
                         className="w-full bg-gray-800/90 border border-gray-700 hover:border-indigo-500/70 rounded-lg px-3 py-2 text-xs font-bold text-gray-200 appearance-none focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer pr-8 shadow-inner"
                       >
-                        <option value="standard" className="bg-gray-900">💍 {lang === 'en' ? 'Neon Ring (Circular Indicator)' : '네온 링 (Neon Ring - 미려한 원형 인디케이터)'}</option>
-                        <option value="cyber_hud" className="bg-gray-900">🤖 {lang === 'en' ? 'Cyber HUD (Futuristic Terminal)' : '사이버 HUD (Cyber HUD - 네온 사이버펑크 디스플레이)'}</option>
-                        <option value="minimal_bar" className="bg-gray-900">📏 {lang === 'en' ? 'Slim Bar (Ultra Compact)' : '슬림 바 (Slim Bar - 공간 절약형 미니멀 바)'}</option>
-                        <option value="retro_led" className="bg-gray-900">📟 {lang === 'en' ? 'Retro LED (Digital Clock)' : '레트로 LED (Retro LED - 클래식 디지털 세그먼트)'}</option>
-                        <option value="clean_card" className="bg-gray-900">🃏 {lang === 'en' ? 'Clean Card (Flat Simple)' : '클린 카드 (Clean Card - 정돈된 미니멀 플랫 카드)'}</option>
+                        <option value="standard" className="bg-gray-900">{lang === 'en' ? 'Neon Ring (Circular Indicator)' : '네온 링 (Neon Ring - 미려한 원형 인디케이터)'}</option>
+                        <option value="cyber_hud" className="bg-gray-900">{lang === 'en' ? 'Cyber HUD (Futuristic Terminal)' : '사이버 HUD (Cyber HUD - 네온 사이버펑크 디스플레이)'}</option>
+                        <option value="minimal_bar" className="bg-gray-900">{lang === 'en' ? 'Slim Bar (Ultra Compact)' : '슬림 바 (Slim Bar - 공간 절약형 미니멀 바)'}</option>
+                        <option value="retro_led" className="bg-gray-900">{lang === 'en' ? 'Retro LED (Digital Clock)' : '레트로 LED (Retro LED - 클래식 디지털 세그먼트)'}</option>
+                        <option value="clean_card" className="bg-gray-900">{lang === 'en' ? 'Clean Card (Flat Simple)' : '클린 카드 (Clean Card - 정돈된 미니멀 플랫 카드)'}</option>
                       </select>
                       <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
@@ -4208,7 +4311,7 @@ Copyright (c) 2026 AhBiYout
 
                 {/* 4. Window opacity & Font settings */}
                 <div className="flex flex-col gap-2.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-                  <span className="text-[13.5px] font-bold text-rose-400 flex items-center gap-1">👁️ {lang === 'en' ? 'Main Window settings' : '메인창 설정'}</span>
+                  <span className="text-[13.5px] font-bold text-rose-400 flex items-center gap-1">{lang === 'en' ? 'Main Window settings' : '메인창 설정'}</span>
                   <div className="flex items-center justify-between gap-4 mt-1">
                     <span className="text-[13.5px] text-gray-400">{lang === 'en' ? 'Window Opacity' : '창 투명도'}</span>
                     <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
@@ -4251,7 +4354,7 @@ Copyright (c) 2026 AhBiYout
 
                 {/* 5. Reservation Alert Settings */}
                 <div className="flex flex-col gap-2.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-                  <span className="text-[13.5px] font-bold text-amber-400 flex items-center gap-1">⏰ {lang === 'en' ? 'Reservation Warning Delay' : '예약작업 안내 대기 시간'}</span>
+                  <span className="text-[13.5px] font-bold text-amber-400 flex items-center gap-1">{lang === 'en' ? 'Reservation Warning Delay' : '예약작업 안내 대기 시간'}</span>
                   <div className="flex items-center justify-between gap-4 mt-1">
                     <span className="text-[13.5px] text-gray-400">{lang === 'en' ? 'Warning Countdown' : '안내 대기시간'}</span>
                     <select
@@ -4272,7 +4375,7 @@ Copyright (c) 2026 AhBiYout
 
                 {/* 6. Force Close Running Apps Flag (/f Parameter) */}
                 <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-                  <span className="text-[13.5px] font-bold text-rose-400 flex items-center gap-1">⚡ {lang === 'en' ? 'Force Close Running Programs (/f Parameter)' : '실행 중인 프로그램 강제 종료 (/f 파라미터)'}</span>
+                  <span className="text-[13.5px] font-bold text-rose-400 flex items-center gap-1">{lang === 'en' ? 'Force Close Running Programs (/f Parameter)' : '실행 중인 프로그램 강제 종료 (/f 파라미터)'}</span>
                   <p className="text-[13.5px] text-gray-400 leading-relaxed">
                     {lang === 'en'
                       ? 'Appends Windows /f parameter to system shutdown/restart. Forces running apps or unsaved prompt dialogs to close without freezing or halting the power action. (Default: Enabled)'
@@ -4294,7 +4397,7 @@ Copyright (c) 2026 AhBiYout
                 {/* 7. Auto-Lock Desktop Session on Idle while Timer Active */}
                 <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
                   <div className="flex items-center justify-between">
-                    <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1">🔒 {lang === 'en' ? 'Auto-Lock Desktop on Idle (Timer Running)' : '타이머 가동 중 유휴 시 자동 화면 잠금'}</span>
+                    <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1">{lang === 'en' ? 'Auto-Lock Desktop on Idle (Timer Running)' : '타이머 가동 중 유휴 시 자동 화면 잠금'}</span>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
                       <input
                         type="checkbox"
@@ -4332,7 +4435,7 @@ Copyright (c) 2026 AhBiYout
                 {/* 8. Network Remote Security (TCP 9988 & Host Auth Token) */}
                 <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
                   <div className="flex items-center justify-between">
-                    <span className="text-[13.5px] font-bold text-cyan-400 flex items-center gap-1">📡 {lang === 'en' ? 'Network Remote Security (TCP 9988)' : '네트워크 원격 제어 보안 (TCP 9988)'}</span>
+                    <span className="text-[13.5px] font-bold text-cyan-400 flex items-center gap-1">{lang === 'en' ? 'Network Remote Security (TCP 9988)' : '네트워크 원격 제어 보안 (TCP 9988)'}</span>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none shrink-0">
                       <input
                         type="checkbox"
@@ -4413,7 +4516,7 @@ Copyright (c) 2026 AhBiYout
 
               {/* Status & message */}
               <div className="px-3 py-1 bg-amber-500/20 border border-amber-500/40 rounded-full text-amber-300 text-xs font-bold mb-3 flex items-center gap-1.5">
-                <span>🔒 {lang === 'en' ? 'Desktop Session Locked' : '데스크톱 세션 잠김'}</span>
+                <span>{lang === 'en' ? 'Desktop Session Locked' : '데스크톱 세션 잠김'}</span>
               </div>
               <p className="text-xs text-slate-300 mb-6 leading-relaxed">
                 {lang === 'en'
@@ -4430,14 +4533,14 @@ Copyright (c) 2026 AhBiYout
                     soundEngine.play(soundTheme, 'actionSuccess');
                   }
                   if (lang === 'en') {
-                    addLog('🔓 [Session Unlocked] Desktop session unlocked.');
+                    addLog('[Session Unlocked] Desktop session unlocked.');
                   } else {
-                    addLog('🔓 [세션 잠금 해제] 데스크톱 세션 잠금이 정상 해제되었습니다.');
+                    addLog('[세션 잠금 해제] 데스크톱 세션 잠금이 정상 해제되었습니다.');
                   }
                 }}
                 className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded-xl shadow-lg transition-all transform active:scale-95 cursor-pointer flex items-center justify-center gap-2"
               >
-                <span>🔓 {lang === 'en' ? 'Unlock Session (Click or Press Enter)' : '데스크톱 잠금 해제 (클릭 또는 Enter)'}</span>
+                <span>{lang === 'en' ? 'Unlock Session (Click or Press Enter)' : '데스크톱 잠금 해제 (클릭 또는 Enter)'}</span>
               </button>
             </motion.div>
           </motion.div>

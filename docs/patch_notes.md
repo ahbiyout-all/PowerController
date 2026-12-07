@@ -5,7 +5,7 @@
 
 ---
 
-## [v3.0.0] - 2026-12-02 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 3차 전수 감사 픽스)
+## [v3.0.0] - 2026-12-07 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 4차 전수 감사)
 
 ### 🚀 1. Client & Network Scheduler 양측 C++20 Win32 + Microsoft Edge WebView2 하이브리드 전면 전환
 - **독립 C++20 네이티브 스위트 신설 (`/cpp/`)**:
@@ -36,6 +36,17 @@
 - **메인앱 · 네트워크 관리용앱 2종 완전 분리 빌드 & 전용 UI 직결 진입**:
   - `PowerController_Setup_v3.0.0.exe` (`AppId {5A8C9B23-...}`, `%ProgramFiles%\PowerController`, `powercontroller.local`) 및 `PowerNetworkScheduler_Setup_v3.0.0.exe` (`AppId {8E4D2A19-...}`, `%ProgramFiles%\PowerNetworkScheduler`, `powernetworkscheduler.local`) 2종 독립 Inno Setup 6 패키지로 분리 빌드.
   - `PowerNetworkScheduler.exe` 실행 시 시뮬레이터 전환 바 없이 **50대 네트워크 통합 관제 전용 화면**으로 즉시 진입하며, 각 앱은 자신의 `asset_prefix`(`PowerController_Setup_` vs `PowerNetworkScheduler_Setup_`)에 해당하는 GitHub Release 인스톨러만 검증·셀프 업데이트(`scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `.github/workflows/release.yml`).
+
+### 🔒 5. 4차 전수 자아성찰(Deep Audit) · UX 분리 개편 · 보안 하드닝 & SSOT 문서 현행화 (2026-12-07)
+- **일반 사용자용 `PowerController` 베이지 기본 유틸리티 UX & 실구동 50대 `PowerNetworkScheduler` 전환**:
+  - `PowerController` 기본 창 크기 `860×630` 및 최초 시작 테마 `beige` 적용, 네트워크/관리/라이선스 UI 및 이모지·장식 배지 전면 제거, 4탭 표준 유틸리티 구성 정착.
+  - `PowerNetworkScheduler` 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널 2단 분할 및 가짜 지연·모의 응답 제거(C++20 / Express 실제 LAN 통신·호스트 상태 연동).
+  - 헤더 로고(`PowerController.png`) 누락/깨짐 방지를 위한 `naturalWidth === 0` 폴백·`public/` 리소스 정규화·`build_packages.py` 양측 `dist/` 스테이징 추가.
+- **시크릿·라이선스·SSRF·RPC 보안 하드닝 & 패키지 업그레이드**:
+  - 하드코딩된 공용 시크릿·마스터 키 기본값 전면 제거 및 OS CSPRNG 32바이트 시크릿 자동 생성·영구 저장(`site_secret.dat`, `.data/fleet_security_v3.json`).
+  - `PCR3` 상용 라이선스 서명 비밀키·발급/검증을 C++20 `LicenseEngine` RPC 및 Express 서버(`/api/license/verify`, `/api/license/demo-key`)로 이전.
+  - Express `/api/fleet/*` 및 C++20 `NetV3Transport`에 LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`) 적용, WebView2 RPC 신뢰되지 않은 시크릿 덮어쓰기 제거 및 `htmlEscapeText()` 적용.
+  - `vite@^6.4.6`, `express@^4.22.3`, `@tailwindcss/vite@^4.3.5` 업그레이드 및 소속사 `(주)청운정보시스템`·`v3.0.0` SSOT 전체 문서 동기화 완료.
 
 ---
 

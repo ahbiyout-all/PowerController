@@ -39,7 +39,7 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 1. **버전 단일 원천 (Single Source of Truth)**:
    - `package.json`의 `"version"` 필드가 앱 전체의 기준 버전이 됩니다.
-   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `src/types.ts`, `index.html`(`<title>` 및 `og:title`), `PowerController.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 한 번에 동기화할 수 있습니다.
+   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `src/types.ts`, `cpp/`, `main.py`, `network_scheduler.py`, `installer.py`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 한 번에 동기화합니다.
 2. **원클릭 스크립트 실행 시 자동 처리 내역**:
    - `push_to_github.ps1`(Windows PowerShell), `push_to_github.sh`(macOS/Linux), `github_sync.py`(Python 크로스플랫폼)가 실행될 때 최신 버전을 자동으로 읽어와 커밋 메시지와 콘솔 타이틀에 반영합니다 (`Release vX.Y.Z`).
    - 로컬 Git 태그를 검사하여 `vX.Y.Z` 태그를 생성 및 갱신합니다.
@@ -55,18 +55,19 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
    - 앱 구동 시 GitHub Releases API(`https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest`)를 실시간 호출.
    - 현재 실행 중인 앱 버전과 GitHub 상의 최신 태그 버전을 비교.
    - 신규 릴리스 감지 시 **상단 그라디언트 알림 바** 및 **상세 패치 내역 모달**이 표시되며, 원클릭으로 최신 PC 설치/실행 프로그램을 다운로드할 수 있습니다.
-2. **데스크톱 앱 (`main.py`) 실시간 조회 엔진**:
-   - `main.py`에 내장된 `check_github_update` 루틴이 시작 시 및 설정 화면에서 새 버전을 감지하고 알림 다이얼로그를 띄웁니다.
+2. **C++20 데스크톱 앱 (`SelfUpdater`) 실시간 조회 및 승인 설치 엔진**:
+   - `PowerController.exe`와 `PowerNetworkScheduler.exe` 내장 `SelfUpdater`가 시작 시 및 업데이트 버튼 클릭 시 GitHub Releases에서 자기 역할에 맞는 인스톨러(`PowerController_Setup_*.exe` 또는 `PowerNetworkScheduler_Setup_*.exe`)를 조회하고 사용자 명시적 동의 후 PE/SHA-256 검증을 거쳐 무중단 업데이트합니다.
 
 ---
 
-## 💻 PC (Windows) 공식 릴리스 에셋 (Release Assets - 인스톨러 전용)
+## 💻 PC (Windows) 공식 릴리스 에셋 (Release Assets - 이중 인스톨러 전용)
 
-GitHub Releases에는 사용자가 가장 편리하고 안전하게 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램(`PowerController_Setup_v3.0.0.exe`) 단독 파일만 빌드 및 배포**됩니다:
+GitHub Releases에는 사용자가 용도에 따라 안전하게 선택 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램 2종(`PowerController_Setup_v3.0.0.exe`, `PowerNetworkScheduler_Setup_v3.0.0.exe`)만 빌드 및 배포**됩니다:
 
 | 파일명 | 종류 | 내용 및 특징 |
 | :--- | :--- | :--- |
-| **`PowerController_Setup_v3.0.0.exe`** | **공식 설치 프로그램 (Installer)** | Inno Setup 6 기반 C++20 Win32+WebView2 공식 설치 마법사<br>• 바탕화면/시작메뉴 바로가기 등록<br>• 제어판/설치된 앱 정식 등록<br>• Windows Defender 방화벽 예외 규칙 무음 자동 등록<br>• 원격 무인 설치(`/VERYSILENT`, `/CLEAN=1`) 및 `%LOCALAPPDATA%` UAC 분리 저장 |
+| **`PowerController_Setup_v3.0.0.exe`** | **일반 사용자용 설치 프로그램** | C++20 Win32+WebView2 공식 설치 마법사 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)<br>• 베이지 기본 860×630 간편 유틸리티 UI (네트워크/관리 요소 분리)<br>• 제어판 등록, 방화벽 예외 자동 등록, 무인 설치(`/VERYSILENT`, `/CLEAN=1`) |
+| **`PowerNetworkScheduler_Setup_v3.0.0.exe`** | **관리자용 50대 관제 설치 프로그램** | C++20 Win32+WebView2 50대 네트워크 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`)<br>• 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할<br>• 실제 TCP 9988/UDP 9985·9986/WOL 통신, `PCR3` 라이선스 및 CSPRNG 시크릿 |
 
 * 불필요한 임시 압축 파일이나 비공식 패키지를 제거하고 오직 신뢰할 수 있는 **정식 인스톨러(.exe) 1개만 깔끔하게 제공**합니다.
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저 접속을 통해 모바일 반응형 원격 리모컨(PWA)으로 실시간 PC 전원 제어가 가능합니다.

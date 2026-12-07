@@ -44,9 +44,9 @@ echo  7. Exit Builder
 echo ===============================================================================
 echo.
 
-set "MENU_CHOICE=1"
-set /p "MENU_CHOICE=Select an option (1-7, Default: 1): "
-if "%MENU_CHOICE%"=="" set "MENU_CHOICE=1"
+set "MENU_CHOICE=2"
+set /p "MENU_CHOICE=Select an option (1-7, Default: 2): "
+if "%MENU_CHOICE%"=="" set "MENU_CHOICE=2"
 
 if "%MENU_CHOICE%"=="1" (
     set "BUILD_ALL_FLAG=0"
@@ -63,10 +63,9 @@ if "%MENU_CHOICE%"=="6" goto CLEAN_ARTIFACTS
 if "%MENU_CHOICE%"=="7" goto SCRIPT_END
 
 echo.
-echo [WARNING] Invalid input: "%MENU_CHOICE%". Defaulting to Option 1 (Application ^& Setup Wizard)...
+echo [WARNING] Invalid input: "%MENU_CHOICE%". Defaulting to Option 2 (C++20 Win32 + WebView2 Commercial Suite)...
 echo.
-set "BUILD_ALL_FLAG=0"
-goto BUILD_MAIN
+goto BUILD_CPP_COMMERCIAL
 
 :: ---------------------------------------------------------------------------------
 :: CLEAN ARTIFACTS
@@ -102,11 +101,19 @@ if errorlevel 1 (
 ) else (
     if exist "PowerController.ico" (
         copy /y "PowerController.ico" "dist\PowerController\" >nul 2>&1
+        copy /y "PowerController.ico" "dist\PowerController\dist\" >nul 2>&1
         copy /y "PowerController.ico" "dist\PowerNetworkScheduler\" >nul 2>&1
+        copy /y "PowerController.ico" "dist\PowerNetworkScheduler\dist\" >nul 2>&1
     )
     if exist "PowerController.png" (
         copy /y "PowerController.png" "dist\PowerController\" >nul 2>&1
+        copy /y "PowerController.png" "dist\PowerController\dist\" >nul 2>&1
         copy /y "PowerController.png" "dist\PowerNetworkScheduler\" >nul 2>&1
+        copy /y "PowerController.png" "dist\PowerNetworkScheduler\dist\" >nul 2>&1
+    )
+    if exist "public\manifest.json" (
+        copy /y "public\manifest.json" "dist\PowerController\dist\" >nul 2>&1
+        copy /y "public\manifest.json" "dist\PowerNetworkScheduler\dist\" >nul 2>&1
     )
     if exist "Register_Firewall_Rules.bat" copy /y "Register_Firewall_Rules.bat" "dist\PowerController\" >nul 2>&1
 

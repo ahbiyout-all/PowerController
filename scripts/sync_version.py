@@ -2,124 +2,191 @@
 # -*- coding: utf-8 -*-
 """
 Single Source of Truth (SSOT) Dynamic Version Synchronizer
-Propagates version from package.json to all codebase and configuration files:
+Propagates version from package.json to all codebase, installer, C++, Python, and doc files:
   - src/types.ts (APP_VERSION)
-  - main.py (APP_VERSION)
-  - network_scheduler.py (APP_VERSION)
-  - installer.py (APP_VERSION)
-  - index.html (title, og:title, meta)
-  - PowerController.iss (#define MyAppVersion)
-  - docs/PATCHNOTES.md & docs/patch_notes.md (Header)
+  - main.py / network_scheduler.py / installer.py (APP_VERSION)
+  - index.html & public/manifest.json
+  - PowerController.iss & PowerNetworkScheduler.iss (#define MyAppVersion)
+  - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
+  - Register_Firewall_Rules.bat, scripts/build_all_platforms.bat, push_to_github.sh, github_sync.py
+  - .github/workflows/release.yml
+  - docs/PATCHNOTES.md & docs/patch_notes.md
   - version_*.txt (Windows version info stamps)
 """
 
+import json
 import os
 import re
-import json
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+
+def update_file(rel_path: str, transform) -> None:
+    full_path = os.path.join(ROOT_DIR, rel_path)
+    if not os.path.exists(full_path):
+        return
+    with open(full_path, "r", encoding="utf-8") as f:
+        before = f.read()
+    after = transform(before)
+    if after != before:
+        with open(full_path, "w", encoding="utf-8") as f:
+            f.write(after)
+        print(f"[OK] Synced {rel_path}")
+    else:
+        print(f"[=] Already in sync: {rel_path}")
+
+
 def sync_versions():
-    # 1. Read base version from package.json
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
     version = pkg_data.get("version", "3.0.0").strip()
-    print(f"[*] Base Version (package.json): v{version}")
+    major_minor = ".".join(version.split(".")[:2])
+    print(f"[*] Base Version (package.json SSOT): v{version}")
 
-    # 2. Sync src/types.ts
-    types_ts = os.path.join(ROOT_DIR, "src", "types.ts")
-    if os.path.exists(types_ts):
-        with open(types_ts, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'export const APP_VERSION\s*=\s*["\'][^"\']+["\'];', f"export const APP_VERSION = '{version}';", content)
-        with open(types_ts, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced src/types.ts -> v{version}")
+    # 1. TypeScript SSOT
+    update_file(
+        "src/types.ts",
+        lambda s: re.sub(
+            r'export const APP_VERSION\s*=\s*["\'][^"\']+["\'];',
+            f"export const APP_VERSION = '{version}';",
+            s,
+        ),
+    )
 
-    # 3. Sync main.py
-    main_py = os.path.join(ROOT_DIR, "main.py")
-    if os.path.exists(main_py):
-        with open(main_py, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'APP_VERSION\s*=\s*["\'][^"\']+["\']', f'APP_VERSION = "{version}"', content)
-        with open(main_py, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced main.py -> v{version}")
+    # 2. Python entrypoints
+    for py_file in ("main.py", "network_scheduler.py", "installer.py"):
+        update_file(
+            py_file,
+            lambda s: re.sub(
+                r'APP_VERSION\s*=\s*["\'][^"\']+["\']',
+                f'APP_VERSION = "{version}"',
+                s,
+            ),
+        )
 
-    # 4. Sync network_scheduler.py
-    net_py = os.path.join(ROOT_DIR, "network_scheduler.py")
-    if os.path.exists(net_py):
-        with open(net_py, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'APP_VERSION\s*=\s*["\'][^"\']+["\']', f'APP_VERSION = "{version}"', content)
-        with open(net_py, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced network_scheduler.py -> v{version}")
+    # 3. Inno Setup 6 dual installers
+    for iss_file in ("PowerController.iss", "PowerNetworkScheduler.iss"):
+        update_file(
+            iss_file,
+            lambda s: re.sub(
+                r'#define MyAppVersion\s+["\'][^"\']+["\']',
+                f'#define MyAppVersion "{version}"',
+                s,
+            ),
+        )
 
-    # 5. Sync installer.py
-    inst_py = os.path.join(ROOT_DIR, "installer.py")
-    if os.path.exists(inst_py):
-        with open(inst_py, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'APP_VERSION\s*=\s*["\'][^"\']+["\']', f'APP_VERSION = "{version}"', content)
-        with open(inst_py, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced installer.py -> v{version}")
+    # 4. C++20 headers & apps
+    update_file(
+        "cpp/include/pc_v3/win32_webview2_host.hpp",
+        lambda s: re.sub(
+            r'std::string app_version\s*=\s*"[^"]+";',
+            f'std::string app_version = "{version}";',
+            s,
+        ),
+    )
+    for cpp_main in ("cpp/apps/power_controller_main.cpp", "cpp/apps/network_scheduler_main.cpp"):
+        update_file(
+            cpp_main,
+            lambda s: re.sub(
+                r'("PowerController(?:NetworkScheduler)?",\s*")\d+\.\d+\.\d+(")',
+                rf'\g<1>{version}\g<2>',
+                re.sub(
+                    r'(req\.(?:current_version|app_version)\s*=\s*")\d+\.\d+\.\d+(")',
+                    rf'\g<1>{version}\g<2>',
+                    re.sub(
+                        r'(host_cfg\.app_version\s*=\s*")\d+\.\d+\.\d+(")',
+                        rf'\g<1>{version}\g<2>',
+                        re.sub(
+                            r'(SelfUpdater::checkLatestRelease\(\s*"[^"]+",\s*"[^"]+",\s*")\d+\.\d+\.\d+(")',
+                            rf'\g<1>{version}\g<2>',
+                            re.sub(
+                                r'Up to date \(v\d+\.\d+\.\d+\)',
+                                f'Up to date (v{version})',
+                                s,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
 
-    # 6. Sync PowerController.iss
-    iss_file = os.path.join(ROOT_DIR, "PowerController.iss")
-    if os.path.exists(iss_file):
-        with open(iss_file, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'#define MyAppVersion\s+["\'][^"\']+["\']', f'#define MyAppVersion "{version}"', content)
-        with open(iss_file, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced PowerController.iss -> v{version}")
+    # 5. HTML & PWA Manifest
+    update_file(
+        "index.html",
+        lambda s: re.sub(
+            r'(<meta\s+property="og:title"\s+content=")PowerController[^"]*(")',
+            rf'\g<1>PowerController v{version}\g<2>',
+            re.sub(r'<title>PowerController[^<]*</title>', f'<title>PowerController v{version}</title>', s),
+        ),
+    )
+    update_file(
+        "public/manifest.json",
+        lambda s: re.sub(
+            r'("name"\s*:\s*")PowerController v[^"]+(")',
+            rf'\g<1>PowerController v{major_minor}\g<2>',
+            s,
+        ),
+    )
 
-    # 7. Sync index.html
-    html_file = os.path.join(ROOT_DIR, "index.html")
-    if os.path.exists(html_file):
-        with open(html_file, "r", encoding="utf-8") as f:
-            content = f.read()
-        content = re.sub(r'<title>PowerController[^<]*</title>', f'<title>PowerController v{version}</title>', content)
-        content = re.sub(r'(<meta\s+property="og:title"\s+content=")PowerController[^"]*(")', rf'\g<1>PowerController v{version}\g<2>', content)
-        with open(html_file, "w", encoding="utf-8") as f:
-            f.write(content)
-        print(f"[✓] Synced index.html -> v{version}")
+    # 6. Build, Release & Firewall Scripts
+    update_file(
+        "Register_Firewall_Rules.bat",
+        lambda s: re.sub(r'set "APP_VER=v[^"]+"', f'set "APP_VER=v{version}"', s),
+    )
+    update_file(
+        "scripts/build_all_platforms.bat",
+        lambda s: re.sub(r'set "APP_VER=[^"]+"', f'set "APP_VER={version}"', s),
+    )
+    update_file(
+        "push_to_github.sh",
+        lambda s: re.sub(
+            r'\|\| echo "[^"]+"',
+            f'|| echo "{version}"',
+            re.sub(r'^APP_VER="[^"]+"', f'APP_VER="{version}"', s, flags=re.MULTILINE),
+        ),
+    )
+    update_file(
+        "github_sync.py",
+        lambda s: re.sub(r'return "\d+\.\d+\.\d+"', f'return "{version}"', s),
+    )
+    update_file(
+        ".github/workflows/release.yml",
+        lambda s: re.sub(r"default:\s*'v\d+\.\d+\.\d+'", f"default: 'v{version}'", s),
+    )
 
-    # 8. Sync docs/PATCHNOTES.md & docs/patch_notes.md
-    for doc in ["PATCHNOTES.md", "patch_notes.md"]:
-        doc_path = os.path.join(ROOT_DIR, "docs", doc)
-        if os.path.exists(doc_path):
-            with open(doc_path, "r", encoding="utf-8") as f:
-                doc_content = f.read()
-            doc_content = re.sub(r'## \[v[0-9]+(?:\.[0-9]+)*[^\]]*\]', f'## [v{version}]', doc_content, count=1)
-            with open(doc_path, "w", encoding="utf-8") as f:
-                f.write(doc_content)
-            print(f"[✓] Synced docs/{doc} -> v{version}")
+    # 7. Docs changelog headers
+    for doc in ("docs/PATCHNOTES.md", "docs/patch_notes.md"):
+        update_file(
+            doc,
+            lambda s: re.sub(r'## \[v[0-9]+(?:\.[0-9]+)*[^\]]*\]', f'## [v{version}]', s, count=1),
+        )
 
-    # 9. Sync version_*.txt
-    v_parts = version.split('.')
+    # 8. Windows PE resource version_*.txt files
+    v_parts = version.split(".")
     while len(v_parts) < 4:
-        v_parts.append('0')
+        v_parts.append("0")
     v_tuple = f"({', '.join(v_parts)})"
-    v_str = version
+    for v_file in ("version_main.txt", "version_network.txt", "version_setup.txt", "version_share.txt"):
+        update_file(
+            v_file,
+            lambda s: re.sub(
+                r"StringStruct\('FileVersion',\s*'[^']+'\)",
+                f"StringStruct('FileVersion', '{version}')",
+                re.sub(
+                    r"StringStruct\('ProductVersion',\s*'[^']+'\)",
+                    f"StringStruct('ProductVersion', '{version}')",
+                    re.sub(
+                        r'prodvers=\([^)]+\)',
+                        f'prodvers={v_tuple}',
+                        re.sub(r'filevers=\([^)]+\)', f'filevers={v_tuple}', s),
+                    ),
+                ),
+            ),
+        )
 
-    for v_file in ["version_main.txt", "version_network.txt", "version_setup.txt", "version_share.txt"]:
-        vp = os.path.join(ROOT_DIR, v_file)
-        if os.path.exists(vp):
-            with open(vp, "r", encoding="utf-8") as f:
-                vc = f.read()
-            vc = re.sub(r'filevers=\([^)]+\)', f'filevers={v_tuple}', vc)
-            vc = re.sub(r'prodvers=\([^)]+\)', f'prodvers={v_tuple}', vc)
-            vc = re.sub(r'StringStruct\(\'ProductVersion\',\s*\'[^\']+\'\)', f"StringStruct('ProductVersion', '{v_str}')", vc)
-            vc = re.sub(r'StringStruct\(\'FileVersion\',\s*\'[^\']+\'\)', f"StringStruct('FileVersion', '{v_str}')", vc)
-            with open(vp, "w", encoding="utf-8") as f:
-                f.write(vc)
-            print(f"[✓] Synced {v_file} -> v{version}")
+    print(f"\nAll project version references synchronized to v{version}")
 
-    print("\n🎉 All project version references successfully synchronized to v" + version)
 
 if __name__ == "__main__":
     sync_versions()

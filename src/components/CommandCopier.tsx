@@ -44,7 +44,7 @@ const copierThemeConfigs = {
   }
 };
 
-export default function CommandCopier({ mode, durationSeconds, lang = 'ko', theme = 'dark' }: CommandCopierProps) {
+export default function CommandCopier({ mode, durationSeconds, lang = 'ko', theme = 'beige' }: CommandCopierProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [forceClose, setForceClose] = useState<boolean>(true);
   const [customSeconds, setCustomSeconds] = useState<number | null>(null);

@@ -5,7 +5,7 @@
 
 ---
 
-## [v3.0.0] - 2026-12-01 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜)
+## [v3.0.0] - 2026-12-07 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 4차 전수 감사)
 
 ### 🚀 1. Client & Network Scheduler 양측 C++20 Win32 + Microsoft Edge WebView2 하이브리드 전면 전환
 - **독립 C++20 네이티브 스위트 신설 (`/cpp/`)**:
@@ -36,6 +36,17 @@
 - **메인앱 · 네트워크 관리용앱 2종 완전 분리 빌드 & 전용 UI 직결 진입**:
   - **독립 설치 마법사 2종**: `PowerController_Setup_v3.0.0.exe`(`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`, 가상 호스트 `powercontroller.local`) 및 `PowerNetworkScheduler_Setup_v3.0.0.exe`(`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`, 가상 호스트 `powernetworkscheduler.local`, 개별 `AppId`·방화벽 규칙).
   - **역할별 전용 UI & 독립 셀프 업데이트**: `PowerNetworkScheduler.exe` 실행 시 시뮬레이터 전환 바 없이 **50대 네트워크 통합 관제 타워**로 직결 진입하며, GitHub 릴리스 조회/설치 시 각 앱의 `*_Setup_*.exe` 에셋만 엄격 필터링·검증·재시작(`PowerController.iss`, `PowerNetworkScheduler.iss`, `scripts/build_packages.py`, `clean_github_release_assets.py`, `release.yml`).
+
+### 🔒 5. 4차 전수 자아성찰(Deep Audit) · UX 분리 개편 · 보안 하드닝 & SSOT 문서 현행화 (2026-12-07)
+- **일반 사용자용 `PowerController` vs 관리자용 `PowerNetworkScheduler` UI/UX 전면 정돈**:
+  - `PowerController` 초기 실행 크기를 **`860×630`**, 기본 시작 테마를 **베이지(`beige`)**로 통일하고 네트워크·관리자·라이선스 관련 UI와 이모지·장식 배지를 제거해 4탭(`간편 제어`, `반복 스케줄`, `동작 기록`, `환경 설정`) 표준 유틸리티 창으로 정돈.
+  - `PowerNetworkScheduler`는 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널 2단 분할 레이아웃으로 재구성하고, 가짜 지연시간(`latencyMs`)·모의 폴링 응답을 제거하여 C++20 / Express 실제 호스트/LAN 통신만 반영하도록 개선.
+  - 헤더 로고(`PowerController.png`) 깨짐 현상을 `naturalWidth === 0` 인라인 SVG 폴백, `public/` 자산 정규화, `scripts/build_packages.py`의 양측 앱 `dist/` 번들 자동 스테이징으로 영구 해소.
+- **시크릿 관리 · 라이선스 경계 · SSRF · WebView RPC 보안 하드닝**:
+  - 모든 하드코딩 공용 시크릿/마스터 키 기본값을 제거하고 `POWERCONTROLLER_SITE_SECRET` 미지정 시 OS CSPRNG(`BCryptGenRandom` / `node:crypto` / `secrets`)로 32바이트 시크릿을 생성해 영구 저장(`site_secret.dat`, `.data/fleet_security_v3.json`).
+  - 상용 `PCR3` 라이선스 서명 키/검증 로직을 브라우저 번들(`src/utils/licenseV3.ts`, `CommercialLicenseModal.tsx`)에서 분리하여 C++20 `LicenseEngine` RPC 또는 Express 서버(`POST /api/license/verify`, `POST /api/license/demo-key`)에서만 처리.
+  - `server.ts`(`/api/fleet/poll`, `/api/fleet/dispatch`) 및 C++20 `NetV3Transport`에 LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`: RFC-1918 사설망·루프백만 허용, `169.254.x.x` 메타데이터/공인 IP 차단) 적용.
+  - WebView2 RPC에서 호스트 시크릿 무단 덮어쓰기 파라미터를 차단하고 Win32 폴백 UI 출력에 `htmlEscapeText()` 적용, `vite@^6.4.6`·`express@^4.22.3`·`@tailwindcss/vite@^4.3.5` 보안 패치 업그레이드 및 전체 공식 채널(`AhBiYout` · `(주)청운정보시스템`)·SSOT `v3.0.0` 문서 일괄 갱신.
 
 ---
 

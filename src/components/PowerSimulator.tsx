@@ -163,7 +163,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
 
             {forceClose && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 mb-6 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[10px] font-bold">
-                <span>⚡ {lang === 'en' ? 'Force Close Running Apps (/f) Active' : '실행 중인 앱 강제 종료 플래그 (/f) 적용됨'}</span>
+                <span>{lang === 'en' ? 'Force Close Running Apps (/f) Active' : '실행 중인 앱 강제 종료 플래그 (/f) 적용됨'}</span>
               </div>
             )}
 

@@ -96,10 +96,14 @@ std::string buildStatusJson(
 ) {
     auto lic = license.currentLicense();
     const auto& rg = transport.replayGuard();
+    auto nic = pc_v3::NetV3Transport::detectPrimaryInterface();
     std::ostringstream oss;
     oss << "{\"id\": \"" << pc_v3::jsonEscape(rpc_id) << "\", \"ok\": true, "
         << "\"proto_ver\": \"3.0\", "
         << "\"hwid\": \"" << pc_v3::jsonEscape(license.deviceHwid()) << "\", "
+        << "\"hostname\": \"" << pc_v3::jsonEscape(nic.hostname) << "\", "
+        << "\"mac\": \"" << pc_v3::jsonEscape(nic.mac) << "\", "
+        << "\"ip\": \"" << pc_v3::jsonEscape(nic.ip) << "\", "
         << "\"tier\": \"" << pc_v3::jsonEscape(lic.tier_name) << "\", "
         << "\"max_seats\": " << lic.max_seats << ", "
         << "\"receiver_enabled\": " << (state.receiver_enabled ? "true" : "false") << ", "
@@ -122,10 +126,7 @@ int main(int argc, char** argv) {
     bool headless = false;
     bool check_update = false;
     std::string scheduler_ip = "255.255.255.255";
-    std::string site_secret = "CisnetMasterToken2026";
-    if (const char* env_sec = std::getenv("POWERCONTROLLER_SITE_SECRET")) {
-        if (env_sec[0] != '\0') site_secret = env_sec;
-    }
+    std::string cli_secret;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -133,8 +134,10 @@ int main(int argc, char** argv) {
         else if (arg == "--headless") headless = true;
         else if (arg == "--check-update") check_update = true;
         else if (arg == "--scheduler" && i + 1 < argc) scheduler_ip = argv[++i];
-        else if (arg == "--secret" && i + 1 < argc) site_secret = argv[++i];
+        else if (arg == "--secret" && i + 1 < argc) cli_secret = argv[++i];
     }
+
+    std::string site_secret = Win32WebView2Host::loadOrCreateSiteSecret("PowerController", cli_secret);
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
@@ -211,7 +214,12 @@ int main(int argc, char** argv) {
 
         if (cmd_type == "add_rules" || cmd_type == "profile") {
             std::lock_guard<std::mutex> lk(state.mtx);
-            state.rules.push_back(ClientRule{rule_name, action, sched_time});
+            int count_to_add = static_cast<int>(std::clamp<int64_t>(
+                jsonExtractInt64(plaintext_json, "rules_added").value_or(1), 1, 20));
+            for (int idx = 0; idx < count_to_add; ++idx) {
+                std::string suffix = count_to_add > 1 ? (" #" + std::to_string(idx + 1)) : "";
+                state.rules.push_back(ClientRule{rule_name + suffix, action, sched_time});
+            }
             saveRulesToFile(state);
             return "{\"ok\": true, \"rules_count\": " + std::to_string(state.rules.size()) +
                    ", \"message\": \"Rule synced over v3.0\"}";
@@ -248,15 +256,28 @@ int main(int argc, char** argv) {
     std::thread beacon_thread([&]() {
         while (beacon_alive.load()) {
             auto lic = license.currentLicense();
+            auto nic = NetV3Transport::detectPrimaryInterface();
             size_t rcount = 0;
+            bool trun = false;
+            int rem = 0;
+            std::string amode;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 rcount = state.rules.size();
+                trun = state.timer_running;
+                rem = state.remaining_seconds;
+                amode = state.active_mode;
             }
             std::string telemetry = "{\"type\": \"beacon\", \"proto_ver\": \"3.0\", "
                                     "\"hwid\": \"" + jsonEscape(license.deviceHwid()) + "\", "
+                                    "\"hostname\": \"" + jsonEscape(nic.hostname) + "\", "
+                                    "\"mac\": \"" + jsonEscape(nic.mac) + "\", "
+                                    "\"ip\": \"" + jsonEscape(nic.ip) + "\", "
                                     "\"tier\": \"" + jsonEscape(lic.tier_name) + "\", "
                                     "\"rules_count\": " + std::to_string(rcount) + ", "
+                                    "\"timer_running\": " + std::string(trun ? "true" : "false") + ", "
+                                    "\"remaining_seconds\": " + std::to_string(rem) + ", "
+                                    "\"active_mode\": \"" + jsonEscape(amode) + "\", "
                                     "\"port\": " + std::to_string(transport.activeTcpPort()) + "}";
             transport.sendUdpBeaconV3(scheduler_ip, cfg.udp_beacon_port, telemetry);
             for (int step = 0; step < 20 && beacon_alive.load(); ++step) {
@@ -275,6 +296,10 @@ int main(int argc, char** argv) {
     host_cfg.virtual_host = "powercontroller.local";
     host_cfg.installer_prefix = "PowerController_Setup_";
     host_cfg.start_minimized_to_tray = start_tray;
+    host_cfg.initial_width = 860;
+    host_cfg.initial_height = 630;
+    host_cfg.min_width = 760;
+    host_cfg.min_height = 560;
 
     int exit_code = 0;
     if (!headless) {

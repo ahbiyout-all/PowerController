@@ -188,7 +188,7 @@ def build_cpp_binaries():
                     else:
                         built_sched = True
 
-    # Stage WebView2 UI bundle (dist/index.html + dist/assets) cleanly inside BOTH app folders
+    # Stage WebView2 UI bundle (dist/index.html + dist/assets + icons) cleanly inside BOTH app folders
     root_index = os.path.join(dist_dir, "index.html")
     root_assets = os.path.join(dist_dir, "assets")
     for stage_dir in (pc_stage, sched_stage):
@@ -198,6 +198,15 @@ def build_cpp_binaries():
             shutil.copy2(root_index, os.path.join(wv_stage_dist, "index.html"))
         if os.path.isdir(root_assets):
             shutil.copytree(root_assets, os.path.join(wv_stage_dist, "assets"), dirs_exist_ok=True)
+        for icon_name in ("PowerController.png", "PowerController.ico", "manifest.json"):
+            for src_cand in (
+                os.path.join(dist_dir, icon_name),
+                os.path.join(ROOT_DIR, "public", icon_name),
+                os.path.join(ROOT_DIR, icon_name),
+            ):
+                if os.path.exists(src_cand):
+                    shutil.copy2(src_cand, os.path.join(wv_stage_dist, icon_name))
+                    break
 
     # Copy WebView2Loader.dll if bundled in repo root or cpp/third_party
     for wv_cand in (

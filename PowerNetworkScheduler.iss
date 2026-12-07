@@ -86,6 +86,10 @@ Name: "startupicon"; Description: "{cm:CreateStartupIcon}"; GroupDescription: "{
 Source: "dist\PowerNetworkScheduler.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion
 Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "PowerController.png"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "PowerController.ico"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\manifest.json"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "public\manifest.json"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

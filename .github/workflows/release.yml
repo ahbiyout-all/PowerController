@@ -146,7 +146,7 @@ jobs:
           - **GitHub 계정**: `AhBiYout-all` (https://github.com/AhBiYout-all)
           - **저장소**: `PowerController` (https://github.com/AhBiYout-all/PowerController)
           - **공식 구글 블로그**: https://ahbiyoutvibe.blogspot.com/
-          - **소속사**: https://www.cisnet.co.kr
+          - **소속회사**: (주)청운정보시스템 (https://www.cisnet.co.kr)
           EOF
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then

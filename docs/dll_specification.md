@@ -1,12 +1,12 @@
 # PowerController 12대 순수 창작 DLL 명세서 (DLL C ABI Specification)
 
-**버전**: v2.9.2  
-**갱신 일자**: 2026-11-26  
+**버전**: v3.0.0  
+**갱신 일자**: 2026-12-07  
 
 ---
 
 ## 📌 문서 개요
-본 문서는 PowerController Suite의 저수준 Windows OS 제어, 암호화, 방화벽 COM 제어, 50~500대 LAN 관제 및 직접 전원 실행을 담당하는 **12대 순수 창작 네이티브 DLL**의 C ABI 익스포트 함수, 파라미터 규격, 반환값, 그리고 `native_bridge.py` 파이썬 바인딩 인터페이스를 정의합니다.
+본 문서는 PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`)의 저수준 Windows OS 제어, 암호화, 방화벽 COM 제어, 50~500대 LAN 관제 및 직접 전원 실행을 담당하는 **12대 순수 창작 네이티브 DLL**의 C ABI 익스포트 함수, 파라미터 규격, 반환값, C++20 `NativeHardwareSuite` 및 `native_bridge.py` 바인딩 인터페이스를 정의합니다.
 
 ---
 
@@ -163,7 +163,7 @@ ack_bytes = native_bridge.send_payload_with_ack("192.168.0.10", 9988, b'{"action
 mac = native_bridge.resolve_mac_via_arp("192.168.0.10")
 
 # 4. 방화벽 COM 일괄 등록 / 유휴 감시 / 디스플레이 DDC / 오디오 페이드
-native_bridge.batch_register_firewall_suite("C:\\Program Files\\PowerController", "2.9.2")
+native_bridge.batch_register_firewall_suite("C:\\Program Files\\PowerController", "3.0.0")
 idle_sec = native_bridge.get_system_idle_seconds()
 native_bridge.set_hardware_brightness(25)
 native_bridge.fade_master_volume_sync(0.0, 500)
@@ -187,4 +187,4 @@ g++ -O2 -shared -o CommanderTcpDispatcherNative.dll native/commander_tcp_dispatc
 gcc -O2 -shared -o CommanderPingScannerNative.dll native/commander_ping_scanner.c      -lkernel32 -lws2_32 -liphlpapi
 gcc -O2 -shared -o PowerExecNative.dll            native/power_exec_native.c           -lkernel32 -luser32 -ladvapi32 -lpowrprof
 ```
-> 루트 `build.bat` 또는 `python scripts/build_packages.py` 실행 시 시스템에 설치된 `gcc`/`clang`/`cl`을 자동 감지하여 12대 DLL 전체를 빌드·복사한 뒤 `PowerController.iss` 인스톨러에 번들링합니다.
+> 루트 `build_cpp.bat` 또는 `python scripts/build_packages.py` 실행 시 12대 DLL 전체를 빌드·스테이징한 뒤 `PowerController.iss` 및 `PowerNetworkScheduler.iss` 인스톨러에 번들링합니다.

@@ -22,8 +22,25 @@ struct DispatchItemResult {
     std::string ip;
     bool ok = false;
     std::string message;
+    std::string ack_plain_json;
     VerifyStatus status = VerifyStatus::Ok;
     double elapsed_ms = 0.0;
+};
+
+struct LocalInterfaceInfo {
+    std::string ip = "127.0.0.1";
+    std::string mac;
+    std::string hostname = "localhost";
+};
+
+struct HostProbeResult {
+    std::string ip;
+    uint16_t port = 9988;
+    bool reachable = false;
+    double latency_ms = 0.0;
+    std::string mac;
+    std::string hostname;
+    std::string error_message;
 };
 
 struct BatchDispatchSummary {
@@ -112,6 +129,30 @@ public:
     // 102-byte Wake-on-LAN Magic Packet (6x 0xFF + 16x MAC)
     static std::vector<uint8_t> buildWolMagicPacket(const std::string& mac_address);
     static bool sendWolMagicPacket(const std::string& mac_address, const std::string& broadcast_ip = "255.255.255.255", uint16_t port = 9);
+
+    // Genuine network discovery & host identification helpers
+    static bool isValidIpv4(const std::string& ip);
+    static bool isAllowedLanIpv4(const std::string& ip, bool allow_broadcast = false);
+    static std::vector<std::string> expandIpv4Range(
+        const std::string& start_ip,
+        const std::string& end_ip,
+        size_t max_hosts = 254
+    );
+    static LocalInterfaceInfo detectPrimaryInterface();
+    static std::string resolveHostname(const std::string& ip);
+    static std::string lookupArpMac(const std::string& ip);
+    static HostProbeResult probeTcpHost(
+        const std::string& ip,
+        uint16_t port = 9988,
+        int timeout_ms = 450
+    );
+    static std::vector<HostProbeResult> scanIpv4Range(
+        const std::string& start_ip,
+        const std::string& end_ip,
+        uint16_t port = 9988,
+        int timeout_ms = 400,
+        size_t max_workers = 32
+    );
 
     bool isLocalTargetMatch(const std::string& target_ip) const;
 

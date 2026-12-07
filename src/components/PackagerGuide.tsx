@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Archive, Copy, Check, Laptop, ShieldAlert, Sparkles, FileCode2, Package } from 'lucide-react';
+import { Archive, Copy, Check, Laptop, ShieldAlert, Sparkles, FileCode2, Package, Rocket, Radio } from 'lucide-react';
 import { APP_VERSION } from '../types';
 import type { AppLang } from '../utils/i18n';
 import { generatePythonScript, generateInnoSetupScript } from '../utils/scriptGenerators';
@@ -91,7 +91,7 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
         <div className="p-3.5 rounded-lg bg-blue-500/10 border border-blue-500/20 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <h4 className="text-[12px] font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 font-sans">
-              <span>🚀</span>
+              <Rocket className="w-3.5 h-3.5 shrink-0" />
               {lang === 'en' ? 'Official Windows PC Deployment & Release Center' : '공식 Windows PC 배포 및 설치 지원 센터'}
             </h4>
             <a
@@ -105,27 +105,29 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[10.5px]">
             <div className="p-2.5 rounded bg-gray-100 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1">
-              <div className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1">
-                <span>💻</span> {lang === 'en' ? 'Windows Official Installer (.exe)' : 'Windows 공식 설치 마법사 (.exe)'}
+              <div className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                <Laptop className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>{lang === 'en' ? 'General Utility Installer (.exe)' : '일반 사용자용 공식 설치 마법사 (.exe)'}</span>
               </div>
               <p className="text-gray-500 dark:text-gray-400 text-[10px]">
                 {lang === 'en'
-                  ? 'Inno Setup 6: Auto-kill -> Uninstall/Overwrite -> License -> Install -> Desktop Shortcut & Launch + Add/Remove Programs'
-                  : 'Inno Setup 6: 강제종료 -> 삭제/덮어쓰기 -> 라이선스 -> 설치 -> 바로가기·앱실행 + 프로그램 추가/제거 정식 등록'}
+                  ? 'C++20 Win32 + WebView2 Setup: Clean general-user UI, 12 native DLLs, desktop shortcut & Windows Add/Remove Programs'
+                  : 'C++20 Win32 + WebView2 독립 패키지: 순수 전원 제어 UI, 12종 네이티브 DLL 및 Windows 정식 설치/제거'}
               </p>
               <div className="font-mono text-[10px] text-emerald-500 font-semibold tabular-nums">
                 {safeName}_Setup_v{APP_VERSION}.exe
               </div>
             </div>
             <div className="p-2.5 rounded bg-gray-100 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 space-y-1">
-              <div className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1">
-                <span>📡</span> {lang === 'en' ? 'Remote PC Network Commander' : '사내망 원격 PC 통합 제어 타워'}
+              <div className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <span>{lang === 'en' ? '50-PC Network Control Tower Setup (.exe)' : '50대 통합 관제 전용 설치 마법사 (.exe)'}</span>
               </div>
               <p className="text-gray-500 dark:text-gray-400 text-[10px]">
-                {lang === 'en' ? 'Standalone network scheduler for LAN remote power control' : '사내 PC 원격 종료/재시작/절전 관제 콘솔'}
+                {lang === 'en' ? 'Independent C++20 network scheduler installer for 50-PC LAN scan, TCP 9988 control & staggered WOL' : 'C++20 기반 50대 LAN 실시간 스캔, TCP 9988 제어 및 순차 WOL 전용 독립 패키지'}
               </p>
-              <div className="font-mono text-[10px] text-blue-500 font-semibold">
-                PowerNetworkScheduler.exe
+              <div className="font-mono text-[10px] text-blue-500 font-semibold tabular-nums">
+                PowerNetworkScheduler_Setup_v{APP_VERSION}.exe
               </div>
             </div>
           </div>

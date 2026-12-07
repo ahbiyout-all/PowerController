@@ -42,8 +42,9 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
    - 구버전 v2.9.x 평문/미서명 패킷 원천 차단, `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, UTC `±60s` 및 `8,192`-슬롯 논스 리플레이 방어 적용.
 3. **HWID 바인딩 상용 라이선스 엔진 (`PCR3`) & 좌석 수 제한**
    - 장치 HWID(`PC30-...`) 기반 오프라인 서명 키 검증으로 Trial(5대) · Pro(50대) · Enterprise(무제한) 제어 쿼터 강제.
-4. **3차 전수 자아성찰(Deep Audit) UAC/LAN/CI 하드닝**
-   - `%LOCALAPPDATA%\PowerController\` 데이터·`WebView2Cache` 격리 저장(`Program Files` `E_ACCESSDENIED` 해결), 실LAN 다중 NIC UDP 9985 `"auto"` 매칭, WOL IP·JSON 경계 검증 및 GitHub Actions WebView2 NuGet SDK 자동 빌드 적용.
+4. **3·4차 전수 자아성찰(Deep Audit) UI 분리 · 보안 하드닝 · CI 안정화**:
+   - 일반 사용자용 `PowerController.exe`를 베이지 기본 테마 `860×630` 표준 유틸리티 창으로 정돈(이모지·네트워크·라이선스 요소 분리)하고, 관리자용 `PowerNetworkScheduler.exe`는 실제 LAN 통신 기반 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할로 구축.
+   - 헤더 로고 `naturalWidth` 폴백 및 `dist/` 번들 복사 보강, OS CSPRNG 시크릿 자동 생성, 서버/C++ 전용 라이선스 검증 분리, LAN 전용 IPv4 SSRF 가드 및 WebView2 RPC HTML 이스케이프 적용.
 
 ---
 
@@ -59,8 +60,11 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
 
 Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저장소에서 안전하게 바로 다운로드하실 수 있습니다.
 
-- 📥 **공식 설치 파일 다운로드 (Direct Download)**:  
+- 📥 **일반 사용자용 설치 파일 (PowerController)**:  
   **[PowerController_Setup_v3.0.0.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.0.0/PowerController_Setup_v3.0.0.exe)**
+
+- 🏫 **관리자용 50대 관제 설치 파일 (PowerNetworkScheduler)**:  
+  **[PowerNetworkScheduler_Setup_v3.0.0.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.0.0/PowerNetworkScheduler_Setup_v3.0.0.exe)**
 
 - 🌐 **GitHub 공식 릴리즈 배포 페이지**:  
   [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.0.0](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.0.0)
@@ -81,7 +85,7 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 | **최신 배포 버전** | **v3.0.0** (Semantic Versioning 2.0 준수) |
 | **네이티브 아키텍처** | C++20 Win32 COM + Microsoft Edge WebView2 + 12 Pure Custom DLLs |
 | **빌드 패키지** | Inno Setup 6 공식 인스톨러 |
-| **설치 파일명** | `PowerController_Setup_v3.0.0.exe` |
+| **설치 파일명** | `PowerController_Setup_v3.0.0.exe` · `PowerNetworkScheduler_Setup_v3.0.0.exe` |
 | **라이선스** | Commercial License (`PCR3` HWID-Bound) + MIT Open Source Notice |
 | **단일 버전 원천** | `package.json` (`v3.0.0`) 기준 전 컴포넌트 100% 일치 |
 
@@ -107,8 +111,8 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 - 🐙 **GitHub 공식 계정**: **AhBiYout-all** ([https://github.com/AhBiYout-all](https://github.com/AhBiYout-all))
 - 📂 **프로젝트 저장소**: **PowerController** ([https://github.com/AhBiYout-all/PowerController](https://github.com/AhBiYout-all/PowerController))
 - 📝 **공식 기술 블로그 (Blogger)**: **AhBiYout Vibe** ([https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/))
-- 🏢 **소속사**: **CISNet**
-- 🌐 **소속사 공식 웹사이트**: **[http://www.cisnet.co.kr/](http://www.cisnet.co.kr/)** (https://www.cisnet.co.kr)
+- 🏢 **소속사**: **(주)청운정보시스템 (Cheongun Information System Co., Ltd.)**
+- 🌐 **소속사 공식 웹사이트**: **[https://www.cisnet.co.kr/](https://www.cisnet.co.kr/)**
 
 ---
 
@@ -116,10 +120,10 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 
 PowerController의 첫 릴리즈부터 현재까지의 전체 누적 패치 이력입니다:
 
-### [v3.0.0] - 2026-12-02 (Commercial Release)
-- **C++20 Win32 + WebView2 하이브리드 전면 전환**: 클라이언트·네트워크 스케줄러 양측을 초경량 C++20 네이티브 바이너리로 전환하고 12대 순수 창작 DLL 직결 및 양방향 JSON-RPC 브리지 구축.
-- **Commercial Protocol v3.0 & 엄격 `ReplayGuard`**: v2.9.x 비호환 거부, Canonical HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][XOR Cipher]`, UTC `±60s` 및 `8192`-슬롯 논스 리플레이 차단 적용.
-- **HWID 바인딩 상용 라이선스 (`PCR3`)**: `PC30-...` 하드웨어 지문 기반 Trial(5대) / Pro(50대) / Enterprise(무제한) 제어 쿼터 강제 및 3차 전수 감사(`%LOCALAPPDATA%` UAC 격리·실LAN `"auto"` NIC 매칭·CI WebView2 SDK 빌드) 완료.
+### [v3.0.0] - 2026-12-07 (Commercial Release · 4차 전수 감사 반영)
+- **C++20 Win32 + WebView2 하이브리드 전면 전환**: 클라이언트(`PowerController.exe`)·네트워크 관제(`PowerNetworkScheduler.exe`) 양측을 독립 인스톨러와 초경량 C++20 네이티브 바이너리로 완전 분리.
+- **일반 사용자 UX 개편 & 실구동 50대 관제**: 일반 사용자 앱 베이지 기본 `860×630` 4탭 유틸리티(이모지·관리자 요소 제거) 및 50대 네트워크 관제 2단 분할·실제 LAN 통신 전환.
+- **Commercial Protocol v3.0 & 보안 하드닝**: v2.9.x 거부, Canonical HMAC-SHA256, `ReplayGuard`, OS CSPRNG 시크릿 저장소, 서버/C++ 전용 `PCR3` 라이선스 검증, LAN IPv4 SSRF 가드 및 WebView2 RPC HTML 이스케이프 적용.
 
 ### [v2.9.2] - 2026-11-26
 - **50대 컴퓨터실 통합 원격 제어 타워 & 개별 디바이스 제어판**: 5/8/10열 좌석 배치 그리드/목록 뷰 전환, IP 대역 스캔, RFC-4180 CSV 일괄 매핑, 24스레드 병렬 전송 및 실패 재시도, 교시별 프로필 배포, 순차 WOL, OS 언어 자동 감지(`KO`/`EN`) 구축.
@@ -206,4 +210,4 @@ PowerController의 첫 릴리즈부터 현재까지의 전체 누적 패치 이�
 
 > **구글 블로그(Blogger) 라벨 정책 준수 안내**: 해시태그(`#`) 기호를 제외한 콤마(,) 구분형 순수 키워드 형태로 구성 (구글 블로그는 라벨 등록 시 `#` 기호가 포함되면 URL 인코딩 및 태그 분류 오류를 유발하므로 순수 단어로 입력해야 합니다). 한글/영어 혼합 구성, 총 18개 (20개 이하 요건 충족), 콤마 포함 총 163자 (200글자 이내 요건 완벽 충족).
 
-PowerController, PC종료예약, 윈도우자동종료, 전원스케줄러, 원격종료, 원격제어, 다국어자동감지, 컴퓨터자동종료, 윈도우11, 타이머, 절전모드, 시스템종료, InnoSetup, WindowsTimer, AutoShutdown, WakeOnLAN, AhBiYout, CISNet
+PowerController, PC종료예약, 윈도우자동종료, 전원스케줄러, 원격종료, 원격제어, 다국어자동감지, 컴퓨터자동종료, 윈도우11, 타이머, 절전모드, 시스템종료, InnoSetup, WindowsTimer, AutoShutdown, WakeOnLAN, AhBiYout, 청운정보시스템

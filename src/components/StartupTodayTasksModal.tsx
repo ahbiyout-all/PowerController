@@ -82,10 +82,10 @@ export default function StartupTodayTasksModal({
   onClose,
   tasks,
   lang,
-  theme = 'dark',
+  theme = 'beige',
   onNavigateToScheduler,
 }: StartupTodayTasksModalProps) {
-  const currentModalTheme = modalThemeConfigs[theme] || modalThemeConfigs.dark;
+  const currentModalTheme = modalThemeConfigs[theme] || modalThemeConfigs.beige;
   const [countdown, setCountdown] = useState<number>(5);
 
   useEffect(() => {
@@ -221,10 +221,10 @@ export default function StartupTodayTasksModal({
                       <span>•</span>
                       <span className={`font-mono font-semibold ${currentModalTheme.highlightText}`}>
                         {task.time
-                          ? `🕒 ${task.time}`
+                          ? task.time
                           : lang === 'en'
-                          ? `⏱️ Every ${task.intervalMinutes}m`
-                          : `⏱️ ${task.intervalMinutes}분 간격`}
+                          ? `Every ${task.intervalMinutes}m`
+                          : `${task.intervalMinutes}분 간격`}
                       </span>
                     </div>
                   </div>

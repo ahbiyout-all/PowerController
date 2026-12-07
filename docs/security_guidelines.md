@@ -29,11 +29,12 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
   - 원격 네트워크를 통해 수신된 스케줄에 `pre_command`가 포함된 경우 보안 감사 경고 로그(`🚨 [보안 감사] 원격 사전 명령어 등록`)를 명시적으로 기록합니다.
   - 위험한 문자열 패턴 검증 및 비인가 네트워크 스케줄 등록 시 실행 권한을 엄격히 통제합니다.
 
-### 3) [권고 사항] 하드코딩된 기본 마스터 복구 키(`DEFAULT_MASTER_RECOVERY_KEY`) 관리
-* **위협 분석**: 소스 코드에 명시된 기본 비상 복구 키(`PowerRescue#2026!Admin`)를 그대로 사용할 경우, 내부망 공격자가 이를 악용할 수 있습니다.
+### 3) [보안 패치 완료] 하드코딩 기본 마스터 복구 키 제거 및 환경변수/CSPRNG 전환
+* **취약점 분석**: 과거 버전에서 소스 코드 내 고정 문자열을 비상 복구 키로 두던 패턴은 역공학 시 내부망 공격자에게 악용될 소지가 있었습니다.
 * **개선 조치**:
-  - **환경변수 지정**: 시스템 환경변수 `POWER_TIMER_MASTER_KEY`에 사내 전용 고유 비밀번호를 등록하여 기본 키를 오버라이드.
-  - **설정 파일 지정**: 프로그램 실행 폴더에 `power_master_key.txt`를 배치하여 관리자 고유 키를 정의.
+  - 모든 소스 코드(`main.py`, `network_scheduler.py`, `server.ts`, `src/App.tsx`)에서 하드코딩된 기본 마스터 키를 완전히 제거했습니다.
+  - **환경변수 지정**: 시스템 환경변수 `POWER_TIMER_MASTER_KEY`에 사내 전용 고유 비밀번호를 등록해 사용할 수 있습니다.
+  - **런타임 설정**: 관리자 설정 파일(`power_master_key.txt`) 또는 보안 저장소(`.data/fleet_security_v3.json`)에 기관별 고유 키를 저장해 사용합니다.
 
 ### 4) [암호학적 무결성] `ScheduleCrypto.dll` 기반 스케줄 데이터 위/변조 및 전원 공격 원천 차단
 * **위협 분석**: 사내 배포용 예약 스케줄(`power_scheduler_rules.json`) 또는 원클릭 스케줄 주입기(`ApplySharedSchedules.exe`)의 내용이 공격자에 의해 악의적으로 조작되어 임의 시각에 시스템을 대량 종료시킬 위험 존재.
@@ -61,14 +62,20 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
   - Windows `MachineGuid` + 볼륨 시리얼 + 물리 MAC 기반 `PC30-...` HWID에 바인딩된 `PCR3` 라이선스로 Trial(5대) / Pro(50대) / Enterprise(무제한) 제어 쿼터를 백엔드(`NetV3Transport`)에서 직접 강제.
   - `Win32WebView2Host::writableDataPath()`로 `.lic`, `WebView2Cache`, 규칙/로스터 JSON을 `%LOCALAPPDATA%\PowerController\`에 안전 분리 저장.
 
+### 8) [v3.0.0 4차 감사] CSPRNG 자동 생성 시크릿 · 서버/네이티브 전용 라이선스 검증 · LAN SSRF & RPC 하드닝
+* **CSPRNG 런타임 시크릿 영구 저장**: `POWERCONTROLLER_SITE_SECRET` 환경변수가 지정되지 않은 경우, C++20(`loadOrCreateSiteSecret` -> `%LOCALAPPDATA%\<AppName>\site_secret.dat`)과 Express 서버(`.data/fleet_security_v3.json`) 및 Python 앱이 기동 시 OS 암호학적 난수 생성기(BCryptGenRandom / `node:crypto` `randomBytes` / `secrets`)로 32바이트 고유 시크릿을 자동 생성해 저장합니다. 하드코딩된 공용 토큰은 더 이상 존재하지 않습니다.
+* **상용 라이선스 서명/검증의 서버·네이티브 분리**: 클라이언트 브라우저 번들(`src/utils/licenseV3.ts`, `CommercialLicenseModal.tsx`)에서 서명 비밀키와 오프라인 키 생성/검증 구현을 완전히 제거하고, C++20 `LicenseEngine` RPC 또는 Express 백엔드(`POST /api/license/verify`, `POST /api/license/demo-key`)로만 처리합니다.
+* **LAN 전용 IPv4 SSRF 가드 (`isAllowedLanIpv4`)**: `server.ts`(`/api/fleet/poll`, `/api/fleet/dispatch`) 및 C++20 `NetV3Transport`는 사설 IPv4 대역(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)과 루프백(`127.0.0.0/8`)만 허용하고, 클라우드 메타데이터(`169.254.0.0/16`), 공인 IP, 잘못된 문자열 요청은 HTTP `400` / 전송 거부로 즉시 차단합니다.
+* **WebView2 RPC 신뢰 경계 및 HTML 이스케이프**: WebView2 프론트엔드의 RPC 페이로드에서 호스트가 보관 중인 비밀키를 덮어쓰는 신뢰되지 않은 파라미터 주입을 제거하고, Win32 폴백 대화상자 출력 전 `htmlEscapeText()` 처리를 적용했습니다.
+
 ---
 
 ## ⚙️ 3. 운영 환경별 보안 강화 실천 수칙
 
 ### 🏢 A. 사내망 / 엔터프라이즈 환경 운영 지침
-1. **사내 전용 사이트 시크릿 및 라이선스 서명 키 의무 교체**:
-   - 환경변수 `POWERCONTROLLER_SITE_SECRET` (기본값 `CisnetMasterToken2026` 대체) 및 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`을 GPO/사내 보안 정책에 따라 고유 난수로 지정하십시오.
-   - 필요 시 `power_master_key.txt` 또는 `POWER_TIMER_MASTER_KEY` 역시 사내 표준 키로 교체하십시오.
+1. **사내 전용 사이트 시크릿 및 라이선스 서명 키 관리**:
+   - 최초 기동 시 자동 생성되는 OS CSPRNG 시크릿(`site_secret.dat`, `.data/fleet_security_v3.json`)을 사용하거나, 전사 통일 키가 필요한 경우 환경변수 `POWERCONTROLLER_SITE_SECRET` 및 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`을 GPO/사내 보안 정책으로 배포하십시오.
+   - 필요 시 `power_master_key.txt` 또는 `POWER_TIMER_MASTER_KEY` 역시 사내 표준 키로 설정하십시오.
 2. **복합 보안 토큰 설정**:
    - 영문 대소문자, 숫자, 특수문자를 혼합한 12자리 이상의 강력한 보안 인증 토큰(`network_auth_token`)을 설정하십시오.
 3. **네트워크 세그먼트 분리 (VLAN/VPN)**:

@@ -58,9 +58,9 @@ npm run build
 build_cpp.bat
 python scripts/build_packages.py
 ```
-1. `dist\index.html` WebView2 UI 자산 최신화 (`npm run build`)
+1. `dist\index.html`, `dist\PowerController.png`, `dist\manifest.json` WebView2 UI 자산 최신화 (`npm run build`)
 2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증
-3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.0.exe`** 생성
+3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.0.exe`** 및 **`PowerNetworkScheduler_Setup_v3.0.0.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
 
 ---
 
@@ -91,20 +91,8 @@ python scripts/build_packages.py
 빌드 완료 후 `PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
 
 - [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.0.0` / `proto_ver: "3.0"`으로 표시되는지 확인.
-- [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 하위에 `WebView2Cache` 및 `.lic` 파일이 생성되고 재실행 후 유지되는지 확인.
-- [ ] **개별 디바이스 원격 제어판 (`DeviceController`)**:
-  - 웹 제어판 모달 및 데스크톱 시뮬레이터 4번째 창에서 감지된 디바이스별 `Shutdown` / `Restart` / `Sleep` 즉시 제어 및 창 최대화(`Maximize`) 스크롤이 정상 작동하는지 확인.
-- [ ] **브라우저/OS 언어 자동 감지 및 동적 스크립트 생성**:
-  - 첫 실행 시 브라우저 언어(`KO`/`EN`)가 자동 적용되며, 수동 전환 및 `[Auto Reset]` 시 UI 레이블과 Python/Inno Setup 생성 스크립트 주석이 즉시 동기화되는지 확인.
-- [ ] **4대 테마 라이트 모드(`White`/`Beige`) 고대비 가독성**:
-  - 밝은 테마 전환 시 웹 상단 위젯(특히 `Slim Bar` 설정 드로어 포함) 및 데스크톱 4대 창·설정 모달 텍스트가 묻히지 않고 선명히 읽히는지 확인.
-- [ ] **10대 인기 스케줄 프리셋**:
-  - `스케줄러` 창에서 **[💡 인기 프리셋 불러오기]** 클릭 시 10종 시나리오가 원클릭으로 폼에 자동 채워지는지 확인.
-- [ ] **라이선스 한/영 2종류 전환 툴바**:
-  - 메인 창 하단 **[📄 라이선스 및 약관 동의 고지서]**를 열고 상단 `[ 🇰🇷 KO ]` / `[ 🇺🇸 EN ]` 클릭 시 언어가 즉시 바뀌는지 확인.
-- [ ] **독립형 스케줄러 원격 즉시 전원 제어**:
-  - `PowerNetworkScheduler.exe`에서 대상 PC 선택 후 `🛑 대상 PC 즉시 종료` / `🔄 대상 PC 즉시 다시시작` 버튼이 작동하는지 확인.
-- [ ] **보안 인증 토큰 및 비상 복구 센터**:
-  - `PowerNetworkScheduler.exe`의 **[🚨 토큰 분실 복구]**에서 마스터 키를 이용한 토큰 조회 및 재설정이 정상 동작하는지 확인.
-- [ ] **미니 위젯 5종 테마 및 설정 저장 지속성**:
-  - `네온 링`, `사이버 HUD`, `초슬림 바`, `레트로 LED`, `클린 카드` 테마 변경 후 재부팅 시 `%APPDATA%\PowerController\power_timer_settings.json`에 영구 유지되는지 확인.
+- [ ] **헤더 로고 자산 및 베이지 초기 UI (`PowerController.exe`)**: 상단 로고(`PowerController.png`)가 깨짐 없이 로드되고(`naturalWidth === 0` 시 `<Power />` 폴백), 최초 시작 시 `beige` 테마·`860×630` 표준 4탭 유틸리티 화면(네트워크/관리 요소 분리, 이모지 미노출)으로 표시되는지 확인.
+- [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 하위에 `WebView2Cache`, `.lic`, `site_secret.dat`가 생성되고 재실행 후 유지되는지 확인.
+- [ ] **50대 네트워크 관제 2단 분할 및 실통신 (`PowerNetworkScheduler.exe`)**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널에서 실제 호스트 폴링·배치·WOL(`isAllowedLanIpv4` 검증 포함) 및 ReplayGuard 차단 테스트가 동작하는지 확인.
+- [ ] **브라우저/OS 언어 자동 감지 및 4대 테마 고대비**: `beige`/`white`/`gray`/`dark` 4종 테마 전환과 `KO`/`EN` 전환 시 텍스트 가독성과 대비가 유지되는지 확인.
+- [ ] **미니 위젯 5종 테마 및 설정 저장 지속성**: `네온 링`, `사이버 HUD`, `초슬림 바`, `레트로 LED`, `클린 카드` 설정이 `%LOCALAPPDATA%\PowerController\` 및 로컬 스토리지에 유지되는지 확인.

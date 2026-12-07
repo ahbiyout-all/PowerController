@@ -29,6 +29,21 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-07] - 4차 전수 자아성찰(Deep Audit) · UX 분리 개편 · 보안 하드닝 & SSOT 문서 현행화
+
+1. **UX 분리 및 디자인 일관성 확립 (`App.tsx`, `DesktopAppView.tsx`, `CompactWidget.tsx`, `LabNetworkFleetPanel.tsx`, `index.html`, `public/manifest.json`)**:
+   - 일반 사용자용 `PowerController`를 최초 시작 테마 **베이지(`beige`)**·`860×630` 표준 유틸리티 창(4탭: 간편 제어/스케줄/동작 기록/환경 설정)으로 정리하고 네트워크·관리·라이선스 요소와 UI 이모지·장식 배지를 제거.
+   - `PowerNetworkScheduler`를 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널 2단 분할로 재편하고 가짜 지연/모의 응답을 제거해 실제 TCP/UDP LAN 통신(`NetV3Transport` / Express `/api/fleet/*`)과 연동.
+   - 헤더 로고 아이콘 깨짐 문제를 `PowerController.png` `naturalWidth` 검증 폴백, 상대 경로(`./PowerController.png`) 정규화, `build_packages.py`의 양측 앱 `dist/` 자산 스테이징으로 해결.
+2. **보안 아키텍처 심층 감사 및 결함 제거 (`server.ts`, `cpp/`, `src/utils/licenseV3.ts`, `CommercialLicenseModal.tsx`, `main.py`, `network_scheduler.py`)**:
+   - 모든 하드코딩 공용 시크릿/마스터 키 기본값을 제거하고 `POWERCONTROLLER_SITE_SECRET` 미지정 시 OS CSPRNG 32바이트 시크릿 자동 생성·저장(`site_secret.dat`, `.data/fleet_security_v3.json`) 구축.
+   - 상용 `PCR3` 라이선스 서명·검증을 브라우저 번들에서 제거하고 C++20 `LicenseEngine` RPC 및 Express API(`/api/license/verify`, `/api/license/demo-key`)로 이전.
+   - LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`), WebView2 RPC 시크릿 무단 덮어쓰기 차단 및 `htmlEscapeText()` 적용, `vite@^6.4.6`·`express@^4.22.3`·`@tailwindcss/vite@^4.3.5` 업그레이드 완료.
+3. **SSOT 버전(`v3.0.0`) · 공식 소속(`(주)청운정보시스템`) · 전체 기술 문서 동기화**:
+   - `scripts/sync_version.py` 실행 및 `/README.md`·`/docs/*` 20종 문서의 버전·이중 인스톨러·보안 가이드라인 현행화.
+
+---
+
 ### 📅 [2026-12-02] - Commercial v3.0.0 C++20 Win32 + WebView2 전면 전환 및 전수 자아성찰(Deep Audit) 3차 결함 수정
 
 #### 1. C++20 Commercial v3.0.0 코어 엔진 및 Win32 + WebView2 하이브리드 아키텍처 구축

@@ -7,8 +7,8 @@
 ## 💡 주요 기능 소개 (Core Features)
 
 PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
-* **`PowerController.exe` (`PowerController_Setup_v3.0.0.exe`)**: 개별 PC 로컬 전원 제어 · 다중 스케줄 · 원격 수신 에이전트 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)
-* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.0.0.exe`)**: 실행 즉시 50대 네트워크 관제 전용 대시보드로 진입하는 원격 통합 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`, HWID 상용 라이선스 `PCR3` · 암호화 v3.0 프로토콜 · 개별 셀프 업데이트)
+* **`PowerController.exe` (`PowerController_Setup_v3.0.0.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
+* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.0.0.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP 9988/UDP 9985·9986/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
 
 ### 1. ⏱ 실시간 간편 제어 및 시간 타이머 (Timer)
 *   **지연 타이머 예약**: "몇 시간, 몇 분, 몇 초 후에 컴퓨터를 꺼줘"와 같은 시간 차원 지연을 세밀하게 제어할 수 있습니다.
@@ -17,7 +17,7 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 
 ### 2. 📅 고급 다중 스케줄러 (Scheduler)
 *   **다차원 주기/요일 반복 플랜**: 매일 반복, 평일/주말 반복, 특정 요일 선택 반복, 특정 시각 1회 실행, 특정 시간 간격 주기(Interval) 구동을 지원합니다.
-*   **원클릭 타임스탬프 도구**: 스케줄 이름 작성 시 `[앞에 추가]`, `[뒤에 추가]` 버튼을 눌러 현재 시각(`[YYYY-MM-DD HH:mm]`)을 손쉽게 제목 메모에 삽입할 수 있습니다.
+*   **10대 인기 스케줄 프리셋**: 퇴근 시간 종료, 야간 종료, 점심시간 절전 등 자주 쓰는 일정을 드롭다운에서 한 번에 불러옵니다.
 *   **스마트 기본값**: 스케줄 추가 시 전원 행동의 기본값이 가장 빈번히 사용되는 **'종료(Shutdown)'**로 기본 설정되어 빠른 작업이 가능합니다.
 
 ### 3. 📌 상단 고정 컴팩트 위젯 맞춤 커스터마이저 (Floating Widget Customizer)
@@ -136,12 +136,9 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 *   **대표 로고 아이콘**: 네온 사이언/에메랄드 파워 심볼이 프레임에 꽉 차는 고화질 디자인으로 리마스터링되어, 윈도우 바탕화면, 작업표시줄, 스마트폰 홈 화면 어디서나 선명하고 고급스럽게 표시됩니다.
 *   **전원 모드 버튼 혁신**: 밋밋한 작은 이모지 대신 고화질 풀-사이즈 벡터 아이콘(`w-5 h-5`)과 글래스모피즘 쉐이딩이 적용되어, 버튼을 누를 때마다 고유 테마 컬러(로즈 레드, 블루, 인디고, 앰버, 에메랄드, 핑크) 네온 링이 화려하게 점등합니다.
 
-### 23. 📱 모바일(Android / iPhone iOS) 스마트 원격 리모컨 가이드 (v2.9.1)
-*   **모바일 역할 (스마트 원격 리모컨)**: 스마트폰에서 집이나 사무실의 PC들을 원격으로 전원 종료, 재부팅, 절전, WOL 원격 부팅시키는 강력한 파워 리모컨 역할을 수행합니다.
-*   **Android 전용 터치 앱 (`.apk`)**: APK 파일을 안드로이드 폰으로 전송 후 터치하여 즉시 설치할 수 있습니다.
-*   **iPhone iOS IPA & Safari 무설치 PWA**:
-    *   **AltStore / Sideloadly**: `PowerController-v2.9.2.ipa` 패키지를 사이드로딩 설치.
-    *   **Safari 홈 화면 추가 (무설치 원터치 ⭐)**: 아이폰 Safari에서 접속 후 하단 **[공유] ➔ [홈 화면에 추가]**를 누르면, 앱스토어 앱과 동일하게 고화질 아이콘이 생성되며 브라우저 주소창 없는 전체화면 독립 앱으로 작동합니다.
+### 23. 📱 모바일(Android / iPhone iOS) 원격 웹 대시보드 안내
+*   **모바일 원격 제어**: 스마트폰 웹 브라우저에서 서버 대시보드에 접속하여 동일 LAN 내 등록 PC들의 전원 종료, 재부팅, 절전, WOL 원격 기상을 실행할 수 있습니다.
+*   **Safari 홈 화면 추가 (PWA)**: 아이폰 Safari에서 접속 후 하단 **[공유] ➔ [홈 화면에 추가]**를 누르면 전체화면 앱 아이콘으로 등록됩니다. (`manifest.json` v3.0.0 적용)
 
 ### 24. 📉 기능 보존 무손실 파일 용량 최적화 (v2.9.1)
 *   Vite 번들 코드 스플리팅, PNG 메타데이터 스트립, Inno Setup LZMA2/Ultra64 고효율 압축 및 ZIP 레벨 9 패키징을 통해 앱의 모든 기능을 100% 온전히 유지하면서 배포본 크기를 획기적으로 경량화하였습니다.
@@ -206,5 +203,6 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 ---
 
 ## 📞 고객 지원 및 공식 커뮤니티
+*   **개발자 / 저작권자**: AhBiYout ([https://github.com/AhBiYout-all/PowerController](https://github.com/AhBiYout-all/PowerController))
 *   **공식 블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)
-*   **공식 배포자**: cisnet.co.kr / AhBiYout
+*   **소속사**: (주)청운정보시스템 ([https://www.cisnet.co.kr](https://www.cisnet.co.kr))

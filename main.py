@@ -132,7 +132,7 @@ SIDEBAR_THEME_FILE = get_data_filepath("sidebar_theme_config.json")
 HISTORY_FILE = get_data_filepath("power_controller_history.log")
 DEFAULT_PORT = 3032
 
-DEFAULT_MASTER_RECOVERY_KEY = "PowerRescue#2026!Admin"
+DEFAULT_MASTER_RECOVERY_KEY = ""
 
 def get_local_mac():
     """로컬 네트워크 어댑터의 MAC 주소를 추출하여 Wake-on-LAN 원격 부팅 지원용으로 반환합니다."""
@@ -7010,9 +7010,9 @@ if __name__ == "__main__":
 
         # 관리자 토큰 분실 대비: 마스터 비상 복구 키 권한 검증
         master_actual = get_master_recovery_key()
-        is_master_authorized = (
-            (master_key_input and master_key_input == master_actual) or
-            (client_token and client_token == master_actual)
+        is_master_authorized = bool(master_actual) and (
+            (bool(master_key_input) and master_key_input == master_actual) or
+            (bool(client_token) and client_token == master_actual)
         )
 
         # ScheduleCrypto 디지털 서명 무결성 감사

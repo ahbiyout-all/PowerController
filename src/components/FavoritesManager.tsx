@@ -60,8 +60,8 @@ const get_mode_meta = (lang: 'ko' | 'en'): Record<PowerMode, { label: string; bg
   alarm: { label: lang === 'en' ? 'Alarm' : '알람', bg: 'bg-pink-500/10 dark:bg-pink-950/20', border: 'border-pink-500/30 dark:border-pink-500/20', text: 'text-pink-500', icon: Clock, glow: 'group-hover:border-pink-400' },
 });
 
-export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'dark' }: FavoritesProps) {
-  const currentFavTheme = favThemeConfigs[theme] || favThemeConfigs.dark;
+export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'beige' }: FavoritesProps) {
+  const currentFavTheme = favThemeConfigs[theme] || favThemeConfigs.beige;
   const [favorites, setFavorites] = useState<FavoritePreset[]>([]);
   const [newLabel, setNewLabel] = useState('');
   const [newMode, setNewMode] = useState<PowerMode>('shutdown');

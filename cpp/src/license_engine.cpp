@@ -75,7 +75,8 @@ std::string LicenseEngine::defaultVendorSecret() {
     if (const char* env = std::getenv("POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET")) {
         if (env[0] != '\0') return std::string(env);
     }
-    return "PCR3_VENDOR_ED_ROOT_SIGNING_2026_COM";
+    static const std::string kEphemeralVendorKey = CryptoV3::generateNonceHex(32);
+    return kEphemeralVendorKey;
 }
 
 int64_t LicenseEngine::currentUtcYyyyMmDd() {

@@ -7,11 +7,12 @@
 ## 1. 프로젝트 개요 (Overview)
 
 PowerController v3.0.0은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
-*   **프론트엔드**: React 19 + Vite + TypeScript + Tailwind CSS 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` / `cppWebViewBridge.ts`.
-*   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
-*   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 경로 격리(`WebView2Cache`, `.lic`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
+*   **프론트엔드**: React 19 + Vite (`^6.4.6`) + TypeScript + Tailwind CSS v4 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` (RPC·API 클라이언트) / `cppWebViewBridge.ts`. 최초 실행 기본 테마는 `beige`이며 이모지 없는 고대비 UI를 사용합니다.
+*   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`, `860×630` 일반 사용자 유틸리티) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`, 50대 LAN 관제 타워) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
+*   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `isAllowedLanIpv4` SSRF 가드), CSPRNG 시크릿 저장소(`/api/fleet/security`) 및 서버 전용 `PCR3` 라이선스 검증·데모 발급(`/api/license/verify`, `/api/license/demo-key`) 제공.
+*   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 경로 격리(`WebView2Cache`, `.lic`, `site_secret.dat`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
 *   **Commercial v3.0 암호화 & 라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256), `ReplayGuard` (`±60s` UTC / `8192` 논스 캐시, `v2.9.x` 차단), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
-*   **배포 패키징 엔진**: CMake + Visual Studio/MinGW (`build_cpp.bat`) + `scripts/build_packages.py` + Windows 표준 Inno Setup 6 (`PowerController.iss`).
+*   **배포 패키징 엔진**: CMake + Visual Studio/MinGW (`build_cpp.bat`) + `scripts/build_packages.py` + Windows 표준 Inno Setup 6 이중 인스톨러(`PowerController.iss`, `PowerNetworkScheduler.iss`).
 *   **라이선스 체계**: 한국어 및 영어 2종류 표준 약관(`docs/LICENSE_ko.txt`, `docs/LICENSE_en.txt`) 및 상용 HWID 라이선스 모델 병행.
 *   **버전 관리 표준**: Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH) 3단계 규약 준수.
 
@@ -37,9 +38,11 @@ PowerController v3.0.0은 초경량 네이티브 C++20 윈도우 호스트와 �
 ├── docs/                         # 공식 기술 및 사용자 문서 폴더 (SemVer 체계)
 ├── scripts/                      # sync_version.py, build_packages.py, clean_github_release_assets.py
 ├── build_cpp.bat                 # Windows C++20 + CMake/MinGW 빌드 통합 스크립트
-├── PowerController.iss           # Inno Setup 6 공식 윈도우 인스톨러 컴파일 스크립트
+├── PowerController.iss           # 일반 사용자용 Inno Setup 6 인스톨러 스크립트
+├── PowerNetworkScheduler.iss     # 50대 네트워크 관제용 Inno Setup 6 인스톨러 스크립트
+├── server.ts                     # Express v4 + Vite 개발 서버 및 실 LAN/라이선스 API
 ├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.0.0")
-└── vite.config.ts                # Vite 번들러 설정
+└── vite.config.ts                # Vite 번들러 설정 (base: './' WebView2 상대 경로)
 
 ---
 
@@ -108,7 +111,7 @@ export interface DraftSettingsState {
 *   프로덕션 번들에서 디버깅 소스맵을 배제(`sourcemap: false`)하여 로딩 속도와 보안성 동시 향상.
 
 ### G. 단일 원천(Single Source of Truth) 버전 자동 동기화 (`scripts/sync_version.py`)
-*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `main.py`, `installer.py`, `network_scheduler.py`, `index.html`, `PowerController.iss`의 버전을 일괄 정합 동기화.
+*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `src/types.ts`, `cpp/` 헤더 및 앱, `main.py`, `installer.py`, `network_scheduler.py`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 일괄 정합 동기화.
 
 ### H. GitHub Releases 실시간 업데이트 배너 (`GitHubUpdateBanner.tsx`)
 *   GitHub REST API(`https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest`)를 비동기 호출하여 신규 릴리즈 발견 시 상단 알림 바 및 다운로드 모달 렌더링.
@@ -129,11 +132,9 @@ npm run lint
 # 2. 프로덕션 빌드 (Vite SPA + esbuild Server)
 npm run build
 
-# 3. 3대 플랫폼(PC Windows, Android APK, iPhone iOS IPA) 일괄 빌드
+# 3. C++20 바이너리 + 12대 DLL + 이중 Inno Setup 인스톨러 일괄 빌드
+build_cpp.bat
 python scripts/build_packages.py
-
-# 4. Windows Inno Setup 인스톨러 컴파일
-build.bat
 
 # 5. GitHub Releases 원클릭 자동 업로드 및 태깅 푸시
 .\push_to_github.ps1    # Windows PowerShell

@@ -25,7 +25,7 @@ static void testCryptoVectors() {
     assert(h == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 
     // Seal + Unseal round trip & wrong key rejection
-    std::string secret = "CisnetMasterToken2026";
+    std::string secret = "TestVectorSiteSecret_01";
     std::string msg = "{\"type\":\"command\",\"cmd\":\"shutdown\"}";
     std::string sealed = CryptoV3::sealPayload(msg, secret);
     auto opened = CryptoV3::unsealPayload(sealed, secret);
@@ -40,7 +40,7 @@ static void testCryptoVectors() {
 }
 
 static void testStrictProtocolV3AndAntiReplay() {
-    std::string secret = "CisnetMasterToken2026";
+    std::string secret = "TestVectorSiteSecret_01";
     ReplayGuard guard(60, 120, 8192);
     int64_t now = 1796100000;
 
@@ -122,9 +122,9 @@ static void testHwidLicensingAndQuotas() {
 }
 
 static void testLoopbackTcpUdpTransportAndRpc() {
-    LicenseEngine server_lic;
-    LicenseEngine client_lic;
-    std::string secret = "CisnetLoopbackSecret2026";
+    LicenseEngine server_lic("TestVendorSigningVector_2026");
+    LicenseEngine client_lic("TestVendorSigningVector_2026");
+    std::string secret = "TestLoopbackSecret_01";
 
     TransportConfig cfg;
     cfg.connect_timeout_ms = 1500;
@@ -161,9 +161,27 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     auto blocked_batch = client.dispatchBatchV3(six_targets, "{\"cmd\":\"alarm\"}");
     assert(!blocked_batch.quota_allowed && blocked_batch.failed == 6);
 
-    // Single verified TCP 9988 command round-trip + encrypted ACK check
+    // Single verified TCP 9988 command round-trip + encrypted ACK + plain JSON check
     auto res = client.sendTcpCommandV3("127.0.0.1", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}");
     assert(res.ok && res.message == "Executed alarm");
+    assert(res.ack_plain_json.find("Executed alarm") != std::string::npos);
+
+    // Genuine network discovery, SSRF LAN boundary & loopback TCP probe tests
+    assert(NetV3Transport::isValidIpv4("127.0.0.1"));
+    assert(!NetV3Transport::isValidIpv4("999.1.2.3"));
+    assert(!NetV3Transport::isAllowedLanIpv4("169.254.169.254"));
+    assert(!NetV3Transport::isAllowedLanIpv4("8.8.8.8"));
+    assert(NetV3Transport::isAllowedLanIpv4("192.168.10.25"));
+    assert(!NetV3Transport::probeTcpHost("169.254.169.254", 80, 100).reachable);
+    assert(!client.sendTcpCommandV3("8.8.8.8", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}").ok);
+    auto range_ips = NetV3Transport::expandIpv4Range("127.0.0.1", "127.0.0.3", 254);
+    assert(range_ips.size() == 3 && range_ips[0] == "127.0.0.1" && range_ips[2] == "127.0.0.3");
+    auto probe_ok = NetV3Transport::probeTcpHost("127.0.0.1", tcp_port, 500);
+    assert(probe_ok.reachable && probe_ok.latency_ms >= 0.0);
+    auto range_scan = NetV3Transport::scanIpv4Range("127.0.0.1", "127.0.0.1", tcp_port, 500, 4);
+    assert(range_scan.size() == 1 && range_scan[0].reachable);
+    auto nic = NetV3Transport::detectPrimaryInterface();
+    assert(!nic.hostname.empty());
 
     // Upgrade client to Pro (50 seats) and run multi-target batch over loopback TCP
     std::string pro_key = client_lic.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", client_lic.deviceHwid());
@@ -304,52 +322,45 @@ static void testSelfUpdaterAndUserConfirmation() {
         out.write(reinterpret_cast<const char*>(fake_pe.data()), static_cast<std::streamsize>(fake_pe.size()));
     }
 
-    LicenseEngine lic;
-    NetV3Transport tr(lic, "CisnetMasterToken2026");
+    LicenseEngine lic("TestVendorSigningVector_2026");
+    NetV3Transport tr(lic, "TestVectorSiteSecret_01");
     NativeHardwareSuite hw;
     Win32WebView2Host host(WebHostConfig{}, lic, tr, hw);
 
-    // 5a) Without user_confirmed=true, must refuse cleanly
+    // 5a) Without user_confirmed=true, WebView RPC must refuse cleanly
     std::string denied = host.handleWebRpcMessage(
         "{\"id\":\"u1\",\"method\":\"perform_self_update\","
         "\"tag_name\":\"v3.1.0\","
         "\"download_url\":\"" + manifest_client.download_url + "\","
         "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
         "\"expected_sha256\":\"" + expected_sha + "\","
-        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
-        "\"user_confirmed\":false,\"skip_launch_for_test\":true}"
+        "\"user_confirmed\":false}"
     );
     assert(denied.find("\"ok\": false") != std::string::npos);
     assert(denied.find("\"user_declined\": true") != std::string::npos);
 
     // 5b) With user_confirmed=true & matching PE+SHA256, succeeds verification & staging
-    std::string approved = host.handleWebRpcMessage(
-        "{\"id\":\"u2\",\"method\":\"perform_self_update\","
-        "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest_client.download_url + "\","
-        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
-        "\"expected_sha256\":\"" + expected_sha + "\","
-        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
-        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
-    );
-    assert(approved.find("\"ok\": true") != std::string::npos);
-    assert(approved.find("\"restarted_to_installer\": true") != std::string::npos);
-    assert(approved.find(expected_sha) != std::string::npos);
+    SelfUpdateRequest req_ok;
+    req_ok.tag_name = "v3.1.0";
+    req_ok.download_url = manifest_client.download_url;
+    req_ok.installer_filename = "PowerController_Setup_v3.1.0.exe";
+    req_ok.expected_sha256 = expected_sha;
+    req_ok.asset_prefix = "PowerController_Setup_";
+    req_ok.current_version = "3.0.0";
+    req_ok.relaunch_app = "PowerController.exe";
+    req_ok.user_confirmed = true;
+    req_ok.silent_install = true;
+    req_ok.skip_launch_for_test = true;
+    auto approved = SelfUpdater::performSelfUpdate(req_ok, tmp_updates.string());
+    assert(approved.ok && approved.restarted_to_installer && approved.sha256_hex == expected_sha);
 
     // 5c) Bad SHA-256 rejected
     std::string bad_sha = expected_sha;
     bad_sha[0] = (bad_sha[0] == 'a') ? 'b' : 'a';
-    std::string rejected_hash = host.handleWebRpcMessage(
-        "{\"id\":\"u3\",\"method\":\"perform_self_update\","
-        "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest_client.download_url + "\","
-        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
-        "\"expected_sha256\":\"" + bad_sha + "\","
-        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
-        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
-    );
-    assert(rejected_hash.find("\"ok\": false") != std::string::npos);
-    assert(rejected_hash.find("\"stage\": \"verify\"") != std::string::npos);
+    SelfUpdateRequest req_bad = req_ok;
+    req_bad.expected_sha256 = bad_sha;
+    auto rejected_hash = SelfUpdater::performSelfUpdate(req_bad, tmp_updates.string());
+    assert(!rejected_hash.ok && rejected_hash.stage == "verify");
 
     // 6. Role isolation checks for ClientAgent vs NetworkScheduler
     std::string client_info = host.handleWebRpcMessage("{\"id\":\"r1\",\"method\":\"get_host_info\"}");
@@ -370,17 +381,19 @@ static void testSelfUpdaterAndUserConfirmation() {
     assert(sched_info.find("\"installer_prefix\": \"PowerNetworkScheduler_Setup_\"") != std::string::npos);
     assert(sched_info.find("\"relaunch_exe\": \"PowerNetworkScheduler.exe\"") != std::string::npos);
 
-    std::string sched_approved = sched_host.handleWebRpcMessage(
-        "{\"id\":\"u4\",\"method\":\"perform_self_update\","
-        "\"tag_name\":\"v3.1.0\","
-        "\"download_url\":\"" + manifest_sched.download_url + "\","
-        "\"installer_filename\":\"PowerNetworkScheduler_Setup_v3.1.0.exe\","
-        "\"expected_sha256\":\"" + expected_sha + "\","
-        "\"updates_dir_override\":\"" + jsonEscape(tmp_updates.string()) + "\","
-        "\"user_confirmed\":true,\"skip_launch_for_test\":true}"
-    );
-    assert(sched_approved.find("\"ok\": true") != std::string::npos);
-    assert(sched_approved.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
+    SelfUpdateRequest sched_req;
+    sched_req.tag_name = "v3.1.0";
+    sched_req.download_url = manifest_sched.download_url;
+    sched_req.installer_filename = "PowerNetworkScheduler_Setup_v3.1.0.exe";
+    sched_req.expected_sha256 = expected_sha;
+    sched_req.asset_prefix = "PowerNetworkScheduler_Setup_";
+    sched_req.current_version = "3.0.0";
+    sched_req.relaunch_app = "PowerNetworkScheduler.exe";
+    sched_req.user_confirmed = true;
+    sched_req.silent_install = true;
+    sched_req.skip_launch_for_test = true;
+    auto sched_approved = SelfUpdater::performSelfUpdate(sched_req, tmp_updates.string());
+    assert(sched_approved.ok && sched_approved.downloaded_path.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
 
     std::error_code ec;
     std::filesystem::remove_all(tmp_updates, ec);

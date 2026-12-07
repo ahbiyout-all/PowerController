@@ -1,10 +1,10 @@
 # PowerController 12대 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
-**문서 버전**: v2.9.2  
-**갱신 일자**: 2026-11-26  
-**프로젝트**: PowerController Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
-**저작권**: Copyright (c) 2026 AhBiYout. All rights reserved.
+**문서 버전**: v3.0.0  
+**갱신 일자**: 2026-12-07  
+**프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
+**저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
 
 ---
 
@@ -154,8 +154,8 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 | 컴파일 방식 | 실행 스크립트 | 산출 위치 |
 | :--- | :--- | :--- |
-| **원클릭 통합 빌드 (Windows)** | `build.bat` | 루트, `dist\`, `dist\PowerController\` (12개 DLL 자동 빌드 & 복사) |
-| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 12개 DLL + 3종 EXE + `PowerController_Setup_v2.9.2.exe` |
-| **설치 마법사 (Inno Setup 6)** | `PowerController.iss` | `{app}\*.dll` (12개 DLL 전체 Unpacked Multi-File 배포) |
+| **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` / `build.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (12개 DLL 자동 빌드 & 복사) |
+| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 12개 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.0.0.exe` & `PowerNetworkScheduler_Setup_v3.0.0.exe` |
+| **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (12개 DLL 전체 Unpacked Multi-File 배포) |
 
 > **참고**: 상세 C ABI 시그니처와 개별 파라미터 규격은 [`docs/dll_specification.md`](./dll_specification.md)를 참조하십시오.

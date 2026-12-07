@@ -16,9 +16,9 @@
 
 | 컴포넌트 | 역할 (Role) | 바인딩/송신 포트 | 설명 |
 | :--- | :--- | :--- | :--- |
-| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon) | `EnvelopeV3` 복호화·서명·리플레이 검증 후 12대 네이티브 DLL 연동 실행, 30초 자동 닫힘 규칙 모달, `%LOCALAPPDATA%\PowerController\` 데이터 격리 저장 |
-| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Staggered WOL) | 최대 24스레드 병렬 배치 디스패처(`dispatchBatchV3`), `PCR3` 좌석 수(5/50/무제한) 사전 강제, TCP 실패 시 UDP `9985` 자동 폴백, 100~1000ms 순차 WOL |
-| **WebView2 Hybrid Bridge** (`src/utils/cppWebViewBridge.ts` · `Win32WebView2Host`) | UI ↔ C++20 네이티브 양방향 JSON-RPC 브리지 | `window.chrome.webview.postMessage` (In-Process COM) | React UI(`dist/index.html`)와 C++ 네이티브 엔진 간 라이선스 인증/해제, ReplayGuard 테스트, 원격 배치/WOL, 호스트 상태 동기화 수행 |
+| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon) | `EnvelopeV3` 복호화·서명·리플레이 검증 후 12대 네이티브 DLL 연동 실행, 30초 자동 닫힘 규칙 모달, `%LOCALAPPDATA%\PowerController\` 데이터 및 CSPRNG `site_secret.dat` 격리 저장 |
+| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Staggered WOL) | 최대 24스레드 병렬 배치 디스패처(`dispatchBatchV3`), `PCR3` 좌석 수(5/50/무제한) 사전 강제, LAN IPv4 SSRF 가드(`isAllowedLanIpv4`), TCP 실패 시 UDP `9985` 자동 폴백, 100~1000ms 순차 WOL |
+| **WebView2 Hybrid & Express Bridge** (`cppWebViewBridge.ts` · `Win32WebView2Host` · `server.ts`) | UI ↔ C++20 / Node API 양방향 브리지 | `window.chrome.webview.postMessage` / `/api/fleet/*` · `/api/license/*` | React UI와 네이티브/서버 엔진 간 라이선스 검증·발급, ReplayGuard 검증, 실제 원격 폴링/배치/WOL, CSPRNG 시크릿 동기화 수행 |
 
 ### 1.1 통신 채널 우선순위 및 시퀀스 다이어그램
 
@@ -110,7 +110,9 @@
   msg_id=<msg_id>&proto_ver=3.0&sender_hwid=<sender_hwid>&target_ip=<target_ip>&timestamp=<utc_sec>&cipher_payload=<cipher_payload>
   ```
 * **외곽 서명**: `hmac = HMAC-SHA256(key = site_secret_utf8, data = canonicalSigningString)` (소문자 64자리 Hex).
-* 기본 공유 시크릿(`DEFAULT_SITE_SECRET`): `"CisnetMasterToken2026"` (운영 시 환경변수 `POWERCONTROLLER_SITE_SECRET` 또는 UI의 `--secret`으로 반드시 변경 권고).
+* **공유 시크릿 관리 (`site_secret`)**:
+  * 하드코딩된 기본 시크릿을 사용하지 않으며, `POWERCONTROLLER_SITE_SECRET` 환경변수 미설정 시 **OS CSPRNG로 32바이트 시크릿을 자동 생성**해 영구 저장(`%LOCALAPPDATA%\<AppName>\site_secret.dat`, Express `.data/fleet_security_v3.json`)합니다.
+  * 사내 일괄 운용 시에는 관리자 UI(`set_site_secret` / `POST /api/fleet/security`) 또는 환경변수로 동일한 사이트 시크릿을 배포하십시오.
 
 ### 3.4 `ReplayGuard` 검증 순서 (Strict Fail-Closed)
 1. `proto_ver == "3.0"` 확인 → 불일치 시 **`UnsupportedProtocolVersion`** (v2.9.x 원천 차단).
@@ -127,7 +129,8 @@
   * `TIER`: `TRL` (Trial, **5대**), `PRO` (**50대**), `ENT` (Enterprise, **0 = 무제한**).
   * `HWID_COMPACT`: 대상 PC HWID에서 하이픈(`-`)을 제거한 16자 (`PC30XXXXXXXXXXXX`) 또는 범용 `"ANY"`.
   * `SIG24`: `HMAC-SHA256(COMMERCIAL_SIGNING_SECRET, "PCR3-<TRL|PRO|ENT>-<SEATS>-<YYYYMMDD|PERPETUAL>-<HWID_COMPACT|ANY>")` 앞 24자 대문자 Hex.
-  * 서명 비밀키 오버라이드: 환경변수 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET` (기본값 `PCR3_VENDOR_ED_ROOT_SIGNING_2026_COM`).
+  * 서명 비밀키 공급: 환경변수 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET` 또는 서버 런타임 CSPRNG 시크릿에서 파생(클라이언트 브라우저 번들에는 서명 비밀키를 절대 포함하지 않음).
+  * 웹 시뮬레이터/대시보드 환경에서는 Express 백엔드 엔드포인트(`POST /api/license/verify`, `POST /api/license/demo-key`)가 검증·발급을 전담합니다.
 
 ---
 
@@ -195,9 +198,12 @@
 웹 대시보드, Electron/WebView2 프론트엔드 또는 Node.js 외부 관제 도구는 `src/utils/protocolV3.ts`와 동일한 규칙으로 C++20 백엔드(`crypto_v3.cpp`)와 바이트 단위 100% 상호 운용됩니다:
 
 ```ts
-import { buildEnvelopeV3, ReplayGuardV3, PROTOCOL_VERSION_V3 } from '../src/utils/protocolV3';
+import { buildEnvelopeV3, ReplayGuardV3 } from '../src/utils/protocolV3';
 
-const secret = process.env.POWERCONTROLLER_SITE_SECRET || 'CisnetMasterToken2026';
+const secret = process.env.POWERCONTROLLER_SITE_SECRET;
+if (!secret) {
+  throw new Error('POWERCONTROLLER_SITE_SECRET must be provided or loaded from CSPRNG security store');
+}
 const guard = new ReplayGuardV3(); // ±60s skew, 120s TTL, 8192 nonce slots
 
 // 1. 송신 봉투 생성 (proto_ver === '3.0' + Salt/Inner-HMAC/XOR Seal + Outer HMAC-SHA256)

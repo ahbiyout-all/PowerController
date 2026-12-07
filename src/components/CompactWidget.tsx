@@ -93,6 +93,7 @@ export default function CompactWidget({
   batteryLevel
 }: CompactWidgetProps) {
   const [showConfigDrawer, setShowConfigDrawer] = useState<boolean>(false);
+  const [logoFailed, setLogoFailed] = useState<boolean>(false);
 
   const isLightTheme =
     Boolean(currentThemeConfig?.text?.includes('#0f172a')) ||
@@ -151,7 +152,7 @@ export default function CompactWidget({
           {/* Design Style Selector */}
           <div>
             <span className={`block font-bold mb-1 ${lightDrawer ? 'text-slate-600' : 'text-gray-400'}`}>
-              🎨 {lang === 'en' ? 'Widget Design' : '창 디자인 스타일'}
+              {lang === 'en' ? 'Widget Design' : '창 디자인 스타일'}
             </span>
             <div className="grid grid-cols-5 gap-1">
               {designOptions.map((opt) => {
@@ -180,7 +181,7 @@ export default function CompactWidget({
           {/* Window Width Slider */}
           <div>
             <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
-              <span>↔️ {lang === 'en' ? 'Window Width' : '상단창 가로 크기'}</span>
+              <span>{lang === 'en' ? 'Window Width' : '상단창 가로 크기'}</span>
               <span className="font-mono text-blue-400 font-bold">{widgetWidth}px</span>
             </div>
             <div className="flex items-center gap-2">
@@ -202,7 +203,7 @@ export default function CompactWidget({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
-                <span>🕒 {lang === 'en' ? 'Clock Size' : '시계 크기'}</span>
+                <span>{lang === 'en' ? 'Clock Size' : '시계 크기'}</span>
                 <span className="font-mono text-blue-400 font-bold">{clockFontSize}px</span>
               </div>
               <input
@@ -217,7 +218,7 @@ export default function CompactWidget({
             </div>
             <div>
               <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
-                <span>⏱️ {lang === 'en' ? 'Timer Size' : '타이머 크기'}</span>
+                <span>{lang === 'en' ? 'Timer Size' : '타이머 크기'}</span>
                 <span className="font-mono text-blue-400 font-bold">{timerFontSize}px</span>
               </div>
               <input
@@ -398,13 +399,25 @@ export default function CompactWidget({
             : 'bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-800'
         }`}>
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded-md overflow-hidden ring-1 ring-cyan-400/40 shadow-sm flex-shrink-0 bg-slate-950">
-              <img src="/PowerController.png" alt="Icon" className="w-full h-full object-cover scale-105" />
+            <div className="w-5 h-5 rounded-md overflow-hidden ring-1 ring-cyan-400/40 shadow-sm flex-shrink-0 bg-slate-950 flex items-center justify-center">
+              {!logoFailed ? (
+                <img
+                  src="./PowerController.png"
+                  alt="Icon"
+                  onError={() => setLogoFailed(true)}
+                  onLoad={e => {
+                    if (e.currentTarget.naturalWidth === 0) setLogoFailed(true);
+                  }}
+                  className="w-full h-full object-cover scale-105"
+                />
+              ) : (
+                <Power className="w-3 h-3 text-white" />
+              )}
             </div>
-            <span className="font-bold tracking-tight">{isWarningActive ? (lang === 'en' ? '🚨 < 1m Remaining' : '🚨 1분 미만 임박') : (lang === 'en' ? 'Compact Power Widget' : '컴팩트 전원 위젯')}</span>
+            <span className="font-bold tracking-tight">{isWarningActive ? (lang === 'en' ? '< 1m Remaining' : '1분 미만 임박') : (lang === 'en' ? 'Compact Power Widget' : '컴팩트 전원 위젯')}</span>
             {isPowerSavingActive && (
               <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono font-bold flex items-center gap-0.5">
-                🌱 {lang === 'en' ? 'Eco' : '절전'} {batteryLevel ? `${batteryLevel}%` : ''}
+                {lang === 'en' ? 'Eco' : '절전'} {batteryLevel ? `${batteryLevel}%` : ''}
               </span>
             )}
           </div>
@@ -484,7 +497,7 @@ export default function CompactWidget({
                       isLightTheme ? currentThemeConfig.subtext : 'text-gray-300'
                     }`}
                   >
-                    🕒 {currentTimeFormatted}
+                    {currentTimeFormatted}
                   </span>
                 )}
                 <span 
@@ -662,7 +675,7 @@ export default function CompactWidget({
           <div className="flex-1 min-h-0 flex items-center justify-center gap-2 font-mono transition-all duration-300 ease-in-out">
             {isPowerSavingActive && (
               <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                🌱
+                {lang === 'en' ? 'ECO' : '절전'}
               </span>
             )}
             {showCurrentTimeCompact && (
@@ -842,7 +855,7 @@ export default function CompactWidget({
             <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold ${
               isLightTheme ? 'bg-emerald-500/15 text-emerald-700' : 'bg-emerald-500/20 text-emerald-300'
             }`}>
-              🌱 {lang === 'en' ? 'Eco' : '절전'}
+              {lang === 'en' ? 'Eco' : '절전'}
             </span>
           )}
         </div>

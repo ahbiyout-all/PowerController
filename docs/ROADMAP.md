@@ -2,7 +2,7 @@
 
 **Author & Developer**: AhBiYout (GitHub: AhBiYout-all)  
 **Official Blog**: https://ahbiyoutvibe.blogspot.com/  
-**Company**: CISNet (http://www.cisnet.co.kr/)  
+**Company**: (주)청운정보시스템 / Cheongun Information System Co., Ltd. (https://www.cisnet.co.kr)  
 **Current Version**: v3.0.0 Commercial  
 
 ---
@@ -18,7 +18,7 @@ This document tracks the verified tasks, engineering priorities, security audits
 | :--- | :--- | :---: | :--- | :--- | :---: |
 | **TSK-BLG-001** | Create Google Blogger Official Release Post Document following the 10-section standardized format | **P1** | `docs/BLOG_RELEASE.md` | Standard sequence (Title - Body - Updates - App Image - Download - Version - System Requirements - Creator & Channel - Historical Changelog - Recommended Tags with <=20 tags & <=200 chars) verified | **`VERIFIED`** |
 | **TSK-REL-001** | GitHub Essential Build Files & Direct Root Pipeline | **P1** | `.gitignore`, `package.json`, `build.bat` | Only essential build files staged, zero sensitive leaks, unnecessary staging folders removed | **`VERIFIED`** |
-| **TSK-REL-002** | GitHub Releases Automated Installer Artifact Deployment | **P1** | `.github/workflows/release.yml`, `PowerController.iss` | Only official setup executable (`PowerController_Setup_v2.9.2.exe`) deployed to release assets | **`VERIFIED`** |
+| **TSK-REL-002** | GitHub Releases Automated Dual-Installer Artifact Deployment | **P1** | `.github/workflows/release.yml`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `scripts/clean_github_release_assets.py` | Official setup executables (`PowerController_Setup_v3.0.0.exe` & `PowerNetworkScheduler_Setup_v3.0.0.exe`) deployed to release assets | **`VERIFIED`** |
 | **TSK-AUD-001** | In-app Sound Engine & Desktop Sound Studio Integration | **P2** | `src/components/DesktopAppView.tsx`, `src/utils/audioThemes.ts` | 7 Pixabay themes, volume control, hourly chime, warning tick, action success sound | **`VERIFIED`** |
 | **TSK-AUD-002** | Battery Telemetry Chart & Power Depletion Forecaster | **P2** | `src/components/BatteryHistoryChart.tsx` | Recharts 60-min battery curve, depletion time estimate, low-power warning toasts | **`VERIFIED`** |
 | **TSK-NET-001** | Per-Device Remote Control Panel (`DeviceController`) & LAN Broadcast Sync | **P1** | `src/components/DesktopAppView.tsx`, `src/App.tsx`, `network_scheduler.py` | Dedicated UI for per-device Shutdown, Restart, Sleep, Screen Off, and Alarm actions over LAN | **`VERIFIED`** |
@@ -33,6 +33,7 @@ This document tracks the verified tasks, engineering priorities, security audits
 | **TSK-SEC-002** | Commercial Protocol v3.0 (`proto_ver: "3.0"`), Authenticated Seal, Canonical HMAC-SHA256 & ReplayGuard | **P0** | `cpp/src/crypto_v3.cpp`, `cpp/src/net_v3_transport.cpp`, `src/utils/protocolV3.ts` | Rejects v2.9.x, enforces `±60s` UTC skew, `8192`-slot nonce cache, `[16B Salt][32B HMAC][XOR Cipher]` across TCP 9988 / UDP 9985 / UDP 9986 | **`VERIFIED`** |
 | **TSK-LIC-001** | HWID-Bound Offline Commercial Licensing (`PCR3`) & Seat Quotas (Trial 5 / Pro 50 / Enterprise Unlimited) | **P0** | `cpp/src/license_engine.cpp`, `src/utils/licenseV3.ts`, `src/components/CommercialLicenseModal.tsx` | Hardware fingerprint `PC30-...`, signed `PCR3` keys, quota enforcement on parallel batch dispatch and staggered WOL | **`VERIFIED`** |
 | **TSK-QA-003** | 3rd Deep Audit (UAC `%LOCALAPPDATA%` Isolation, WebView2 COM Lifetime & Fallback, Auto LAN UDP 9985 Matching, WOL/JSON Hardening, CI WebView2 NuGet) | **P0** | `cpp/src/win32_webview2_host.cpp`, `cpp/src/net_v3_transport.cpp`, `cpp/src/crypto_v3.cpp`, `cpp/src/license_engine.cpp`, `cpp/apps/*.cpp`, `src/App.tsx`, `.github/workflows/release.yml`, `docs/*` | Non-admin Program Files persistence, CWD-independent DLL/UI resolution, OS NIC IPv4 matching, JSON/WOL boundary hardening, and C++20 + TypeScript parity verified | **`VERIFIED`** |
+| **TSK-QA-004** | 4th Deep Audit (UI Role Isolation, Beige Default & Emoji Removal, Broken Logo Asset Fix, CSPRNG Secret Persistence, Server License Verification, LAN SSRF Guard, RPC Hardening, Real Fleet Telemetry, Vite/Express Upgrades, SSOT v3.0.0 & Docs Sync) | **P0** | `index.html`, `public/manifest.json`, `package.json`, `server.ts`, `src/*`, `cpp/*`, `main.py`, `network_scheduler.py`, `scripts/build_packages.py`, `scripts/sync_version.py`, `docs/*`, `README.md` | Clean beige general-user utility UI (`860x630`), real-telemetry 2-col 50-PC control tower, header logo `naturalWidth` fallback + `dist/` staging, runtime CSPRNG secrets, server/C++ license separation, LAN-only SSRF guard, WebView RPC HTML escaping & untrusted override removal | **`VERIFIED`** |
 
 ---
 

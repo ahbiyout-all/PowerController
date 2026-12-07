@@ -1,15 +1,15 @@
 import { LicenseInfo, LicenseTier, QuotaCheckResult } from '../types';
-import { constantTimeEquals, hmacSha256Hex, sha256Hex } from './protocolV3';
+import { sha256Hex } from './protocolV3';
+import { invokeCppHostRpc, isCppWebView2Runtime } from './cppWebViewBridge';
 
 /**
- * Commercial v3.0 HWID-Bound License Engine
+ * Commercial v3.0 HWID-Bound License Client Utilities
  * Key Format: PCR3-<TRL|PRO|ENT>-<SEATS>-<YYYYMMDD|PERPETUAL>-<HWID_COMPACT|ANY>-<SIG24>
- * Byte-for-byte compatible with C++20 pc_v3::LicenseEngine.
+ * Signature generation & cryptographic verification run exclusively on the C++20 native host or Express backend.
  */
 
 export const TRIAL_MAX_SEATS = 5;
 export const PRO_MAX_SEATS = 50;
-const VENDOR_SIGNING_SECRET = 'PCR3_VENDOR_ED_ROOT_SIGNING_2026_COM';
 const HWID_STORAGE_KEY = 'powercontroller_v3_device_hwid';
 const LICENSE_STORAGE_KEY = 'powercontroller_v3_license_key';
 
@@ -53,33 +53,35 @@ export function createTrialLicense(hwid: string): LicenseInfo {
   };
 }
 
-export function generateSignedLicenseKey(
-  tier: LicenseTier,
-  maxSeats: number,
-  expiresYyyymmddOrPerpetual: string,
-  targetHwid: string
-): string {
-  const tierCode = tier === 'PRO' ? 'PRO' : tier === 'ENTERPRISE' ? 'ENT' : 'TRL';
-  let expNorm = expiresYyyymmddOrPerpetual.trim().toUpperCase();
-  if (expNorm !== 'PERPETUAL') {
-    const digits = expNorm.replace(/\D/g, '');
-    expNorm = digits.length === 8 ? digits : '20271231';
+export function getSavedLicenseKey(): string {
+  try {
+    return localStorage.getItem(LICENSE_STORAGE_KEY) || '';
+  } catch {
+    return '';
   }
-  const hwidNorm = targetHwid.trim().toUpperCase();
-  const hwidPart = hwidNorm === 'ANY' ? 'ANY' : hwidNorm.replace(/-/g, '');
-  const payload = `PCR3-${tierCode}-${maxSeats}-${expNorm}-${hwidPart}`;
-  const sig = hmacSha256Hex(VENDOR_SIGNING_SECRET, payload).toUpperCase().slice(0, 24);
-  return `${payload}-${sig}`;
 }
 
-export function validateLicenseKey(
+export function loadSavedLicense(localHwid: string): LicenseInfo {
+  // Cryptographic verification happens asynchronously against native C++ or Express backend on mount
+  return createTrialLicense(localHwid);
+}
+
+export function saveLicenseKey(key: string): void {
+  try {
+    if (!key) {
+      localStorage.removeItem(LICENSE_STORAGE_KEY);
+    } else {
+      localStorage.setItem(LICENSE_STORAGE_KEY, key);
+    }
+  } catch {}
+}
+
+export async function verifyLicenseKeyRemote(
   rawKey: string,
-  localHwid: string,
-  overrideTodayYyyyMmDd?: number
-): LicenseInfo {
+  localHwid: string
+): Promise<LicenseInfo> {
   const clean = rawKey.trim().toUpperCase();
-  const parts = clean.split('-');
-  if (parts.length !== 6 || parts[0] !== 'PCR3') {
+  if (!clean) {
     return {
       valid: false,
       tier: 'TRIAL',
@@ -87,80 +89,23 @@ export function validateLicenseKey(
       boundHwid: localHwid,
       expiresAt: '-',
       licenseKey: '',
-      statusMessage: 'Invalid license key format (expected PCR3-...)',
+      statusMessage: 'License key cannot be empty',
     };
   }
 
-  const [prefix, tierCode, seatsStr, expStr, hwidPart, sigPart] = parts;
-  if (sigPart.length !== 24) {
-    return {
-      valid: false,
-      tier: 'TRIAL',
-      maxSeats: TRIAL_MAX_SEATS,
-      boundHwid: localHwid,
-      expiresAt: '-',
-      licenseKey: '',
-      statusMessage: 'Invalid license signature length',
-    };
-  }
+  if (isCppWebView2Runtime()) {
+    const resp = await invokeCppHostRpc<{
+      id: string;
+      ok: boolean;
+      hwid?: string;
+      tier?: string;
+      max_seats?: number;
+      expires_at?: string;
+      license_key?: string;
+      message?: string;
+    }>('activate_license', { license_key: clean }, 4000);
 
-  const canonical = `${prefix}-${tierCode}-${seatsStr}-${expStr}-${hwidPart}`;
-  const expectedSig = hmacSha256Hex(VENDOR_SIGNING_SECRET, canonical).toUpperCase().slice(0, 24);
-  if (!constantTimeEquals(expectedSig, sigPart)) {
-    return {
-      valid: false,
-      tier: 'TRIAL',
-      maxSeats: TRIAL_MAX_SEATS,
-      boundHwid: localHwid,
-      expiresAt: '-',
-      licenseKey: '',
-      statusMessage: 'License cryptographic signature verification failed',
-    };
-  }
-
-  let tier: LicenseTier;
-  if (tierCode === 'PRO') tier = 'PRO';
-  else if (tierCode === 'ENT') tier = 'ENTERPRISE';
-  else if (tierCode === 'TRL') tier = 'TRIAL';
-  else {
-    return {
-      valid: false,
-      tier: 'TRIAL',
-      maxSeats: TRIAL_MAX_SEATS,
-      boundHwid: localHwid,
-      expiresAt: '-',
-      licenseKey: '',
-      statusMessage: 'Unknown license tier code',
-    };
-  }
-
-  if (!/^\d+$/.test(seatsStr)) {
-    return {
-      valid: false,
-      tier: 'TRIAL',
-      maxSeats: TRIAL_MAX_SEATS,
-      boundHwid: localHwid,
-      expiresAt: '-',
-      licenseKey: '',
-      statusMessage: 'Invalid seat quota value',
-    };
-  }
-  const maxSeats = Number.parseInt(seatsStr, 10);
-  if (Number.isNaN(maxSeats) || maxSeats < 0) {
-    return {
-      valid: false,
-      tier: 'TRIAL',
-      maxSeats: TRIAL_MAX_SEATS,
-      boundHwid: localHwid,
-      expiresAt: '-',
-      licenseKey: '',
-      statusMessage: 'Invalid seat quota value',
-    };
-  }
-
-  if (hwidPart !== 'ANY') {
-    const localCompact = localHwid.replace(/-/g, '').toUpperCase();
-    if (!constantTimeEquals(localCompact, hwidPart)) {
+    if (!resp) {
       return {
         valid: false,
         tier: 'TRIAL',
@@ -168,49 +113,89 @@ export function validateLicenseKey(
         boundHwid: localHwid,
         expiresAt: '-',
         licenseKey: '',
-        statusMessage: 'HWID mismatch: license key is bound to another machine',
+        statusMessage: 'Native license verification bridge timed out',
       };
     }
+
+    const tier: LicenseTier =
+      resp.tier === 'ENTERPRISE' || resp.tier === 'PRO' || resp.tier === 'TRIAL'
+        ? resp.tier
+        : 'TRIAL';
+    return {
+      valid: Boolean(resp.ok),
+      tier,
+      maxSeats: typeof resp.max_seats === 'number' ? resp.max_seats : TRIAL_MAX_SEATS,
+      boundHwid: resp.hwid || localHwid,
+      expiresAt: resp.expires_at || '-',
+      licenseKey: resp.ok ? resp.license_key || clean : '',
+      statusMessage: resp.message || (resp.ok ? `${tier} license verified` : 'License verification failed'),
+    };
   }
 
-  let expiresAt = 'PERPETUAL';
-  if (expStr !== 'PERPETUAL') {
-    if (!/^\d{8}$/.test(expStr)) {
-      return {
-        valid: false,
-        tier: 'TRIAL',
-        maxSeats: TRIAL_MAX_SEATS,
-        boundHwid: localHwid,
-        expiresAt: '-',
-        licenseKey: '',
-        statusMessage: 'Invalid expiration date format',
-      };
+  try {
+    const res = await fetch('/api/license/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ licenseKey: clean, hwid: localHwid }),
+    });
+    const data = (await res.json()) as { ok: boolean; license?: LicenseInfo; message?: string };
+    if (data.license) {
+      return data.license;
     }
-    const expNum = Number.parseInt(expStr, 10);
-    const today = overrideTodayYyyyMmDd ?? currentUtcYyyyMmDd();
-    if (today > expNum) {
-      return {
-        valid: false,
-        tier: 'TRIAL',
-        maxSeats: TRIAL_MAX_SEATS,
-        boundHwid: localHwid,
-        expiresAt: '-',
-        licenseKey: '',
-        statusMessage: 'License key has expired',
-      };
+    return {
+      valid: false,
+      tier: 'TRIAL',
+      maxSeats: TRIAL_MAX_SEATS,
+      boundHwid: localHwid,
+      expiresAt: '-',
+      licenseKey: '',
+      statusMessage: data.message || 'Server license verification failed',
+    };
+  } catch {
+    return {
+      valid: false,
+      tier: 'TRIAL',
+      maxSeats: TRIAL_MAX_SEATS,
+      boundHwid: localHwid,
+      expiresAt: '-',
+      licenseKey: '',
+      statusMessage: 'License verification service unreachable',
+    };
+  }
+}
+
+export async function issueDemoLicenseKeyRemote(
+  tier: LicenseTier,
+  localHwid: string
+): Promise<{ ok: boolean; licenseKey?: string; message: string }> {
+  if (isCppWebView2Runtime()) {
+    const resp = await invokeCppHostRpc<{
+      id: string;
+      ok: boolean;
+      license_key?: string;
+      message?: string;
+    }>('generate_demo_license', { tier }, 4000);
+    if (resp?.ok && resp.license_key) {
+      return { ok: true, licenseKey: resp.license_key, message: 'Demo key issued via C++ native engine' };
     }
-    expiresAt = `${expStr.slice(0, 4)}-${expStr.slice(4, 6)}-${expStr.slice(6, 8)}`;
+    return { ok: false, message: resp?.message || 'Failed issuing demo license key natively' };
   }
 
-  return {
-    valid: true,
-    tier,
-    maxSeats,
-    boundHwid: hwidPart === 'ANY' ? 'ANY' : localHwid,
-    expiresAt,
-    licenseKey: clean,
-    statusMessage: `${tier} license verified (${maxSeats === 0 ? 'Unlimited seats' : `${maxSeats} seats`})`,
-  };
+  try {
+    const res = await fetch('/api/license/demo-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier, hwid: localHwid }),
+    });
+    const data = (await res.json()) as { ok: boolean; licenseKey?: string; message?: string };
+    return {
+      ok: Boolean(res.ok && data.ok && data.licenseKey),
+      licenseKey: data.licenseKey,
+      message: data.message || (data.ok ? 'Demo license key issued' : 'Demo key issuance failed'),
+    };
+  } catch {
+    return { ok: false, message: 'License server unreachable' };
+  }
 }
 
 export function enforceSeatQuota(license: LicenseInfo, requestedSeats: number): QuotaCheckResult {
@@ -232,25 +217,4 @@ export function enforceSeatQuota(license: LicenseInfo, requestedSeats: number): 
     reason: 'Within licensed seat quota',
     maxSeats: license.maxSeats,
   };
-}
-
-export function loadSavedLicense(localHwid: string): LicenseInfo {
-  try {
-    const savedKey = localStorage.getItem(LICENSE_STORAGE_KEY);
-    if (savedKey) {
-      const check = validateLicenseKey(savedKey, localHwid);
-      if (check.valid) return check;
-    }
-  } catch {}
-  return createTrialLicense(localHwid);
-}
-
-export function saveLicenseKey(key: string): void {
-  try {
-    if (!key) {
-      localStorage.removeItem(LICENSE_STORAGE_KEY);
-    } else {
-      localStorage.setItem(LICENSE_STORAGE_KEY, key);
-    }
-  } catch {}
 }

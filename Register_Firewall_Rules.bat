@@ -5,7 +5,7 @@ title PowerController - Windows 방화벽 규칙 자동 등록 도구
 
 :: ===============================================================================
 :: PowerController & PowerNetworkScheduler Firewall Registration Suite
-:: Publisher: cisnet.co.kr | Developer: AhBiYout
+:: Publisher: (주)청운정보시스템 (https://www.cisnet.co.kr) | Developer: AhBiYout
 :: ===============================================================================
 
 cd /d "%~dp0"
@@ -33,7 +33,7 @@ set "MAIN_EXE=%APP_DIR%PowerController.exe"
 set "SCHED_EXE=%APP_DIR%PowerNetworkScheduler.exe"
 
 :: Dynamic Version Extraction (Single Source of Truth)
-set "APP_VER=v2.9.2"
+set "APP_VER=v3.0.0"
 if exist "%APP_DIR%package.json" (
     for /f "usebackq tokens=*" %%v in (`powershell -NoProfile -Command "'v' + (Get-Content '%APP_DIR%package.json' -Raw | ConvertFrom-Json).version" 2^>nul`) do (
         set "APP_VER=%%v"

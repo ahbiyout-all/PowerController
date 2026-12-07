@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -425,6 +426,8 @@ struct MainWindowContext {
     NetV3Transport* transport = nullptr;
     std::string app_title;
     std::string target_uri;
+    int min_width = 760;
+    int min_height = 560;
     HWND fallback_label = nullptr;
     bool exit_requested = false;
 #if PC_HAS_WEBVIEW2_HEADER
@@ -628,7 +631,84 @@ std::string Win32WebView2Host::writableDataPath(
 #endif
 }
 
-std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_ui_url) {
+namespace {
+std::string htmlEscapeText(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 16);
+    for (char c : input) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+std::string Win32WebView2Host::loadOrCreateSiteSecret(
+    const std::string& app_folder,
+    const std::string& preferred_secret
+) {
+    if (!preferred_secret.empty()) {
+        return preferred_secret;
+    }
+    if (const char* env_sec = std::getenv("POWERCONTROLLER_SITE_SECRET")) {
+        if (env_sec[0] != '\0') {
+            return std::string(env_sec);
+        }
+    }
+#ifdef _WIN32
+    std::string secret_path = writableDataPath("site_secret.dat", app_folder);
+    {
+        std::ifstream in(fsPathFromUtf8(secret_path));
+        if (in) {
+            std::string existing;
+            std::getline(in, existing);
+            while (!existing.empty() && (existing.back() == '\r' || existing.back() == '\n' || existing.back() == ' ')) {
+                existing.pop_back();
+            }
+            if (existing.size() >= 8) {
+                return existing;
+            }
+        }
+    }
+    std::string generated = CryptoV3::generateNonceHex(24);
+    std::ofstream out(fsPathFromUtf8(secret_path), std::ios::trunc);
+    if (out) {
+        out << generated << "\n";
+    }
+    return generated;
+#else
+    (void)app_folder;
+    return CryptoV3::generateNonceHex(24);
+#endif
+}
+
+bool Win32WebView2Host::saveSiteSecret(
+    const std::string& app_folder,
+    const std::string& secret
+) {
+    if (secret.size() < 8) return false;
+#ifdef _WIN32
+    std::string secret_path = writableDataPath("site_secret.dat", app_folder);
+    std::ofstream out(fsPathFromUtf8(secret_path), std::ios::trunc);
+    if (!out) return false;
+    out << secret << "\n";
+    return true;
+#else
+    (void)app_folder;
+    return true;
+#endif
+}
+
+std::string Win32WebView2Host::resolveUiTargetUri(
+    const std::string& configured_ui_url,
+    const std::string& app_exe_name
+) {
     if (configured_ui_url.rfind("http://", 0) == 0 ||
         configured_ui_url.rfind("https://", 0) == 0 ||
         configured_ui_url.rfind("file://", 0) == 0 ||
@@ -665,13 +745,15 @@ std::string Win32WebView2Host::resolveUiTargetUri(const std::string& configured_
         }
     }
     if (candidate.empty() || !std::filesystem::exists(candidate, ec)) {
+        const std::string safe_exe = htmlEscapeText(app_exe_name.empty() ? "PowerController.exe" : app_exe_name);
+        const std::string safe_dir = htmlEscapeText(exe_dir);
         return "data:text/html;charset=utf-8,"
-               "<html><body style=\"background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center;\">"
-               "<div style=\"background:#1e293b;padding:32px;border-radius:12px;box-shadow:0 10px 25px rgba(0,0,0,0.5);max-width:500px;\">"
-               "<h2 style=\"color:#38bdf8;margin-top:0;\">PowerController v3.0 UI Asset Missing</h2>"
-               "<p style=\"color:#94a3b8;font-size:14px;line-height:1.5;\">Could not locate <b>dist/index.html</b> next to <code>PowerController.exe</code>.</p>"
-               "<p style=\"color:#cbd5e1;font-size:13px;background:#0f172a;padding:12px;border-radius:8px;margin:16px 0;\">Please ensure the <code>dist/</code> folder is located in the same directory as the executable, or run <code>npm run build</code>.</p>"
-               "<p style=\"color:#64748b;font-size:12px;margin:0;\">Executable Directory: " + exe_dir + "</p>"
+               "<html><body style=\"background:#eee6d8;color:#2c2217;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center;\">"
+               "<div style=\"background:#fbf7f0;border:1px solid #d3c5b0;padding:28px;border-radius:10px;box-shadow:0 8px 20px rgba(44,34,23,0.1);max-width:480px;\">"
+               "<h2 style=\"color:#1d4ed8;margin-top:0;\">PowerController v3.0 UI Asset Missing</h2>"
+               "<p style=\"color:#6c5942;font-size:14px;line-height:1.5;\">Could not locate <b>dist/index.html</b> next to <code>" + safe_exe + "</code>.</p>"
+               "<p style=\"color:#2c2217;font-size:13px;background:#f3ebde;border:1px solid #d3c5b0;padding:12px;border-radius:8px;margin:16px 0;\">Please ensure the <code>dist/</code> folder is located in the same directory as the executable, or run <code>npm run build</code>.</p>"
+               "<p style=\"color:#6c5942;font-size:12px;margin:0;\">Executable Directory: " + safe_dir + "</p>"
                "</div></body></html>";
     }
 
@@ -892,10 +974,11 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
 
     if (method == "set_site_secret") {
         std::string next_secret = jsonExtractString(rpc_json, "site_secret").value_or("");
-        if (next_secret.empty()) {
-            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Site secret cannot be empty\"}";
+        if (next_secret.size() < 8) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Site secret must be at least 8 characters\"}";
         }
         transport_.setSiteSecret(next_secret);
+        saveSiteSecret(dataDirName(), next_secret);
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"message\": \"Site secret updated\"}";
     }
 
@@ -977,19 +1060,16 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         req.user_confirmed = jsonExtractBool(rpc_json, "user_confirmed").value_or(false);
         req.silent_install = jsonExtractBool(rpc_json, "silent_install").value_or(true);
         req.show_native_confirm = jsonExtractBool(rpc_json, "show_native_confirm").value_or(false);
-        req.skip_launch_for_test = jsonExtractBool(rpc_json, "skip_launch_for_test").value_or(false);
+        req.skip_launch_for_test = false;
 
-        std::string updates_dir = jsonExtractString(rpc_json, "updates_dir_override").value_or("");
-        if (updates_dir.empty()) {
-            updates_dir = writableDataPath("updates", dataDirName());
-        }
+        const std::string updates_dir = writableDataPath("updates", dataDirName());
 
         void* parent_hwnd = nullptr;
 #ifdef _WIN32
         parent_hwnd = active_hwnd_;
 #endif
         auto res = SelfUpdater::performSelfUpdate(req, updates_dir, parent_hwnd);
-        if (res.restarted_to_installer && !req.skip_launch_for_test) {
+        if (res.restarted_to_installer) {
             update_exit_requested_ = true;
 #ifdef _WIN32
             if (active_hwnd_) {
@@ -1024,14 +1104,39 @@ int Win32WebView2Host::runDesktopAppLoop() {
     ctx.license = &license_;
     ctx.transport = &transport_;
     ctx.app_title = config_.app_title;
-    ctx.target_uri = resolveUiTargetUri(config_.ui_url);
+    ctx.target_uri = resolveUiTargetUri(config_.ui_url, relaunchExeName());
+    ctx.min_width = config_.min_width > 0
+        ? config_.min_width
+        : (config_.role == AppRole::NetworkScheduler ? 1024 : 760);
+    ctx.min_height = config_.min_height > 0
+        ? config_.min_height
+        : (config_.role == AppRole::NetworkScheduler ? 680 : 560);
+
+    HICON app_icon = nullptr;
+    {
+        std::string exe_dir = executableDirectory();
+        if (!exe_dir.empty()) {
+            std::filesystem::path ico_path = fsPathFromUtf8(exe_dir) / L"PowerController.ico";
+            std::error_code ec;
+            if (std::filesystem::exists(ico_path, ec)) {
+                app_icon = reinterpret_cast<HICON>(LoadImageW(
+                    nullptr, ico_path.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE
+                ));
+            }
+        }
+        if (!app_icon) {
+            app_icon = LoadIconW(nullptr, IDI_APPLICATION);
+        }
+    }
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.hInstance = hInst;
     wc.lpszClassName = L"PowerControllerV3HybridWnd";
+    wc.hIcon = app_icon;
+    wc.hIconSm = app_icon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(15, 23, 42));
+    wc.hbrBackground = CreateSolidBrush(RGB(238, 230, 216));
     wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
         auto* c = reinterpret_cast<MainWindowContext*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         switch (msg) {
@@ -1041,6 +1146,14 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(c));
                 return 0;
             }
+            case WM_GETMINMAXINFO:
+                if (c) {
+                    auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+                    mmi->ptMinTrackSize.x = std::max(480, c->min_width);
+                    mmi->ptMinTrackSize.y = std::max(400, c->min_height);
+                    return 0;
+                }
+                break;
             case WM_SIZE:
                 if (c) {
 #if PC_HAS_WEBVIEW2_HEADER
@@ -1164,11 +1277,28 @@ int Win32WebView2Host::runDesktopAppLoop() {
     };
     RegisterClassExW(&wc);
 
+    const int default_w = (config_.role == AppRole::NetworkScheduler) ? 1280 : 860;
+    const int default_h = (config_.role == AppRole::NetworkScheduler) ? 820 : 630;
+    int init_w = (config_.initial_width > 0) ? config_.initial_width : default_w;
+    int init_h = (config_.initial_height > 0) ? config_.initial_height : default_h;
+    int init_x = CW_USEDEFAULT;
+    int init_y = CW_USEDEFAULT;
+
+    RECT wa{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+        const int wa_w = std::max<int>(640, wa.right - wa.left);
+        const int wa_h = std::max<int>(480, wa.bottom - wa.top);
+        init_w = std::min(init_w, wa_w - 24);
+        init_h = std::min(init_h, wa_h - 24);
+        init_x = wa.left + std::max<int>(0, (wa_w - init_w) / 2);
+        init_y = wa.top + std::max<int>(0, (wa_h - init_h) / 2);
+    }
+
     std::wstring wTitle = toWide(config_.app_title);
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, wTitle.c_str(),
         WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1280, 840,
+        init_x, init_y, init_w, init_h,
         nullptr, nullptr, hInst, &ctx
     );
     if (!hwnd) {
@@ -1183,7 +1313,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     nid.uID = 1001;
     nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     nid.uCallbackMessage = WM_TRAY_CALLBACK;
-    nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    nid.hIcon = app_icon ? app_icon : LoadIconW(nullptr, IDI_APPLICATION);
     wcsncpy_s(nid.szTip, wTitle.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_ADD, &nid);
 

@@ -113,8 +113,8 @@ export const POPULAR_SCHEDULE_TITLES = [
   { ko: '렌더링/인코딩 완료 후 종료', en: 'Post-Rendering Auto Shutdown' }
 ];
 
-export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled, playWarningTick, lang = 'ko', theme = 'dark' }: AdvancedSchedulerProps) {
-  const currentSchedTheme = schedulerThemeConfigs[theme] || schedulerThemeConfigs.dark;
+export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled, playWarningTick, lang = 'ko', theme = 'beige' }: AdvancedSchedulerProps) {
+  const currentSchedTheme = schedulerThemeConfigs[theme] || schedulerThemeConfigs.beige;
   const [rules, setRules] = useState<PowerSchedule[]>([]);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -222,9 +222,9 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         rule.lastExecuted = currentDate.toLocaleString(lang === 'en' ? 'en-US' : 'ko-KR');
         listChanged = true;
         if (lang === 'en') {
-          addLog(`📢 [Scheduler triggered] rule "${rule.label}" matched. Initiating virtual [${getPowerModeLabel(rule.mode)}] action.`);
+          addLog(`[Scheduler triggered] rule "${rule.label}" matched. Initiating virtual [${getPowerModeLabel(rule.mode)}] action.`);
         } else {
-          addLog(`📢 [스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 가상 [${getPowerModeLabel(rule.mode)}]를 시뮬레이션 추진합니다.`);
+          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 가상 [${getPowerModeLabel(rule.mode)}]를 시뮬레이션 추진합니다.`);
         }
         
         onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
@@ -397,7 +397,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     setForceCloseApps(!!rule.forceCloseApps);
     setWarningNotification(!!rule.warningNotification);
     setShowAddForm(true);
-    addLog(lang === 'en' ? `Entering edit mode for rule: "${rule.label}"` : `🔧 스케줄러 수정 모드 진입: "${rule.label}"`);
+    addLog(lang === 'en' ? `Entering edit mode for rule: "${rule.label}"` : `스케줄러 수정 모드 진입: "${rule.label}"`);
 
     // Smoothly scroll the container to center on the edit form
     setTimeout(() => {
@@ -443,7 +443,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         return r;
       });
       saveRules(updated);
-      addLog(lang === 'en' ? `Schedule rule updated: "${trimmedLabel}"` : `📅 스케줄 규칙 수정 완료: "${trimmedLabel}"`);
+      addLog(lang === 'en' ? `Schedule rule updated: "${trimmedLabel}"` : `스케줄 규칙 수정 완료: "${trimmedLabel}"`);
       resetForm();
     } else {
       const newRule: PowerSchedule = {
@@ -462,7 +462,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
       const updated = [...rules, newRule];
       saveRules(updated);
-      addLog(lang === 'en' ? `New schedule rule registered successfully: "${trimmedLabel}"` : `📅 새 예약 스케줄 규칙 등록 성공: "${trimmedLabel}"`);
+      addLog(lang === 'en' ? `New schedule rule registered successfully: "${trimmedLabel}"` : `새 예약 스케줄 규칙 등록 성공: "${trimmedLabel}"`);
       resetForm();
     }
   };
@@ -471,7 +471,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     e.stopPropagation();
     const filtered = rules.filter(r => r.id !== id);
     saveRules(filtered);
-    addLog(lang === 'en' ? 'Schedule rule completely deleted.' : '🗑️ 스케줄 규칙을 데이터베이스에서 삭제했습니다.');
+    addLog(lang === 'en' ? 'Schedule rule completely deleted.' : '스케줄 규칙을 데이터베이스에서 삭제했습니다.');
   };
 
   const toggleRuleActive = (id: string, e: React.MouseEvent) => {
@@ -482,7 +482,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         if (lang === 'en') {
           addLog(`Scheduler rule "${r.label}" status set to [${newState ? 'On' : 'Off'}].`);
         } else {
-          addLog(`🔧 스케줄러 "${r.label}" 활성 상태를 [${newState ? '켜기' : '끄기'}] 설정했습니다.`);
+          addLog(`스케줄러 "${r.label}" 활성 상태를 [${newState ? '켜기' : '끄기'}] 설정했습니다.`);
         }
         return { ...r, isActive: newState };
       }
@@ -494,9 +494,9 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
   const handleManualTrigger = (rule: PowerSchedule, e: React.MouseEvent) => {
     e.stopPropagation();
     if (lang === 'en') {
-      addLog(`⚡ Manual override triggered for schedule rule "${rule.label}".`);
+      addLog(`Manual override triggered for schedule rule "${rule.label}".`);
     } else {
-      addLog(`⚡ 사용자가 스케줄 규칙 "${rule.label}"을 즉시 가상 트리거 하였습니다.`);
+      addLog(`사용자가 스케줄 규칙 "${rule.label}"을 즉시 가상 트리거 하였습니다.`);
     }
     onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
   };
@@ -515,7 +515,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         <div className="flex items-center gap-1.5">
           <Calendar className="w-4.5 h-4.5 text-blue-500" />
           <h3 className="font-display font-semibold text-sm">
-            {lang === 'en' ? '📅 Adaptive Multi-Scheduler Engine' : '📅 고성능 전력 다중 스케줄러'}
+            {lang === 'en' ? 'Adaptive Multi-Scheduler Engine' : '고성능 전력 다중 스케줄러'}
           </h3>
         </div>
         
@@ -554,7 +554,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         >
           {editingRuleId && (
             <div className="bg-amber-500/10 border border-amber-500/20 text-amber-500 text-[11px] font-bold p-2 rounded-md flex items-center justify-between mb-2">
-              <span>🔧 {lang === 'en' ? 'Modify Schedule Rule' : '스케줄 규칙 내용 수정 중'}</span>
+              <span>{lang === 'en' ? 'Modify Schedule Rule' : '스케줄 규칙 내용 수정 중'}</span>
               <button
                 type="button"
                 onClick={resetForm}
@@ -585,7 +585,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                   title={lang === 'en' ? 'Choose from 10 popular schedule titles' : '자주 사용하는 10개 스케줄 제목 중 선택'}
                 >
                   <option value="" disabled>
-                    {lang === 'en' ? '📋 Popular Titles (10)...' : '📋 자주 쓰는 제목 (10개)...'}
+                    {lang === 'en' ? 'Popular Titles (10)...' : '자주 쓰는 제목 (10개)...'}
                   </option>
                   {POPULAR_SCHEDULE_TITLES.map((t, idx) => (
                     <option key={idx} value={lang === 'en' ? t.en : t.ko}>

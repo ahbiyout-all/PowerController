@@ -59,8 +59,8 @@ import {
 } from '../types';
 import { soundEngine, SOUND_THEMES } from '../utils/soundEngine';
 import { UpdateModal, useGitHubReleaseCheck } from './GitHubUpdateBanner';
-import { LabNetworkFleetPanel, generate50LabPreset } from './LabNetworkFleetPanel';
-import { NativeAppRole } from '../utils/cppWebViewBridge';
+import { LabNetworkFleetPanel } from './LabNetworkFleetPanel';
+import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole } from '../utils/cppWebViewBridge';
 import {
   AppLang,
   getInitialLanguage,
@@ -216,9 +216,16 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     );
   };
 
+  const [logoLoadFailed, setLogoLoadFailed] = useState<boolean>(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeType>(() => {
     if (propTheme) return propTheme;
     try {
+      const v3DefaultApplied = localStorage.getItem('power_theme_v3_default_applied');
+      if (!v3DefaultApplied) {
+        localStorage.setItem('power_theme', 'beige');
+        localStorage.setItem('power_theme_v3_default_applied', '1');
+        return 'beige';
+      }
       const saved = localStorage.getItem('power_theme');
       return (saved as ThemeType) || 'beige';
     } catch {
@@ -331,19 +338,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     setInternalNetworkReceive(enabled);
     onNetworkReceiveChange?.(enabled);
   };
-  const [internalHostAuthToken, setInternalHostAuthToken] = useState<string>('CisnetMasterToken2026');
+  const [internalHostAuthToken, setInternalHostAuthToken] = useState<string>('');
   const hostAuthToken = propHostAuthToken ?? internalHostAuthToken;
   const setHostAuthToken = (token: string) => {
     setInternalHostAuthToken(token);
     onHostAuthTokenChange?.(token);
   };
-  const [internalSchedulerAuthToken, setInternalSchedulerAuthToken] = useState<string>('CisnetMasterToken2026');
+  const [internalSchedulerAuthToken, setInternalSchedulerAuthToken] = useState<string>('');
   const schedulerAuthToken = propSchedulerAuthToken ?? internalSchedulerAuthToken;
   const setSchedulerAuthToken = (token: string) => {
     setInternalSchedulerAuthToken(token);
     onSchedulerAuthTokenChange?.(token);
   };
-  const [internalMasterRecoveryKey, setInternalMasterRecoveryKey] = useState<string>('PowerRescue#2026!Admin');
+  const [internalMasterRecoveryKey, setInternalMasterRecoveryKey] = useState<string>('');
   const masterRecoveryKey = propMasterRecoveryKey ?? internalMasterRecoveryKey;
   const setMasterRecoveryKey = (key: string) => {
     setInternalMasterRecoveryKey(key);
@@ -658,9 +665,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   // Logs
   const [logs, setLogs] = useState<string[]>(() => buildDefaultLogs(currentLang));
 
-  // Network Scheduler / 50-PC Lab Fleet states (shared when lifted to App.tsx)
-  const [internalLabDevices, setInternalLabDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
-  const [internalSelectedDeviceIPs, setInternalSelectedDeviceIPs] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
+  // Network Scheduler Fleet states (hydrated from real C++/Express backend)
+  const [internalLabDevices, setInternalLabDevices] = useState<LabDevice[]>([]);
+  const [internalSelectedDeviceIPs, setInternalSelectedDeviceIPs] = useState<string[]>([]);
   const [internalRemoteControlLogs, setInternalRemoteControlLogs] = useState<string[]>(() => [
     currentLang === 'en'
       ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine] Remote control panel ready (awaiting command dispatch)`
@@ -1017,8 +1024,20 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       {/* Unified 4-Theme Top Application Toolbar */}
       <header className={`border-b px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs ${titleBarBg}`}>
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-6 h-6 rounded overflow-hidden border border-slate-500/30 flex items-center justify-center bg-slate-950 shrink-0">
-            <img src="/PowerController.png" alt="App Logo" className="w-full h-full object-cover" />
+          <div className="w-6 h-6 rounded overflow-hidden border border-blue-600/30 flex items-center justify-center bg-blue-600 shrink-0">
+            {!logoLoadFailed ? (
+              <img
+                src="./PowerController.png"
+                alt="App Logo"
+                onError={() => setLogoLoadFailed(true)}
+                onLoad={(e) => {
+                  if (e.currentTarget.naturalWidth === 0) setLogoLoadFailed(true);
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Power className="w-3.5 h-3.5 text-white" />
+            )}
           </div>
           <div className="flex items-center gap-2 whitespace-nowrap">
             <span className={`font-bold text-[13px] ${primaryText}`}>
@@ -1252,13 +1271,13 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       </header>
 
       {/* Main Desktop Workspace Area */}
-      <main className={`flex-1 p-3 sm:p-5 flex flex-col items-center justify-start overflow-y-auto ${desktopBg}`}>
+      <main className={`flex-1 ${activeApp === 'main' ? 'p-3 sm:p-4' : 'p-3 sm:p-5'} flex flex-col items-center justify-start overflow-y-auto ${desktopBg}`}>
         {/* ========================================================================= */}
         {/* WINDOW 1: PowerController.exe (Clean End-User Desktop Utility Window)     */}
         {/* ========================================================================= */}
         {activeApp === 'main' && (
           <div
-            className={`w-full max-w-[760px] rounded-lg overflow-hidden flex flex-col border ${windowBg} ${
+            className={`w-full max-w-[780px] rounded-lg overflow-hidden flex flex-col border ${windowBg} ${
               isWindowMaximized ? 'fixed inset-3 max-w-none z-40 overflow-y-auto' : ''
             }`}
             style={{ fontFamily: "'Plus Jakarta Sans', 'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', sans-serif" }}
@@ -2244,7 +2263,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <div className={`border-b px-4 py-2 flex items-center justify-between text-xs select-none ${titleBarBg}`}>
                 <div className={`flex items-center gap-2 font-bold ${primaryText}`}>
                   <Wifi className="w-4 h-4 text-blue-500" />
-                  <span>PowerNetworkScheduler v{APP_VERSION} · {L('50대 컴퓨터실 원격 통합 관제 타워', '50-PC Lab Fleet Control Tower')}</span>
+                  <span>PowerNetworkScheduler v{APP_VERSION} · {L('네트워크 원격 통합 관제 타워', 'Network Fleet Control Tower')}</span>
                 </div>
                 <div className={`flex items-center gap-2 ${secondaryText}`}>
                   <span className={`text-[11px] font-mono tabular-nums ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
@@ -2397,18 +2416,24 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             type="button"
                             onClick={() => {
                               const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-                              if (masterRecoveryKey !== 'PowerRescue#2026!Admin') {
+                              if (masterRecoveryKey.trim().length < 8) {
                                 playSoundEffect('warningTick');
-                                appendRemoteLog(`[${ts}] [RESCUE] Invalid Master Recovery Key rejected [ERR]`);
-                                showInAppToast(L('마스터 비상 복구 키가 올바르지 않습니다.', 'Invalid Master Recovery Key.'));
+                                appendRemoteLog(`[${ts}] [RESCUE] Recovery key must be at least 8 characters [ERR]`);
+                                showInAppToast(L('마스터 복구 키(8자 이상)를 입력하세요.', 'Enter a recovery key (at least 8 characters).'));
                                 return;
                               }
-                              const nextToken = schedulerAuthToken.trim() || 'CisnetMasterToken2026';
+                              const nextToken = schedulerAuthToken.trim();
+                              if (nextToken.length < 8) {
+                                playSoundEffect('warningTick');
+                                appendRemoteLog(`[${ts}] [RESCUE] New site token must be at least 8 characters [ERR]`);
+                                showInAppToast(L('재설정할 보안 토큰(8자 이상)을 먼저 입력하세요.', 'Enter a new site security token (at least 8 characters).'));
+                                return;
+                              }
                               setHostAuthToken(nextToken);
                               setSchedulerAuthToken(nextToken);
-                              appendRemoteLog(`[${ts}] [RESCUE] Emergency Token Reset applied to Host PC (${nextToken}) [OK]`);
+                              appendRemoteLog(`[${ts}] [RESCUE] Emergency Token Reset applied to Host PC [OK]`);
                               playSoundEffect('actionSuccess');
-                              showInAppToast(L('마스터 복구 키 인증 성공: 호스트 PC 보안 토큰이 재설정되었습니다.', 'Emergency token reset applied to Host PC.'));
+                              showInAppToast(L('복구 키 확인 완료: 호스트 PC 보안 토큰이 재설정되었습니다.', 'Emergency token reset applied to Host PC.'));
                             }}
                             className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold cursor-pointer whitespace-nowrap"
                           >
@@ -2703,26 +2728,52 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       ? isLight ? 'bg-red-100 text-red-800' : 'bg-red-500/20 text-red-400'
                       : isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-700/60 text-slate-300';
 
-                  const wakeOfflineDevice = () => {
+                  const wakeOfflineDevice = async () => {
                     const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
                     if (!pc.mac) {
                       appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) MAC missing [ERR]`);
                       showInAppToast(L('MAC 주소가 등록되어 있지 않아 WOL을 전송할 수 없습니다.', 'Missing MAC address for WOL.'));
                       return;
                     }
-                    playSoundEffect('actionSuccess');
-                    appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) Magic Packet (${pc.mac}) [OK]`);
-                    setLabDevices(prev =>
-                      prev.map(d =>
-                        d.ip === pc.ip
-                          ? { ...d, status: 'online', latencyMs: 3, lastAck: 'WOL OK', lastError: undefined }
-                          : d
-                      )
-                    );
-                    showInAppToast(L(`[#${pc.seatNo} ${pc.hostname}] WOL 매직 패킷으로 기상 완료`, `[#${pc.seatNo} ${pc.hostname}] woken via WOL`));
+                    try {
+                      if (isCppWebView2Runtime()) {
+                        const resp = await invokeCppHostRpc<{ id: string; ok: boolean; sent?: number; message?: string }>('dispatch_wol_batch', {
+                          macs_csv: pc.mac,
+                          step_ms: 200,
+                        });
+                        if (!resp?.ok || (resp.sent ?? 0) < 1) {
+                          throw new Error(resp?.message || 'C++ WOL transmission failed');
+                        }
+                      } else {
+                        const res = await fetch('/api/fleet/wol', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ targets: [{ ip: pc.ip, mac: pc.mac }], stepMs: 200 }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok || !data.ok || (data.sent ?? 0) < 1) {
+                          throw new Error(data.message || 'WOL UDP transmission failed');
+                        }
+                      }
+                      playSoundEffect('actionSuccess');
+                      appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) Magic Packet (${pc.mac}) [SENT]`);
+                      setLabDevices(prev =>
+                        prev.map(d =>
+                          d.ip === pc.ip
+                            ? { ...d, lastAck: 'WOL 패킷 송출됨 (부팅 확인 필요)', lastError: undefined }
+                            : d
+                        )
+                      );
+                      showInAppToast(L(`[#${pc.seatNo} ${pc.hostname}] WOL 매직 패킷 송출 완료`, `[#${pc.seatNo} ${pc.hostname}] WOL magic packet sent`));
+                    } catch (err) {
+                      const errText = err instanceof Error ? err.message : String(err);
+                      playSoundEffect('warningTick');
+                      appendRemoteLog(`[${ts}] [WOL] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [ERR: ${errText}]`);
+                      showInAppToast(errText);
+                    }
                   };
 
-                  const triggerDeviceCmd = (
+                  const triggerDeviceCmd = async (
                     actionKey: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm',
                     koTag: string,
                     enTag: string,
@@ -2744,41 +2795,72 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       return;
                     }
 
-                    if (pc.isSelf) {
-                      const hostRes = effectiveHostControl.onExecuteHostCommand({
-                        kind: 'power',
-                        cmd: actionKey,
-                        authToken: schedulerAuthToken,
-                        masterKey: masterRecoveryKey,
-                      });
-                      if (!hostRes.ok) {
-                        playSoundEffect('warningTick');
-                        appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [ERR: ${hostRes.message}]`);
-                        setLabDevices(prev =>
-                          prev.map(d =>
-                            d.ip === pc.ip ? { ...d, status: 'failed' as LabDeviceStatus, lastError: hostRes.message } : d
-                          )
-                        );
-                        showInAppToast(hostRes.message);
-                        return;
+                    try {
+                      let ok = false;
+                      let message = '';
+                      if (isCppWebView2Runtime()) {
+                        const resp = await invokeCppHostRpc<{
+                          id: string;
+                          ok: boolean;
+                          succeeded?: number;
+                          results?: { ip: string; ok: boolean; message?: string }[];
+                        }>('dispatch_fleet_batch', {
+                          targets_csv: `${pc.ip}:9988`,
+                          cmd: actionKey === 'restart' ? 'reboot' : actionKey,
+                          kind: 'power',
+                          rule_name: enTag,
+                        });
+                        const item = resp?.results?.[0];
+                        ok = Boolean(resp?.ok && (item ? item.ok : (resp?.succeeded ?? 0) > 0));
+                        message = item?.message || (ok ? 'v3.0 ACK' : 'TCP 9988 Timeout/NACK');
+                      } else {
+                        const res = await fetch('/api/fleet/dispatch', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            targets: [pc.ip],
+                            kind: 'power',
+                            cmd: actionKey === 'restart' ? 'reboot' : actionKey,
+                            ruleName: enTag,
+                            authToken: schedulerAuthToken || undefined,
+                          }),
+                        });
+                        const data = await res.json();
+                        const item = data?.results?.[0];
+                        ok = Boolean(res.ok && data.ok && item?.ok);
+                        message = item?.message || data?.message || 'TCP 9988 dispatch error';
                       }
-                    }
 
-                    playSoundEffect(sound);
-                    appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [OK]`);
-                    setLabDevices(prev =>
-                      prev.map(d =>
-                        d.ip === pc.ip
-                          ? {
-                              ...d,
-                              status: actionKey === 'shutdown' || actionKey === 'sleep' ? 'offline' : 'online',
-                              lastAck: `${enTag} ACK`,
-                              lastError: undefined,
-                            }
-                          : d
-                      )
-                    );
-                    showInAppToast(toastMsg);
+                      if (!ok) {
+                        throw new Error(message);
+                      }
+
+                      playSoundEffect(sound);
+                      appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [OK: ${message}]`);
+                      setLabDevices(prev =>
+                        prev.map(d =>
+                          d.ip === pc.ip
+                            ? {
+                                ...d,
+                                status: actionKey === 'shutdown' || actionKey === 'sleep' ? 'offline' : 'online',
+                                lastAck: message || `${enTag} ACK`,
+                                lastError: undefined,
+                              }
+                            : d
+                        )
+                      );
+                      showInAppToast(toastMsg);
+                    } catch (err) {
+                      const errText = err instanceof Error ? err.message : String(err);
+                      playSoundEffect('warningTick');
+                      appendRemoteLog(`[${ts}] [${L(koTag, enTag)}] #${pc.seatNo} ${pc.hostname} (${pc.ip}) [ERR: ${errText}]`);
+                      setLabDevices(prev =>
+                        prev.map(d =>
+                          d.ip === pc.ip ? { ...d, status: 'failed' as LabDeviceStatus, lastError: errText } : d
+                        )
+                      );
+                      showInAppToast(errText);
+                    }
                   };
 
                   return (

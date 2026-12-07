@@ -3,10 +3,13 @@ const path = require('path');
 
 function createWindow () {
   const win = new BrowserWindow({
-    width: 420,
-    height: 740,
-    resizable: false,
-    alwaysOnTop: true, // Always on Top function requested by user
+    width: 860,
+    height: 630,
+    minWidth: 760,
+    minHeight: 560,
+    resizable: true,
+    alwaysOnTop: false,
+    backgroundColor: '#eee6d8',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

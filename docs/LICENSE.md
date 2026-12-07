@@ -1,5 +1,5 @@
 # PowerController 오픈소스 라이선스 고지 및 권리 규정
-본 문서는 **PowerController**의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
+본 문서는 **PowerController v3.0.0 Commercial** (`AhBiYout` · `(주)청운정보시스템`)의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
 
 ---
 
@@ -14,16 +14,19 @@
 ## 2. 외부 오픈소스 및 서드파티 라이선스 고지
 PowerController는 안정적이고 고성능의 크로스 플랫폼 데스크톱 동작을 구현하기 위해 다음과 같은 훌륭한 오픈소스 라이선스를 활용하여 개발되었습니다.
 
-### A. Python 백그라운드 엔진 오픈소스
+### A. C++20 네이티브 호스트 & 보조 백그라운드 엔진 오픈소스
+*   **Microsoft Edge WebView2 SDK**
+    *   **홈페이지**: https://developer.microsoft.com/en-us/microsoft-edge/webview2/
+    *   **라이선스**: Microsoft Edge WebView2 SDK License Terms (Redistributable Runtime Loader)
 *   **Pillow (PIL)**
     *   **홈페이지**: https://python-pillow.org/
     *   **라이선스**: **HPND License (Historical Permission Notice and Disclaimer)**
-    *   *비고*: 고해상도 256x256 트레이 아이콘 및 회전 벡터 캔버스 드로잉에 사용되었습니다. 조건 없이 자유롭게 이용, 상업적 활용 및 수정 배포가 가능합니다.
+    *   *비고*: 고해상도 256x256 아이콘 및 보조 유틸리티 스크립트 드로잉에 사용되었습니다.
 
 *   **Pystray**
     *   **홈페이지**: https://github.com/moses-palmer/pystray
     *   **라이선스**: **LGPL v3 (Lesser General Public License v3)**
-    *   *비고*: 시스템 트레이 상에서 실시간 빠른 전원 타이머 및 제어 아이콘 메뉴 구현에 사용되었습니다. Pystray 라이브러리를 동적 링크하거나 수정 없이 사용하는 경우 자유로운 배포가 가능합니다.
+    *   *비고*: 보조 Python 트레이 유틸리티 메뉴 구현에 사용되었습니다.
 
 ### B. 프론트엔드 React/TypeScript 웹 스택
 *   **React**

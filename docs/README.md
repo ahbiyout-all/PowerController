@@ -44,7 +44,7 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 | 플랫폼 | 배포 파일 형태 | 구성 내용 |
 | :--- | :--- | :--- |
-| 💻 **PC (Windows)** | `PowerController_Setup_v3.0.0.exe` 공식 인스톨러 | C++20 Win32+WebView2 상용 바이너리(`PowerController.exe`, `PowerNetworkScheduler.exe`), Inno Setup 6 인스톨러(`.iss`), 웹 대시보드 산출물, 12대 순수 창작 C/C++ 네이티브 DLL 및 방화벽 설정 스크립트 |
+| 💻 **PC (Windows)** | `PowerController_Setup_v3.0.0.exe`<br>`PowerNetworkScheduler_Setup_v3.0.0.exe` | C++20 Win32+WebView2 상용 바이너리(`PowerController.exe`, `PowerNetworkScheduler.exe`), 독립 Inno Setup 6 인스톨러 2종, WebView2 UI 번들(`dist/`), 12대 순수 창작 C/C++ 네이티브 DLL 및 방화벽 설정 스크립트 |
 
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저를 통해 실시간 원격 제어 대시보드(PWA)로 접속하여 침대나 외부에서 내 PC를 원격으로 켜고(WOL) 끌 수 있습니다.
 
@@ -56,4 +56,4 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 * **공식 사용자 표시명 (Git Author)**: `AhBiYout-all`
 * **보안 전용 이메일**: `ahbiyout-all@users.noreply.github.com`
 * **공식 블로그**: [https://ahbiyoutvibe.blogspot.com/](https://ahbiyoutvibe.blogspot.com/)
-* **공식 게시자**: cisnet.co.kr | 저작권자: AhBiYout
+* **소속사 (Affiliation)**: (주)청운정보시스템 ([https://www.cisnet.co.kr](https://www.cisnet.co.kr)) | **저작권자**: AhBiYout

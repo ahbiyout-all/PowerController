@@ -54,6 +54,21 @@ if exist dist\index.html (
     copy /Y dist\index.html dist\PowerController\dist\index.html >nul
     copy /Y dist\index.html dist\PowerNetworkScheduler\dist\index.html >nul
 )
+if exist dist\manifest.json (
+    copy /Y dist\manifest.json dist\PowerController\dist\manifest.json >nul
+    copy /Y dist\manifest.json dist\PowerNetworkScheduler\dist\manifest.json >nul
+) else if exist public\manifest.json (
+    copy /Y public\manifest.json dist\PowerController\dist\manifest.json >nul
+    copy /Y public\manifest.json dist\PowerNetworkScheduler\dist\manifest.json >nul
+)
+if exist PowerController.png (
+    copy /Y PowerController.png dist\PowerController\dist\PowerController.png >nul
+    copy /Y PowerController.png dist\PowerNetworkScheduler\dist\PowerController.png >nul
+)
+if exist PowerController.ico (
+    copy /Y PowerController.ico dist\PowerController\dist\PowerController.ico >nul
+    copy /Y PowerController.ico dist\PowerNetworkScheduler\dist\PowerController.ico >nul
+)
 if exist dist\assets (
     xcopy /e /i /y dist\assets dist\PowerController\dist\assets\ >nul 2>&1
     xcopy /e /i /y dist\assets dist\PowerNetworkScheduler\dist\assets\ >nul 2>&1

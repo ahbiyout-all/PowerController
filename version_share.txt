@@ -29,7 +29,7 @@ VSVersionInfo(
       [
       StringTable(
         '041204B0',
-        [StringStruct('CompanyName', 'cisnet.co.kr'),
+        [StringStruct('CompanyName', '(주)청운정보시스템'),
         StringStruct('FileDescription', 'PowerController - 원클릭 오프라인 스케줄 공유 주입기'),
         StringStruct('FileVersion', '3.0.0'),
         StringStruct('InternalName', 'ApplySharedSchedules'),
@@ -41,7 +41,7 @@ VSVersionInfo(
         StringStruct('Comments', '마스터 전원 관리 스케줄 규칙을 내장하여 다른 PC에 원클릭으로 주입하고 자동 동기화하는 도구입니다.')]),
       StringTable(
         '040904B0',
-        [StringStruct('CompanyName', 'cisnet.co.kr'),
+        [StringStruct('CompanyName', 'Cheongun Information System Co., Ltd.'),
         StringStruct('FileDescription', 'PowerController - One-Click Offline Schedule Injector'),
         StringStruct('FileVersion', '3.0.0'),
         StringStruct('InternalName', 'ApplySharedSchedules'),

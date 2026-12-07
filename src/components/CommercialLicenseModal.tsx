@@ -19,7 +19,6 @@ import {
   ThemeType,
 } from '../types';
 import { AppLang } from '../utils/i18n';
-import { generateSignedLicenseKey } from '../utils/licenseV3';
 import { buildEnvelopeV3, ReplayGuardV3 } from '../utils/protocolV3';
 
 interface CommercialLicenseModalProps {
@@ -32,7 +31,8 @@ interface CommercialLicenseModalProps {
   siteSecret: string;
   replayStats: ReplayGuardStats;
   securityEvents: SecurityAuditEvent[];
-  onActivateLicense: (key: string) => { ok: boolean; message: string };
+  onActivateLicense: (key: string) => Promise<{ ok: boolean; message: string }> | { ok: boolean; message: string };
+  onIssueDemoKey: (tier: LicenseTier) => Promise<{ ok: boolean; key?: string; message: string }>;
   onResetToTrial: () => void;
   onSiteSecretChange: (nextSecret: string) => void;
   onRecordAuditEvent: (evt: SecurityAuditEvent) => void;
@@ -51,6 +51,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   replayStats,
   securityEvents,
   onActivateLicense,
+  onIssueDemoKey,
   onResetToTrial,
   onSiteSecretChange,
   onReplayGuardTest,
@@ -95,18 +96,20 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
     setTimeout(() => setCopiedHwid(false), 1600);
   };
 
-  const handleActivate = (e: React.FormEvent) => {
+  const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = onActivateLicense(keyInput);
+    const res = await onActivateLicense(keyInput);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleIssueAndActivateDemo = (tier: LicenseTier) => {
-    const seats = tier === 'ENTERPRISE' ? 0 : tier === 'PRO' ? 50 : 5;
-    const exp = tier === 'ENTERPRISE' ? 'PERPETUAL' : '20271231';
-    const generated = generateSignedLicenseKey(tier, seats, exp, deviceHwid);
-    setKeyInput(generated);
-    const res = onActivateLicense(generated);
+  const handleIssueAndActivateDemo = async (tier: LicenseTier) => {
+    const issued = await onIssueDemoKey(tier);
+    if (!issued.ok || !issued.key) {
+      setFeedback({ ok: false, text: issued.message });
+      return;
+    }
+    setKeyInput(issued.key);
+    const res = await onActivateLicense(issued.key);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
@@ -131,10 +134,11 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
 
   // Run an instant local vector check for user inspection
   const handleRunVectorSelfTest = () => {
+    const testSecret = siteSecret.trim() || `local-selftest-${deviceHwid}`;
     const guard = new ReplayGuardV3(60, 120, 64);
-    const sample = buildEnvelopeV3(JSON.stringify({ type: 'ping' }), siteSecret, deviceHwid, '127.0.0.1');
-    const first = guard.verifyAndUnseal(sample, siteSecret);
-    const second = guard.verifyAndUnseal(sample, siteSecret);
+    const sample = buildEnvelopeV3(JSON.stringify({ type: 'ping' }), testSecret, deviceHwid, '127.0.0.1');
+    const first = guard.verifyAndUnseal(sample, testSecret);
+    const second = guard.verifyAndUnseal(sample, testSecret);
     setFeedback({
       ok: first.ok && !second.ok && second.status === 'REPLAY_DETECTED',
       text:
@@ -370,30 +374,34 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
               <button
                 type="button"
                 onClick={handleRunVectorSelfTest}
-                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer ${inputBg}`}
+                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer inline-flex items-center gap-1.5 ${inputBg}`}
               >
-                {L('✓ v3.0 자가 무결성 검증', '✓ Run v3.0 Vector Self-Test')}
+                <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>{L('v3.0 자가 무결성 검증', 'Run v3.0 Vector Self-Test')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onReplayGuardTest('replay')}
-                className="px-2.5 py-1.5 rounded-md bg-rose-600/15 border border-rose-500/40 text-rose-500 hover:bg-rose-600/25 font-bold cursor-pointer"
+                className="px-2.5 py-1.5 rounded-md bg-rose-600/15 border border-rose-500/40 text-rose-500 hover:bg-rose-600/25 font-bold cursor-pointer inline-flex items-center gap-1.5"
               >
-                {L('🛡️ 리플레이 공격 차단 테스트', '🛡️ Test Replay Attack Block')}
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{L('리플레이 공격 차단 테스트', 'Test Replay Attack Block')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onReplayGuardTest('downgrade_v2')}
-                className="px-2.5 py-1.5 rounded-md bg-amber-600/15 border border-amber-500/40 text-amber-500 hover:bg-amber-600/25 font-bold cursor-pointer"
+                className="px-2.5 py-1.5 rounded-md bg-amber-600/15 border border-amber-500/40 text-amber-500 hover:bg-amber-600/25 font-bold cursor-pointer inline-flex items-center gap-1.5"
               >
-                {L('⛔ v2.9.2 다운그레이드 거부 테스트', '⛔ Test v2.9.2 Downgrade Reject')}
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>{L('v2.9.2 다운그레이드 거부 테스트', 'Test v2.9.2 Downgrade Reject')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onReplayGuardTest('bad_hmac')}
-                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer ${inputBg}`}
+                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer inline-flex items-center gap-1.5 ${inputBg}`}
               >
-                {L('🔐 위변조 HMAC 차단 테스트', '🔐 Test Tampered HMAC Reject')}
+                <Lock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <span>{L('위변조 HMAC 차단 테스트', 'Test Tampered HMAC Reject')}</span>
               </button>
             </div>
 

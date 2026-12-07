@@ -25,7 +25,7 @@ except ImportError:
 # -------------------------------------------------------------------------
 APP_VERSION = "3.0.0"
 DEFAULT_PORT = 9988
-DEFAULT_MASTER_RECOVERY_KEY = "PowerRescue#2026!Admin"
+DEFAULT_MASTER_RECOVERY_KEY = ""
 
 
 def detect_os_lang():
@@ -4255,7 +4255,9 @@ class NetworkSchedulerApp:
         f_m.pack(fill="x", pady=4)
         tk.Label(f_m, text=self.L("마스터 복구 키:", "Master Key:"), bg=self.card_color, fg="#fca5a5", width=16, anchor="w").pack(side="left")
         entry_mkey = tk.Entry(f_m, bg=self.input_bg, fg="#fca5a5", insertbackground="white", relief="flat")
-        entry_mkey.insert(0, get_master_recovery_key())
+        mkey_default = get_master_recovery_key()
+        if mkey_default:
+            entry_mkey.insert(0, mkey_default)
         entry_mkey.pack(side="left", fill="x", expand=True)
 
         f_n = tk.Frame(body, bg=self.card_color)

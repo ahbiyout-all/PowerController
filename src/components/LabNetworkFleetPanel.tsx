@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Check,
   CheckSquare,
   Clock,
   Cpu,
-  Crown,
   Download,
   FileSpreadsheet,
   Globe,
@@ -15,7 +14,9 @@ import {
   Moon,
   Monitor,
   Pause,
+  Plus,
   Power,
+  Radio,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -24,6 +25,7 @@ import {
   SlidersHorizontal,
   Square,
   Terminal,
+  Trash2,
   Upload,
   Zap,
 } from 'lucide-react';
@@ -37,169 +39,121 @@ import {
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { enforceSeatQuota } from '../utils/licenseV3';
-import { buildEnvelopeV3 } from '../utils/protocolV3';
 import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 export const LAB_SCHEDULE_PROFILES: LabScheduleProfile[] = [
   {
     id: 'standard-day',
-    nameKo: '1. 정규 컴퓨터실 일과 (08:50 알람 + 12:30 재부팅 + 17:30 종료)',
-    nameEn: '1. Standard Lab Day (08:50 Bell + 12:30 Reboot + 17:30 Shutdown)',
-    descKo: '평일 수업 준비 알람, 점심 리프레시 재부팅, 방과후 일괄 종료 3종 규칙 일괄 배포',
+    nameKo: '1. 정규 일과 규칙 (08:50 알람 + 12:30 재부팅 + 17:30 종료)',
+    nameEn: '1. Standard Day Policy (08:50 Bell + 12:30 Reboot + 17:30 Shutdown)',
+    descKo: '평일 수업/업무 준비 알람, 점심 리프레시 재부팅, 일과 종료 규칙 일괄 배포',
     descEn: 'Deploys 3 weekday rules: 08:50 bell, 12:30 lunch reboot, and 17:30 shutdown.',
     rulesCount: 3,
     summaryRules: [
-      { labelKo: '1교시 수업 준비 알람', labelEn: '1st Period Prep Bell', time: '08:50', mode: 'alarm' },
-      { labelKo: '점심시간 랩실 리프레시 재부팅', labelEn: 'Lunch Lab Reboot', time: '12:30', mode: 'reboot' },
-      { labelKo: '방과후 컴퓨터실 일괄 종료', labelEn: 'EOD Lab Shutdown', time: '17:30', mode: 'shutdown' },
+      { labelKo: '1교시 준비 알람', labelEn: 'Morning Prep Bell', time: '08:50', mode: 'alarm' },
+      { labelKo: '점심 리프레시 재부팅', labelEn: 'Lunch Reboot', time: '12:30', mode: 'reboot' },
+      { labelKo: '일과 종료 자동 종료', labelEn: 'EOD Shutdown', time: '17:30', mode: 'shutdown' },
     ],
   },
   {
     id: 'after-hours-eco',
     nameKo: '2. 야간·방과후 절전 & 안전 종료 (18:00 절전 + 21:30 최종 종료)',
     nameEn: '2. After-Hours Eco Policy (18:00 Sleep + 21:30 Final Shutdown)',
-    descKo: '방과후 미사용 좌석 자동 절전 후 야간 보안 소등 최종 종료 규칙 배포',
+    descKo: '일과 후 미사용 PC 자동 절전 및 야간 보안 최종 종료 규칙 배포',
     descEn: 'Enters Sleep on idle after 18:00 and enforces hard shutdown at 21:30.',
     rulesCount: 2,
     summaryRules: [
-      { labelKo: '방과후 미사용 PC 절전', labelEn: 'After-School Idle Sleep', time: '18:00', mode: 'sleep' },
-      { labelKo: '야간 컴퓨터실 최종 종료', labelEn: 'Night Final Shutdown', time: '21:30', mode: 'shutdown' },
+      { labelKo: '일과 후 절전 전환', labelEn: 'After-Hours Sleep', time: '18:00', mode: 'sleep' },
+      { labelKo: '야간 최종 종료', labelEn: 'Night Final Shutdown', time: '21:30', mode: 'shutdown' },
     ],
   },
   {
     id: 'exam-focus',
-    nameKo: '3. 실기시험·수업 집중 통제 (11:45 알람 + 11:50 화면 끄기/잠금)',
-    nameEn: '3. Exam / Class Focus Control (11:45 Alert + 11:50 Lock/Screen Off)',
-    descKo: '시험 종료 5분 전 예고 알람 후 일괄 화면 소등 및 워크스테이션 잠금',
-    descEn: 'Triggers 5-min warning bell then locks screens across all seats.',
+    nameKo: '3. 시험·집중 통제 (11:45 알람 + 11:50 화면 끄기)',
+    nameEn: '3. Exam / Focus Control (11:45 Alert + 11:50 Screen Off)',
+    descKo: '예고 알람 후 일괄 화면 소등 제어 규칙 배포',
+    descEn: 'Triggers warning bell then powers off displays across selected seats.',
     rulesCount: 2,
     summaryRules: [
-      { labelKo: '시험 종료 5분 전 알림', labelEn: 'Exam 5m Warning', time: '11:45', mode: 'alarm' },
-      { labelKo: '시험 종료 화면 잠금', labelEn: 'Exam End Screen Off', time: '11:50', mode: 'screenoff' },
+      { labelKo: '종료 5분 전 알림', labelEn: '5m Warning Bell', time: '11:45', mode: 'alarm' },
+      { labelKo: '일괄 화면 소등', labelEn: 'All Displays Off', time: '11:50', mode: 'screenoff' },
     ],
   },
   {
     id: 'weekend-maint',
-    nameKo: '4. 주말 대청소 & 임시파일 초기화 (일 04:00 리셋 + 04:30 종료)',
-    nameEn: '4. Weekend Clean Reset (Sun 04:00 Reboot + 04:30 Off)',
-    descKo: '일요일 새벽 %TEMP% 정리 재부팅 후 월요일 수업 전까지 안전 종료 대기',
-    descEn: 'Sunday 04:00 clean-temp reboot followed by 04:30 safe shutdown.',
+    nameKo: '4. 주말 정기 점검 (일 04:00 재부팅 + 04:30 종료)',
+    nameEn: '4. Weekend Maintenance (Sun 04:00 Reboot + 04:30 Off)',
+    descKo: '주말 새벽 정기 리부팅 후 안전 종료 대기 규칙 배포',
+    descEn: 'Sunday 04:00 maintenance reboot followed by 04:30 safe shutdown.',
     rulesCount: 2,
     summaryRules: [
-      { labelKo: '주말 임시파일 정리 리셋', labelEn: 'Weekend Temp Clean Reboot', time: '04:00', mode: 'reboot' },
+      { labelKo: '주말 새벽 재부팅', labelEn: 'Weekend Maint Reboot', time: '04:00', mode: 'reboot' },
       { labelKo: '점검 완료 후 안전 종료', labelEn: 'Post-Maint Safe Off', time: '04:30', mode: 'shutdown' },
     ],
   },
 ];
 
-export function generate50LabPreset(subnetPrefix = '192.168.10.', startLastOctet = 101, cols = 10): LabDevice[] {
-  const devices: LabDevice[] = [];
-  for (let i = 0; i < 50; i++) {
-    const idx = i + 1;
-    const seatNo = `LAB-${String(idx).padStart(2, '0')}`;
-    const last = startLastOctet + i;
-    const ip = `${subnetPrefix}${last}`;
-    const row = Math.floor(i / cols) + 1;
-    const col = (i % cols) + 1;
-    const group = idx <= 25 ? 'Lab-Room-A (1~25)' : 'Lab-Room-B (26~50)';
-    // Seed realistic lab conditions: 42 online, 6 offline (for WOL testing), 2 with active countdowns
-    const isOffline = idx === 12 || idx === 24 || idx === 31 || idx === 39 || idx === 47 || idx === 50;
-    const hasTimer = idx === 3 || idx === 18 || idx === 41;
-    const macHex = idx.toString(16).toUpperCase().padStart(2, '0');
-
-    devices.push({
-      ip,
-      seatNo,
-      hostname: `LAB1-PC${String(idx).padStart(2, '0')}`,
-      mac: `00:E0:4C:10:A0:${macHex}`,
-      group,
-      row,
-      col,
-      memo: `Row ${row} Seat ${col}`,
-      isSelf: idx === 1,
-      status: isOffline ? 'offline' : 'online',
-      latencyMs: isOffline ? undefined : 2 + (idx % 9),
-      rulesCount: isOffline ? 0 : (idx % 3) + 1,
-      timerRunning: hasTimer,
-      remainingSeconds: hasTimer ? 640 + idx * 15 : 0,
-      activeMode: hasTimer ? 'shutdown' : undefined,
-      lastAck: isOffline ? 'Offline' : 'Ready',
-    });
-  }
-  return devices;
+interface LocalInterfaceInfo {
+  ip: string;
+  mac: string;
+  hostname: string;
 }
 
-export function createInitial5Devices(): LabDevice[] {
-  return [
-    {
-      ip: '192.168.0.10',
-      seatNo: '01',
-      hostname: 'MY-ADMIN-PC',
-      mac: '00:1A:2B:3C:4D:01',
-      group: 'Default',
-      row: 1,
-      col: 1,
-      isSelf: true,
-      status: 'online',
-      latencyMs: 1,
-      rulesCount: 2,
-      timerRunning: true,
-      remainingSeconds: 1520,
-      activeMode: 'shutdown',
-      lastAck: '1ms',
-    },
-    {
-      ip: '192.168.0.15',
-      seatNo: '02',
-      hostname: 'DEV-PC-01',
-      mac: '00:1A:2B:3C:4D:02',
-      group: 'Default',
-      row: 1,
-      col: 2,
-      status: 'online',
-      latencyMs: 3,
-      rulesCount: 1,
-      lastAck: '3ms',
-    },
-    {
-      ip: '192.168.0.22',
-      seatNo: '03',
-      hostname: 'DESIGN-PC-02',
-      mac: '00:1A:2B:3C:4D:03',
-      group: 'Default',
-      row: 1,
-      col: 3,
-      status: 'online',
-      latencyMs: 4,
-      rulesCount: 2,
-      lastAck: '4ms',
-    },
-    {
-      ip: '192.168.0.35',
-      seatNo: '04',
-      hostname: 'LAB-SERVER-A',
-      mac: '00:1A:2B:3C:4D:04',
-      group: 'Default',
-      row: 1,
-      col: 4,
-      status: 'offline',
-      rulesCount: 0,
-      lastAck: 'Offline',
-    },
-    {
-      ip: '192.168.0.48',
-      seatNo: '05',
-      hostname: 'TEST-BENCH-09',
-      mac: '00:1A:2B:3C:4D:05',
-      group: 'Default',
-      row: 1,
-      col: 5,
-      status: 'online',
-      latencyMs: 5,
-      rulesCount: 1,
-      lastAck: '5ms',
-    },
-  ];
+interface BackendHostItem {
+  ip: string;
+  port?: number;
+  seat_no?: string;
+  seatNo?: string;
+  hostname?: string;
+  mac?: string;
+  group?: string;
+  row?: number;
+  col?: number;
+  memo?: string;
+  is_self?: boolean;
+  isSelf?: boolean;
+  status?: string;
+  latency_ms?: number;
+  latencyMs?: number;
+  rules_count?: number;
+  rulesCount?: number;
+  timer_running?: boolean;
+  timerRunning?: boolean;
+  remaining_seconds?: number;
+  remainingSeconds?: number;
+  active_mode?: string;
+  activeMode?: string;
+  last_ack?: string;
+  lastAck?: string;
+  last_error?: string;
+  lastError?: string;
+}
+
+function mapBackendHost(item: BackendHostItem, index: number): LabDevice {
+  const rawStatus = (item.status || 'offline').toLowerCase();
+  const status: LabDeviceStatus =
+    rawStatus === 'online' ? 'online' : rawStatus === 'failed' ? 'failed' : 'offline';
+  const rawLatency = typeof item.latencyMs === 'number' ? item.latencyMs : item.latency_ms;
+  return {
+    ip: item.ip,
+    seatNo: item.seatNo || item.seat_no || `PC-${String(index + 1).padStart(2, '0')}`,
+    hostname: item.hostname || item.ip,
+    mac: (item.mac || '').toUpperCase(),
+    group: item.group || 'Default',
+    row: typeof item.row === 'number' && item.row > 0 ? item.row : Math.floor(index / 10) + 1,
+    col: typeof item.col === 'number' && item.col > 0 ? item.col : (index % 10) + 1,
+    memo: item.memo || '',
+    isSelf: Boolean(item.isSelf ?? item.is_self),
+    status,
+    latencyMs: status === 'online' && typeof rawLatency === 'number' && rawLatency >= 0 ? Math.max(1, Math.round(rawLatency)) : undefined,
+    rulesCount: typeof item.rulesCount === 'number' ? item.rulesCount : item.rules_count ?? 0,
+    timerRunning: Boolean(item.timerRunning ?? item.timer_running),
+    remainingSeconds:
+      typeof item.remainingSeconds === 'number' ? item.remainingSeconds : item.remaining_seconds ?? 0,
+    activeMode: item.activeMode || item.active_mode || undefined,
+    lastAck: item.lastAck || item.last_ack || '',
+    lastError: item.lastError || item.last_error || undefined,
+  };
 }
 
 function ipToInt(ip: string): number {
@@ -210,8 +164,16 @@ function ipToInt(ip: string): number {
   return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
 }
 
-function intToIp(num: number): string {
-  return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255].join('.');
+function isValidIpv4(ip: string): boolean {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return false;
+  return parts.every(p => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+}
+
+function normalizeMacInput(mac: string): string {
+  const hex = mac.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (hex.length !== 12) return '';
+  return hex.match(/.{2}/g)!.join(':');
 }
 
 function splitCsvRow(line: string): string[] {
@@ -252,12 +214,6 @@ function escapeCsvCell(value: unknown): string {
   return raw;
 }
 
-function isValidIpv4(ip: string): boolean {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return false;
-  return parts.every(p => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
-}
-
 function parseCsvRoster(csvText: string): LabDevice[] {
   const lines = csvText
     .replace(/^\uFEFF/, '')
@@ -273,13 +229,13 @@ function parseCsvRoster(csvText: string): LabDevice[] {
     headers.forEach((h, idx) => {
       rowObj[h] = cells[idx] || '';
     });
-    const ip = rowObj['ip'] || rowObj['ip_address'] || rowObj['host_ip'];
+    const ip = (rowObj['ip'] || rowObj['ip_address'] || rowObj['host_ip'] || '').trim();
     if (!ip || !isValidIpv4(ip)) continue;
-    const seatNo = rowObj['seat_no'] || rowObj['seat'] || String(i).padStart(2, '0');
-    const mac = (rowObj['mac'] || rowObj['mac_address'] || '').toUpperCase();
-    const hostname = rowObj['hostname'] || rowObj['host'] || rowObj['pc_name'] || `LAB-${seatNo}`;
+    const seatNo = rowObj['seat_no'] || rowObj['seat'] || String(devices.length + 1).padStart(2, '0');
+    const mac = normalizeMacInput(rowObj['mac'] || rowObj['mac_address'] || '');
+    const hostname = rowObj['hostname'] || rowObj['host'] || rowObj['pc_name'] || ip;
     const group = rowObj['group'] || 'Default';
-    const rowNum = parseInt(rowObj['row'] || '0', 10) || Math.floor((devices.length) / 10) + 1;
+    const rowNum = parseInt(rowObj['row'] || '0', 10) || Math.floor(devices.length / 10) + 1;
     const colNum = parseInt(rowObj['col'] || '0', 10) || (devices.length % 10) + 1;
     devices.push({
       ip,
@@ -290,10 +246,9 @@ function parseCsvRoster(csvText: string): LabDevice[] {
       row: rowNum,
       col: colNum,
       memo: rowObj['memo'] || rowObj['note'] || '',
-      status: i % 9 === 0 ? 'offline' : 'online',
-      latencyMs: i % 9 === 0 ? undefined : 2 + (i % 7),
-      rulesCount: 1,
-      lastAck: i % 9 === 0 ? 'Offline' : 'Imported',
+      status: 'offline',
+      rulesCount: 0,
+      lastAck: 'Unverified',
     });
   }
   return devices;
@@ -305,7 +260,9 @@ function formatTimerShort(sec?: number): string {
   const s = sec % 60;
   const h = Math.floor(m / 60);
   const mm = m % 60;
-  return h > 0 ? `${h}:${String(mm).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(mm).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return h > 0
+    ? `${h}:${String(mm).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(mm).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export interface LabNetworkFleetPanelProps {
@@ -344,13 +301,10 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   onAppendConsoleLog,
   onClearConsoleLogs,
   authToken = '',
-  masterKey = '',
-  hostControl,
+  licenseInfo,
+  onOpenCommercialLicense,
   onOpenDeviceController,
   onOpenMainController,
-  licenseInfo,
-  senderHwid = 'PC30-HOST-0001',
-  onOpenCommercialLicense,
   onToast,
   onPlaySound,
   onTargetIpsSync,
@@ -361,14 +315,16 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   const L = (ko: string, en: string) => (isEn ? en : ko);
   const isLight = theme === 'white' || theme === 'beige';
 
-  const [internalDevices, setInternalDevices] = useState<LabDevice[]>(() => generate50LabPreset('192.168.10.', 101, 10));
-  const [internalSelectedIps, setInternalSelectedIps] = useState<string[]>(['192.168.10.101', '192.168.10.102', '192.168.10.103']);
+  const [internalDevices, setInternalDevices] = useState<LabDevice[]>([]);
+  const [internalSelectedIps, setInternalSelectedIps] = useState<string[]>([]);
 
   const devices = controlledDevices ?? internalDevices;
   const setDevices = onDevicesChange ?? setInternalDevices;
   const selectedIps = controlledSelectedIps ?? internalSelectedIps;
   const setSelectedIps = onSelectedIpsChange ?? setInternalSelectedIps;
 
+  const [localInterface, setLocalInterface] = useState<LocalInterfaceInfo | null>(null);
+  const [beaconActive, setBeaconActive] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [gridCols, setGridCols] = useState<5 | 8 | 10>(10);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
@@ -381,58 +337,143 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   // Batch Progress & Failed Targets
   const [failedIps, setFailedIps] = useState<string[]>([]);
   const [batchRunning, setBatchRunning] = useState(false);
-  const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0, ok: 0, fail: 0, label: '' });
-  const [lastBatchAction, setLastBatchAction] = useState<{ label: string; kind: 'power' | 'profile' | 'poll' | 'clear'; cmd?: string } | null>(null);
+  const batchRunningRef = useRef(false);
+  useEffect(() => {
+    batchRunningRef.current = batchRunning;
+  }, [batchRunning]);
 
-  // IP Range Scanner Panel
+  const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0, ok: 0, fail: 0, label: '' });
+  const [lastBatchAction, setLastBatchAction] = useState<{
+    label: string;
+    kind: 'power' | 'profile' | 'poll' | 'clear';
+    cmd?: string;
+    rulesAdded?: number;
+  } | null>(null);
+
+  // Manual Host Add Drawer
+  const [showAddHost, setShowAddHost] = useState(false);
+  const [addIp, setAddIp] = useState('');
+  const [addPort, setAddPort] = useState('9988');
+  const [addSeatNo, setAddSeatNo] = useState('');
+  const [addHostname, setAddHostname] = useState('');
+  const [addMac, setAddMac] = useState('');
+  const [addGroup, setAddGroup] = useState('LAN');
+
+  // Real IP Range Scanner Panel
   const [showRangeScanner, setShowRangeScanner] = useState(false);
-  const [rangeStartIp, setRangeStartIp] = useState('192.168.10.101');
-  const [rangeEndIp, setRangeEndIp] = useState('192.168.10.150');
-  const [rangeSeatPrefix, setRangeSeatPrefix] = useState('LAB-');
-  const [rangeGroup, setRangeGroup] = useState('Lab-Room-A (1~50)');
+  const [rangeStartIp, setRangeStartIp] = useState('192.168.10.1');
+  const [rangeEndIp, setRangeEndIp] = useState('192.168.10.50');
+  const [rangeSeatPrefix, setRangeSeatPrefix] = useState('PC-');
+  const [rangeGroup, setRangeGroup] = useState('LAN');
+  const [scanOnlyReachable, setScanOnlyReachable] = useState(true);
 
   // Table Sorting
   const [sortBy, setSortBy] = useState<'seatNo' | 'ip' | 'status' | 'rulesCount'>('seatNo');
   const [sortDesc, setSortDesc] = useState(false);
 
-  // Live Console Logs (uses lifted logs when provided)
+  // Live Console Logs
   const [internalConsoleLogs, setInternalConsoleLogs] = useState<string[]>(() => [
     isEn
-      ? `[${new Date().toLocaleTimeString('en-US')}] Lab Control Tower ready (50-PC seat map · Parallel worker · Staggered WOL).`
-      : `[${new Date().toLocaleTimeString('ko-KR')}] 50대 컴퓨터실 통합 관제 타워 준비 완료 (병렬 전송 · 좌석 그리드 · 순차 WOL 지원).`,
+      ? `[${new Date().toLocaleTimeString('en-US')}] Real Protocol v3.0 Fleet Engine initialized (TCP 9988 · UDP 9986 Beacon)`
+      : `[${new Date().toLocaleTimeString('ko-KR')}] 실전 Protocol v3.0 관제 엔진 준비 완료 (TCP 9988 · UDP 9986 비콘 수신 대기)`,
   ]);
   const consoleLogs = controlledConsoleLogs ?? internalConsoleLogs;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const initializedRangeRef = useRef(false);
 
-  // Tick local countdowns + periodic 15s heartbeat poll
-  useEffect(() => {
-    let secCount = 0;
-    const id = setInterval(() => {
-      secCount += 1;
-      setDevices(prev => {
-        let changed = false;
-        const next = prev.map(d => {
-          // Host PC (isSelf) timer is synchronized directly from Main Controller
-          if (!d.isSelf && d.timerRunning && !d.timerPaused && d.remainingSeconds && d.remainingSeconds > 0) {
-            changed = true;
-            const nextRem = d.remainingSeconds - 1;
-            return { ...d, remainingSeconds: nextRem, timerRunning: nextRem > 0 };
+  const appendLog = useCallback(
+    (line: string) => {
+      if (onAppendConsoleLog) {
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR', { hour12: false });
+        onAppendConsoleLog(`[${ts}] ${line}`);
+        return;
+      }
+      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR', { hour12: false });
+      setInternalConsoleLogs(prev => [`[${ts}] ${line}`, ...prev.slice(0, 49)]);
+    },
+    [isEn, onAppendConsoleLog]
+  );
+
+  // Sync roster & UDP 9986 beacon discoveries from native C++ host or Express backend
+  const hydrateRosterFromBackend = useCallback(
+    async (selectIfEmpty = false) => {
+      try {
+        if (isCppWebView2Runtime()) {
+          const resp = await invokeCppHostRpc<{
+            id: string;
+            ok: boolean;
+            hosts?: BackendHostItem[];
+            local_interface?: LocalInterfaceInfo;
+          }>('get_fleet_roster', {}, 2500);
+          if (resp?.ok) {
+            setBeaconActive(true);
+            if (resp.local_interface) {
+              setLocalInterface(resp.local_interface);
+              if (!initializedRangeRef.current && isValidIpv4(resp.local_interface.ip) && resp.local_interface.ip !== '127.0.0.1') {
+                const prefix = resp.local_interface.ip.split('.').slice(0, 3).join('.');
+                setRangeStartIp(`${prefix}.1`);
+                setRangeEndIp(`${prefix}.50`);
+                setAddIp(prev => prev || resp.local_interface!.ip);
+                initializedRangeRef.current = true;
+              }
+            }
+            if (Array.isArray(resp.hosts)) {
+              const mapped = resp.hosts.map((h, i) => mapBackendHost(h, i));
+              setDevices(mapped);
+              if (selectIfEmpty && mapped.length > 0) {
+                setSelectedIps(prev => (prev.length === 0 ? mapped.map(m => m.ip) : prev));
+              }
+            }
           }
-          return d;
-        });
-        if (autoPoll && secCount % 15 === 0) {
-          return next.map(d =>
-            d.status === 'online'
-              ? { ...d, latencyMs: Math.max(1, (d.latencyMs || 4) + ((secCount % 3) - 1)), lastAck: new Date().toLocaleTimeString([], { hour12: false }) }
-              : d
-          );
+          return;
         }
-        return changed ? next : prev;
-      });
-    }, 1000);
+
+        const res = await fetch('/api/fleet/roster');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok: boolean;
+          hosts?: BackendHostItem[];
+          localInterface?: LocalInterfaceInfo;
+          beaconListenerActive?: boolean;
+        };
+        if (data.ok) {
+          setBeaconActive(Boolean(data.beaconListenerActive));
+          if (data.localInterface) {
+            setLocalInterface(data.localInterface);
+            if (!initializedRangeRef.current && isValidIpv4(data.localInterface.ip) && data.localInterface.ip !== '127.0.0.1') {
+              const prefix = data.localInterface.ip.split('.').slice(0, 3).join('.');
+              setRangeStartIp(`${prefix}.1`);
+              setRangeEndIp(`${prefix}.50`);
+              setAddIp(prev => prev || data.localInterface!.ip);
+              initializedRangeRef.current = true;
+            }
+          }
+          if (Array.isArray(data.hosts)) {
+            const mapped = data.hosts.map((h, i) => mapBackendHost(h, i));
+            setDevices(mapped);
+            if (selectIfEmpty && mapped.length > 0) {
+              setSelectedIps(prev => (prev.length === 0 ? mapped.map(m => m.ip) : prev));
+            }
+          }
+        }
+      } catch {
+        // Ignore transient fetch errors during startup
+      }
+    },
+    [setDevices, setSelectedIps]
+  );
+
+  // Hydrate persisted + beacon-discovered hosts on mount, and refresh passively every 5s
+  useEffect(() => {
+    hydrateRosterFromBackend(true);
+    const id = setInterval(() => {
+      if (!batchRunningRef.current) {
+        hydrateRosterFromBackend(false);
+      }
+    }, 5000);
     return () => clearInterval(id);
-  }, [autoPoll, setDevices]);
+  }, [hydrateRosterFromBackend]);
 
   // Keep parent Target IP input synchronized if callback provided
   useEffect(() => {
@@ -440,15 +481,6 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       onTargetIpsSync(selectedIps.join(', '));
     }
   }, [selectedIps, onTargetIpsSync]);
-
-  const appendLog = (line: string) => {
-    if (onAppendConsoleLog) {
-      onAppendConsoleLog(line);
-      return;
-    }
-    const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR', { hour12: false });
-    setInternalConsoleLogs(prev => [`[${ts}] ${line}`, ...prev.slice(0, 49)]);
-  };
 
   const groups = useMemo(() => {
     const s = new Set<string>();
@@ -486,249 +518,264 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   }, [devices, selectedIps]);
 
   // -----------------------------------------------------------------------
-  // Parallel Batch Coordinator (Simulated TCP 9988 + Live Progress Bar)
+  // Real Parallel Batch Coordinator (C++20 WinSock2 OR Node.js Express TCP 9988)
   // -----------------------------------------------------------------------
-  const runBatchOnTargets = async (
-    label: string,
-    targetList: string[],
-    opts: { kind: 'power' | 'profile' | 'poll' | 'clear'; cmd?: string; rulesAdded?: number; isRetry?: boolean }
-  ) => {
-    if (batchRunning) return;
-    if (targetList.length === 0) {
-      onToast?.(L('제어할 PC를 최소 1대 이상 선택해주세요.', 'Select at least one target PC first.'), 'error');
-      return;
-    }
-
-    if (licenseInfo) {
-      const quota = enforceSeatQuota(licenseInfo, targetList.length);
-      if (!quota.allowed) {
-        appendLog(
-          L(
-            `[라이선스 초과 차단] ${licenseInfo.tier} 에디션은 최대 ${quota.maxSeats}대까지 제어 가능 (요청 ${targetList.length}대)`,
-            `[QUOTA BLOCKED] ${licenseInfo.tier} edition limited to ${quota.maxSeats} seats (requested ${targetList.length})`
-          )
-        );
-        onToast?.(
-          L(
-            `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro 50석 또는 Enterprise 키를 활성화하세요.`,
-            `Exceeded ${licenseInfo.tier} seat limit (${quota.maxSeats}). Activate Pro or Enterprise license.`
-          ),
-          'error'
-        );
-        onOpenCommercialLicense?.();
-        return;
-      }
-    }
-
-    onPlaySound?.(opts.cmd === 'alarm' ? 'timerAlarm' : 'actionSuccess');
-    setBatchRunning(true);
-    setLastBatchAction({ label, kind: opts.kind, cmd: opts.cmd });
-    setBatchProgress({ done: 0, total: targetList.length, ok: 0, fail: 0, label });
-
-    const effectiveSecret = authToken || 'CisnetMasterToken2026';
-
-    // When running inside native C++20 WebView2 PowerNetworkScheduler.exe, dispatch real WinSock2 TCP v3.0 batch
-    if (isCppWebView2Runtime()) {
-      const targetsCsv = targetList.map(ip => `${ip}:9988`).join(',');
-      const nativeResp = await invokeCppHostRpc<{
-        id: string;
-        ok: boolean;
-        quota_allowed?: boolean;
-        quota_reason?: string;
-        succeeded?: number;
-        failed?: number;
-        results_csv?: string;
-      }>('dispatch_fleet_batch', {
-        targets_csv: targetsCsv,
-        cmd: opts.cmd || 'alarm',
-        kind: opts.kind,
-        rule_name: label,
-      }, 6000);
-
-      if (nativeResp) {
-        const resultMap = new Map<string, boolean>();
-        if (nativeResp.results_csv) {
-          nativeResp.results_csv.split(',').forEach(entry => {
-            const [ip, state] = entry.split('=');
-            if (ip) resultMap.set(ip.trim(), state?.trim() === 'OK');
-          });
+  const runBatchOnTargets = useCallback(
+    async (
+      label: string,
+      targetList: string[],
+      opts: { kind: 'power' | 'profile' | 'poll' | 'clear'; cmd?: string; rulesAdded?: number; silent?: boolean }
+    ) => {
+      if (batchRunningRef.current) return;
+      if (targetList.length === 0) {
+        if (!opts.silent) {
+          onToast?.(L('제어 또는 폴링할 PC를 최소 1대 이상 등록/선택해주세요.', 'Add or select at least one target PC first.'), 'error');
         }
-        const nativeFailed: string[] = [];
-        let nOk = 0;
-        let nFail = 0;
-        setDevices(prev =>
-          prev.map(d => {
-            if (!resultMap.has(d.ip)) return d;
-            const passed = Boolean(resultMap.get(d.ip));
-            if (passed) {
-              nOk += 1;
-              return { ...d, status: 'online', lastError: undefined, lastAck: `${label} (C++ v3.0 OK)` };
-            }
-            nFail += 1;
-            nativeFailed.push(d.ip);
-            return { ...d, status: 'failed', lastError: 'TCP 9988 NACK/Timeout', lastAck: 'ERR' };
-          })
-        );
-        const totalOk = typeof nativeResp.succeeded === 'number' ? nativeResp.succeeded : nOk;
-        const totalFail = typeof nativeResp.failed === 'number' ? nativeResp.failed : nFail;
-        setFailedIps(nativeFailed);
-        setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
-        setBatchRunning(false);
-        appendLog(
-          L(
-            `[${label}] C++20 네이티브 TCP v3.0 완료 — 성공 ${totalOk}대 | 실패 ${totalFail}대`,
-            `[${label}] Native C++20 TCP v3.0 completed — ${totalOk} OK · ${totalFail} Failed`
-          )
-        );
-        onToast?.(
-          totalFail > 0
-            ? L(`${label}: 성공 ${totalOk}대 / 실패 ${totalFail}대`, `${label}: ${totalOk} OK, ${totalFail} failed`)
-            : L(`${label}: ${totalOk}대 C++ v3.0 전송 완료`, `${label}: Dispatched to ${totalOk} PCs`),
-          totalFail > 0 ? 'info' : 'success'
-        );
         return;
       }
-    }
 
-    const chunkSize = 10; // Browser simulator bounded wave fallback
-    let done = 0;
-    let ok = 0;
-    let fail = 0;
-    const newFailed: string[] = [];
-
-    for (let i = 0; i < targetList.length; i += chunkSize) {
-      const wave = targetList.slice(i, i + chunkSize);
-      await new Promise(res => setTimeout(res, 110));
-
-      const waveSucceeded: string[] = [];
-      const waveFailed: Record<string, string> = {};
-
-      wave.forEach(ip => {
-        const dev = devices.find(d => d.ip === ip);
-        if (dev?.isSelf && hostControl) {
-          if (dev.status === 'offline' && opts.kind !== 'poll') {
-            fail += 1;
-            waveFailed[ip] = L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)');
-            newFailed.push(ip);
-            done += 1;
-            return;
-          }
-          const envelope = buildEnvelopeV3(
-            JSON.stringify({ kind: opts.kind, cmd: opts.cmd || 'poll', rulesAdded: opts.rulesAdded || 0 }),
-            effectiveSecret,
-            senderHwid,
-            ip
+      if (licenseInfo) {
+        const quota = enforceSeatQuota(licenseInfo, targetList.length);
+        if (!quota.allowed) {
+          appendLog(
+            L(
+              `[라이선스 초과 차단] ${licenseInfo.tier} 에디션은 최대 ${quota.maxSeats}대까지 제어 가능 (요청 ${targetList.length}대)`,
+              `[QUOTA BLOCKED] ${licenseInfo.tier} edition limited to ${quota.maxSeats} seats (requested ${targetList.length})`
+            )
           );
-          const res = hostControl.onExecuteHostCommand({
-            kind: opts.kind,
-            cmd: opts.cmd,
-            authToken,
-            masterKey,
-            rulesAdded: opts.rulesAdded,
-            envelope,
-          });
-          done += 1;
-          if (!res.ok) {
-            fail += 1;
-            waveFailed[ip] = res.message;
-            newFailed.push(ip);
-          } else {
-            ok += 1;
-            waveSucceeded.push(ip);
+          if (!opts.silent) {
+            onToast?.(
+              L(
+                `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro 50석 또는 Enterprise 키를 활성화하세요.`,
+                `Exceeded ${licenseInfo.tier} seat limit (${quota.maxSeats}). Activate Pro or Enterprise license.`
+              ),
+              'error'
+            );
+            onOpenCommercialLicense?.();
+          }
+          return;
+        }
+      }
+
+      if (!opts.silent) {
+        onPlaySound?.(opts.cmd === 'alarm' ? 'timerAlarm' : 'actionSuccess');
+        setLastBatchAction({ label, kind: opts.kind, cmd: opts.cmd, rulesAdded: opts.rulesAdded });
+      }
+      setBatchRunning(true);
+      batchRunningRef.current = true;
+      setBatchProgress({ done: 0, total: targetList.length, ok: 0, fail: 0, label });
+
+      try {
+        if (isCppWebView2Runtime()) {
+          const targetsCsv = targetList.map(ip => `${ip}:9988`).join(',');
+          const nativeResp = await invokeCppHostRpc<{
+            id: string;
+            ok: boolean;
+            quota_allowed?: boolean;
+            quota_reason?: string;
+            succeeded?: number;
+            failed?: number;
+            results?: {
+              ip: string;
+              ok: boolean;
+              latency_ms?: number;
+              message?: string;
+              rules_count?: number;
+              timer_running?: boolean;
+              remaining_seconds?: number;
+              active_mode?: string;
+              hostname?: string;
+              mac?: string;
+            }[];
+          }>(
+            'dispatch_fleet_batch',
+            {
+              targets_csv: targetsCsv,
+              cmd: opts.cmd || 'alarm',
+              kind: opts.kind,
+              rule_name: label,
+              rules_added: opts.rulesAdded || 1,
+            },
+            Math.max(5000, targetList.length * 150)
+          );
+
+          if (!nativeResp) {
+            throw new Error(L('C++ 네이티브 전송 브릿지 응답 시간이 초과되었습니다.', 'Native C++ TCP bridge timed out.'));
+          }
+          if (nativeResp.quota_allowed === false) {
+            throw new Error(nativeResp.quota_reason || 'Seat quota exceeded');
+          }
+
+          const byIp = new Map((nativeResp.results || []).map(r => [r.ip, r]));
+          const newFailed: string[] = [];
+          setDevices(prev =>
+            prev.map(d => {
+              const r = byIp.get(d.ip);
+              if (!r) return d;
+              if (r.ok) {
+                const powersOff = opts.kind === 'power' && (opts.cmd === 'shutdown' || opts.cmd === 'sleep');
+                return {
+                  ...d,
+                  hostname: r.hostname || d.hostname,
+                  mac: (r.mac || d.mac).toUpperCase(),
+                  status: powersOff ? 'offline' : 'online',
+                  latencyMs: powersOff ? undefined : Math.max(1, r.latency_ms ?? 1),
+                  rulesCount: typeof r.rules_count === 'number' ? r.rules_count : d.rulesCount,
+                  timerRunning: powersOff ? false : r.timer_running ?? d.timerRunning,
+                  remainingSeconds: powersOff ? 0 : r.remaining_seconds ?? d.remainingSeconds,
+                  activeMode: r.active_mode || d.activeMode,
+                  lastError: undefined,
+                  lastAck: r.message || 'v3.0 ACK',
+                };
+              }
+              newFailed.push(d.ip);
+              return {
+                ...d,
+                status: opts.kind === 'poll' ? 'offline' : 'failed',
+                latencyMs: undefined,
+                lastError: r.message || 'TCP 9988 Unreachable',
+                lastAck: opts.kind === 'poll' ? 'Offline' : 'ERR',
+              };
+            })
+          );
+
+          const totalOk = nativeResp.succeeded ?? 0;
+          const totalFail = nativeResp.failed ?? newFailed.length;
+          setFailedIps(newFailed);
+          setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
+          if (!opts.silent) {
+            appendLog(
+              L(
+                `[${label}] TCP 9988 v3.0 완료 — 응답 성공 ${totalOk}대 | 무응답·실패 ${totalFail}대`,
+                `[${label}] TCP 9988 v3.0 completed — ${totalOk} OK · ${totalFail} Failed/Offline`
+              )
+            );
+            onToast?.(
+              totalFail > 0
+                ? L(`${label}: 응답 ${totalOk}대 / 무응답·실패 ${totalFail}대`, `${label}: ${totalOk} OK, ${totalFail} failed`)
+                : L(`${label}: ${totalOk}대 전송 완료`, `${label}: Dispatched to ${totalOk} PC(s)`),
+              totalFail > 0 ? 'info' : 'success'
+            );
           }
           return;
         }
 
-        // On initial dispatch, offline hosts fail TCP reachability; on Retry Failed, non-host failed seats can recover if woken
-        const shouldFail = !opts.isRetry ? dev?.status === 'offline' : dev?.status === 'offline';
-        done += 1;
-        if (shouldFail) {
-          fail += 1;
-          waveFailed[ip] = L('TCP 9988 무응답 (오프라인)', 'TCP 9988 timeout (offline)');
-          newFailed.push(ip);
-        } else {
-          ok += 1;
-          waveSucceeded.push(ip);
+        // Express Real Backend Dispatch / Poll
+        const endpoint = opts.kind === 'poll' ? '/api/fleet/poll' : '/api/fleet/dispatch';
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targets: targetList,
+            kind: opts.kind,
+            cmd: opts.cmd || 'alarm',
+            ruleName: label,
+            rulesAdded: opts.rulesAdded || 1,
+            authToken: authToken || undefined,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          message?: string;
+          succeeded?: number;
+          online?: number;
+          failed?: number;
+          offline?: number;
+          results?: { ip: string; ok: boolean; latencyMs?: number; message?: string }[];
+          hosts?: BackendHostItem[];
+        };
+
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || L('서버 네트워크 제어 요청 실패', 'Backend dispatch request failed'));
         }
-      });
 
-      setDevices(prev =>
-        prev.map(d => {
-          if (waveFailed[d.ip]) {
-            return {
-              ...d,
-              status: 'failed',
-              lastError: waveFailed[d.ip],
-              lastAck: 'ERR',
-            };
-          }
-          if (waveSucceeded.includes(d.ip)) {
-            const nextRules =
-              opts.kind === 'profile'
-                ? opts.rulesAdded || 3
-                : opts.kind === 'clear'
-                ? 0
-                : d.rulesCount;
-            const powersOff = opts.kind === 'power' && (opts.cmd === 'shutdown' || opts.cmd === 'sleep');
-            return {
-              ...d,
-              status: powersOff ? 'offline' : 'online',
-              rulesCount: nextRules,
-              latencyMs: powersOff ? undefined : d.latencyMs || 3,
-              lastError: undefined,
-              lastAck: `${label} OK`,
-              ...(powersOff ? { timerRunning: false, remainingSeconds: 0, activeMode: opts.cmd } : {}),
-            };
-          }
-          return d;
-        })
-      );
+        if (Array.isArray(data.hosts)) {
+          setDevices(data.hosts.map((h, i) => mapBackendHost(h, i)));
+        }
+        const resList = data.results || [];
+        const newFailed = resList.filter(r => !r.ok).map(r => r.ip);
+        const totalOk =
+          opts.kind === 'poll'
+            ? data.online ?? resList.filter(r => r.ok).length
+            : data.succeeded ?? resList.filter(r => r.ok).length;
+        const totalFail =
+          opts.kind === 'poll'
+            ? data.offline ?? newFailed.length
+            : data.failed ?? newFailed.length;
 
-      setBatchProgress({ done, total: targetList.length, ok, fail, label });
-    }
+        setFailedIps(newFailed);
+        setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
 
-    setFailedIps(newFailed);
-    setBatchRunning(false);
-    appendLog(
-      L(
-        `[${label}] 병렬 완료 — 대상 ${targetList.length}대 | 성공 ${ok}대 | 실패 ${fail}대`,
-        `[${label}] Batch finished — ${targetList.length} targets · ${ok} OK · ${fail} Failed`
-      )
-    );
-    onToast?.(
-      fail > 0
-        ? L(
-            `${label}: 성공 ${ok}대 / 실패 ${fail}대 ("실패 PC 재시도" 버튼으로 재전송 가능)`,
-            `${label}: ${ok} succeeded, ${fail} failed (use Retry Failed).`
-          )
-        : L(`${label}: ${ok}대 PC에 병렬 전송 완료`, `${label}: Dispatched to ${ok} PC(s)`),
-      fail > 0 ? 'info' : 'success'
-    );
-  };
+        if (!opts.silent) {
+          appendLog(
+            L(
+              `[${label}] 실소켓 TCP 9988 완료 — 응답 성공 ${totalOk}대 | 무응답·실패 ${totalFail}대`,
+              `[${label}] Real TCP 9988 completed — ${totalOk} OK · ${totalFail} Unreachable`
+            )
+          );
+          onToast?.(
+            totalFail > 0
+              ? L(`${label}: 응답 ${totalOk}대 / 무응답·실패 ${totalFail}대`, `${label}: ${totalOk} OK, ${totalFail} failed`)
+              : L(`${label}: ${totalOk}대 실전송 완료`, `${label}: Dispatched to ${totalOk} PC(s)`),
+            totalFail > 0 ? 'info' : 'success'
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!opts.silent) {
+          appendLog(`[${label}] ERR: ${msg}`);
+          onToast?.(msg, 'error');
+        }
+      } finally {
+        setBatchRunning(false);
+        batchRunningRef.current = false;
+      }
+    },
+    [L, appendLog, authToken, licenseInfo, onOpenCommercialLicense, onPlaySound, onToast, setDevices]
+  );
 
-  // Staggered Wake-on-LAN Execution
+  // Automatic 15s genuine TCP 9988 status polling when enabled and hosts exist
+  const devicesRef = useRef<LabDevice[]>(devices);
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
+
+  useEffect(() => {
+    if (!autoPoll) return;
+    const id = setInterval(() => {
+      if (batchRunningRef.current || devicesRef.current.length === 0) return;
+      const ips = devicesRef.current.map(d => d.ip);
+      runBatchOnTargets('Auto Poll', ips, { kind: 'poll', silent: true });
+    }, 15000);
+    return () => clearInterval(id);
+  }, [autoPoll, runBatchOnTargets]);
+
+  // Real Staggered Wake-on-LAN Execution
   const runStaggeredWol = async () => {
     if (batchRunning) return;
-    const offlineSelected = selectedIps.filter(ip => {
-      const d = devices.find(x => x.ip === ip);
-      return d && d.mac && d.status !== 'online';
-    });
-    const fallbackTargets =
-      offlineSelected.length > 0
-        ? offlineSelected
-        : filteredDevices.filter(d => d.status !== 'online' && d.mac).map(d => d.ip);
+    const selectedTargets = devices.filter(d => selectedIps.includes(d.ip) && d.mac && d.status !== 'online');
+    const targets =
+      selectedTargets.length > 0
+        ? selectedTargets
+        : filteredDevices.filter(d => d.status !== 'online' && Boolean(d.mac));
 
-    if (fallbackTargets.length === 0) {
-      onToast?.(L('깨울 오프라인/WOL 대상 PC가 없습니다.', 'No offline WOL targets selected.'), 'info');
+    if (targets.length === 0) {
+      onToast?.(
+        L(
+          'MAC 주소가 등록된 오프라인 WOL 대상 PC가 없습니다. 먼저 PC 등록/스캔으로 MAC 주소를 확보하세요.',
+          'No offline PCs with valid MAC addresses found for WOL.'
+        ),
+        'error'
+      );
       return;
     }
 
     if (licenseInfo) {
-      const quota = enforceSeatQuota(licenseInfo, fallbackTargets.length);
+      const quota = enforceSeatQuota(licenseInfo, targets.length);
       if (!quota.allowed) {
         onToast?.(
           L(
-            `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다. Pro/Enterprise 인증이 필요합니다.`,
+            `${licenseInfo.tier} 라이선스 한도(${quota.maxSeats}대)를 초과했습니다.`,
             `Exceeded ${licenseInfo.tier} limit (${quota.maxSeats} seats) for Staggered WOL.`
           ),
           'error'
@@ -740,55 +787,81 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
 
     onPlaySound?.('actionSuccess');
     setBatchRunning(true);
+    batchRunningRef.current = true;
     const label = `Staggered WOL (${wolStepMs}ms)`;
-    setBatchProgress({ done: 0, total: fallbackTargets.length, ok: 0, fail: 0, label });
+    setBatchProgress({ done: 0, total: targets.length, ok: 0, fail: 0, label });
 
-    const stepDelay = Math.min(250, Math.max(40, Math.round(wolStepMs / 3)));
-    if (isCppWebView2Runtime()) {
-      const macsCsv = fallbackTargets
-        .map(ip => devices.find(d => d.ip === ip)?.mac || '')
-        .filter(Boolean)
-        .join(',');
-      if (macsCsv) {
-        await invokeCppHostRpc('dispatch_wol_batch', {
-          macs_csv: macsCsv,
-          step_ms: wolStepMs,
-        }, Math.max(4000, fallbackTargets.length * wolStepMs + 2000));
+    try {
+      let sentCount = 0;
+      if (isCppWebView2Runtime()) {
+        const macsCsv = targets.map(t => t.mac).join(',');
+        const resp = await invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          sent?: number;
+          total?: number;
+          message?: string;
+        }>(
+          'dispatch_wol_batch',
+          { macs_csv: macsCsv, step_ms: wolStepMs },
+          Math.max(4000, targets.length * wolStepMs + 2500)
+        );
+        if (!resp || !resp.ok) {
+          throw new Error(resp?.message || L('C++ WOL 패킷 전송 실패', 'Native WOL send failed'));
+        }
+        sentCount = resp.sent ?? 0;
+      } else {
+        const res = await fetch('/api/fleet/wol', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targets: targets.map(t => ({ ip: t.ip, mac: t.mac })),
+            stepMs: wolStepMs,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          sent?: number;
+          message?: string;
+          hosts?: BackendHostItem[];
+        };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || L('WOL 패킷 전송 실패', 'WOL request failed'));
+        }
+        sentCount = data.sent ?? 0;
+        if (Array.isArray(data.hosts)) {
+          setDevices(data.hosts.map((h, i) => mapBackendHost(h, i)));
+        }
       }
-    }
 
-    for (let i = 0; i < fallbackTargets.length; i++) {
-      const ip = fallbackTargets[i];
-      await new Promise(res => setTimeout(res, stepDelay));
-      setDevices(prev =>
-        prev.map(d =>
-          d.ip === ip
-            ? { ...d, status: 'online', latencyMs: 6, lastError: undefined, lastAck: `WOL (${wolStepMs}ms)` }
-            : d
+      const failCount = targets.length - sentCount;
+      setBatchProgress({ done: targets.length, total: targets.length, ok: sentCount, fail: failCount, label });
+      appendLog(
+        L(
+          `순차 WOL UDP 매직 패킷 송출 완료 (${sentCount}/${targets.length}대, ${wolStepMs}ms 간격) — 부팅 후 [상태 일괄 폴링]으로 응답 확인`,
+          `Dispatched ${sentCount}/${targets.length} real WOL packets (${wolStepMs}ms step). Poll after boot to verify online status.`
         )
       );
-      setBatchProgress({ done: i + 1, total: fallbackTargets.length, ok: i + 1, fail: 0, label });
+      onToast?.(
+        L(
+          `${sentCount}/${targets.length}대 WOL 매직 패킷 송출 완료 (부팅 완료 후 폴링으로 상태 확인)`,
+          `Sent ${sentCount}/${targets.length} WOL magic packets. Poll to verify boot.`
+        ),
+        sentCount > 0 ? 'success' : 'error'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog(`[WOL] ERR: ${msg}`);
+      onToast?.(msg, 'error');
+    } finally {
+      setBatchRunning(false);
+      batchRunningRef.current = false;
     }
-
-    setFailedIps(prev => prev.filter(ip => !fallbackTargets.includes(ip)));
-    setBatchRunning(false);
-    appendLog(
-      L(
-        `순차 WOL 기상 완료: ${fallbackTargets.length}대 (${wolStepMs}ms 간격)`,
-        `Staggered WOL completed: ${fallbackTargets.length} PC(s) at ${wolStepMs}ms step.`
-      )
-    );
-    onToast?.(
-      L(
-        `${fallbackTargets.length}대 PC에 ${wolStepMs}ms 간격 순차 WOL 패킷 전송 완료`,
-        `Dispatched staggered WOL (${wolStepMs}ms step) to ${fallbackTargets.length} PCs.`
-      ),
-      'success'
-    );
   };
 
-  // IP Range Scan Execution
-  const handleRunRangeScan = () => {
+  // Real IPv4 Range Scan (TCP 9988 + ARP MAC + Reverse DNS)
+  const handleRunRangeScan = async () => {
+    if (batchRunning) return;
     try {
       const startNum = ipToInt(rangeStartIp);
       const endNum = ipToInt(rangeEndIp);
@@ -796,35 +869,235 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       const count = endNum - startNum + 1;
       if (count > 254) throw new Error(L('최대 254대까지만 일괄 스캔할 수 있습니다.', 'Maximum 254 hosts per scan.'));
 
-      const scanned: LabDevice[] = [];
-      for (let i = 0; i < count; i++) {
-        const idx = i + 1;
-        const ip = intToIp(startNum + i);
-        const seatNo = `${rangeSeatPrefix}${String(idx).padStart(2, '0')}`;
-        const isOff = idx % 11 === 0;
-        scanned.push({
-          ip,
-          seatNo,
-          hostname: `LAB-PC${String(idx).padStart(2, '0')}`,
-          mac: `00:E0:4C:20:01:${idx.toString(16).toUpperCase().padStart(2, '0')}`,
-          group: rangeGroup || 'Lab-Room-A',
-          row: Math.floor(i / gridCols) + 1,
-          col: (i % gridCols) + 1,
-          memo: 'Range Scan',
-          status: isOff ? 'offline' : 'online',
-          latencyMs: isOff ? undefined : 2 + (idx % 6),
-          rulesCount: isOff ? 0 : 1,
-          lastAck: isOff ? 'Offline' : 'Scanned',
+      setBatchRunning(true);
+      batchRunningRef.current = true;
+      setBatchProgress({ done: 0, total: count, ok: 0, fail: 0, label: L('대역 실제 스캔', 'LAN Scan') });
+
+      if (isCppWebView2Runtime()) {
+        const resp = await invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          quota_allowed?: boolean;
+          message?: string;
+          scanned?: number;
+          online?: number;
+          offline?: number;
+          hosts?: BackendHostItem[];
+        }>(
+          'scan_ip_range',
+          {
+            start_ip: rangeStartIp.trim(),
+            end_ip: rangeEndIp.trim(),
+            port: 9988,
+            seat_prefix: rangeSeatPrefix || 'PC-',
+            group: rangeGroup || 'LAN',
+            cols: gridCols,
+            register_all: !scanOnlyReachable,
+          },
+          Math.max(8000, count * 60)
+        );
+        if (!resp || !resp.ok) {
+          throw new Error(resp?.message || L('네이티브 IP 대역 스캔 실패', 'Native range scan failed'));
+        }
+        await hydrateRosterFromBackend(true);
+        setShowRangeScanner(false);
+        setGroupFilter('ALL');
+        setFailedIps([]);
+        setBatchProgress({
+          done: resp.scanned || count,
+          total: resp.scanned || count,
+          ok: resp.online || 0,
+          fail: resp.offline || 0,
+          label: L('대역 스캔', 'LAN Scan'),
+        });
+        onPlaySound?.('actionSuccess');
+        appendLog(
+          L(
+            `실제 IP 대역 스캔 완료 (${rangeStartIp}~${rangeEndIp}): 응답 ${resp.online || 0}대 / 무응답 ${resp.offline || 0}대`,
+            `LAN scan completed (${rangeStartIp}–${rangeEndIp}): ${resp.online || 0} online · ${resp.offline || 0} offline`
+          )
+        );
+        onToast?.(
+          L(
+            `스캔 완료: 온라인 ${resp.online || 0}대 확인 (${resp.hosts?.length || 0}대 등록)`,
+            `Scan complete: ${resp.online || 0} online (${resp.hosts?.length || 0} registered)`
+          ),
+          'success'
+        );
+        return;
+      }
+
+      const res = await fetch('/api/fleet/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startIp: rangeStartIp.trim(),
+          endIp: rangeEndIp.trim(),
+          port: 9988,
+          seatPrefix: rangeSeatPrefix || 'PC-',
+          group: rangeGroup || 'LAN',
+          cols: gridCols,
+          registerAll: !scanOnlyReachable,
+          authToken: authToken || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message?: string;
+        scanned?: number;
+        online?: number;
+        offline?: number;
+        hosts?: BackendHostItem[];
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || L('서버 IP 대역 스캔 실패', 'Backend range scan failed'));
+      }
+      await hydrateRosterFromBackend(true);
+      setShowRangeScanner(false);
+      setGroupFilter('ALL');
+      setFailedIps([]);
+      setBatchProgress({
+        done: data.scanned || count,
+        total: data.scanned || count,
+        ok: data.online || 0,
+        fail: data.offline || 0,
+        label: L('대역 스캔', 'LAN Scan'),
+      });
+      onPlaySound?.('actionSuccess');
+      appendLog(
+        L(
+          `실제 IP 대역 스캔 완료 (${rangeStartIp}~${rangeEndIp}): 응답 ${data.online || 0}대 / 무응답 ${data.offline || 0}대`,
+          `LAN scan completed (${rangeStartIp}–${rangeEndIp}): ${data.online || 0} online · ${data.offline || 0} offline`
+        )
+      );
+      onToast?.(
+        L(
+          `스캔 완료: 온라인 ${data.online || 0}대 확인 (${data.hosts?.length || 0}대 등록)`,
+          `Scan complete: ${data.online || 0} online (${data.hosts?.length || 0} registered)`
+        ),
+        'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendLog(`[Scan] ERR: ${msg}`);
+      onToast?.(msg, 'error');
+    } finally {
+      setBatchRunning(false);
+      batchRunningRef.current = false;
+    }
+  };
+
+  // Register a real host manually (or local interface)
+  const handleUpsertHost = async (payload: {
+    ip: string;
+    port?: number;
+    seatNo?: string;
+    hostname?: string;
+    mac?: string;
+    group?: string;
+    isSelf?: boolean;
+  }) => {
+    if (!isValidIpv4(payload.ip)) {
+      onToast?.(L('올바른 IPv4 주소를 입력하세요 (예: 192.168.0.10).', 'Enter a valid IPv4 address.'), 'error');
+      return;
+    }
+    const cleanMac = payload.mac ? normalizeMacInput(payload.mac) : '';
+    if (payload.mac && !cleanMac) {
+      onToast?.(L('MAC 주소 형식이 올바르지 않습니다 (예: 00:1A:2B:3C:4D:5E).', 'Invalid MAC format.'), 'error');
+      return;
+    }
+
+    try {
+      if (isCppWebView2Runtime()) {
+        const resp = await invokeCppHostRpc<{ id: string; ok: boolean; message?: string }>('upsert_fleet_host', {
+          ip: payload.ip.trim(),
+          port: payload.port || 9988,
+          seat_no: payload.seatNo || '',
+          hostname: payload.hostname || '',
+          mac: cleanMac,
+          group: payload.group || 'LAN',
+          is_self: Boolean(payload.isSelf),
+        });
+        if (!resp?.ok) {
+          throw new Error(resp?.message || L('호스트 등록 실패', 'Failed to add host'));
+        }
+        await hydrateRosterFromBackend(false);
+        await runBatchOnTargets('Poll Host', [payload.ip.trim()], { kind: 'poll', silent: true });
+      } else {
+        const res = await fetch('/api/fleet/host', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ip: payload.ip.trim(),
+            port: payload.port || 9988,
+            seatNo: payload.seatNo || undefined,
+            hostname: payload.hostname || undefined,
+            mac: cleanMac || undefined,
+            group: payload.group || 'LAN',
+            isSelf: Boolean(payload.isSelf),
+            authToken: authToken || undefined,
+          }),
+        });
+        const data = (await res.json()) as { ok: boolean; message?: string; host?: BackendHostItem };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || L('호스트 등록 실패', 'Failed to add host'));
+        }
+        await hydrateRosterFromBackend(false);
+      }
+
+      setSelectedIps(prev => (prev.includes(payload.ip.trim()) ? prev : [...prev, payload.ip.trim()]));
+      setShowAddHost(false);
+      setAddIp('');
+      setAddSeatNo('');
+      setAddHostname('');
+      setAddMac('');
+      onPlaySound?.('actionSuccess');
+      appendLog(L(`PC 등록 및 연결 확인 완료: ${payload.ip.trim()}`, `Registered & probed host: ${payload.ip.trim()}`));
+      onToast?.(L(`${payload.ip.trim()} 등록 완료`, `Registered ${payload.ip.trim()}`), 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast?.(msg, 'error');
+    }
+  };
+
+  const handleRemoveSelectedHosts = async () => {
+    if (selectedIps.length === 0) return;
+    try {
+      if (isCppWebView2Runtime()) {
+        await invokeCppHostRpc('remove_fleet_host', { ips_csv: selectedIps.join(',') });
+      } else {
+        await fetch('/api/fleet/host', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ips: selectedIps }),
         });
       }
-      setDevices(scanned);
-      setSelectedIps(scanned.map(d => d.ip));
+      const removedCount = selectedIps.length;
+      setSelectedIps([]);
+      setFailedIps(prev => prev.filter(ip => !selectedIps.includes(ip)));
+      await hydrateRosterFromBackend(false);
+      appendLog(L(`선택된 PC ${removedCount}대 목록에서 제거`, `Removed ${removedCount} selected host(s)`));
+    } catch (err) {
+      onToast?.(String(err instanceof Error ? err.message : err), 'error');
+    }
+  };
+
+  const handleClearRoster = async () => {
+    if (devices.length === 0) return;
+    try {
+      if (isCppWebView2Runtime()) {
+        await invokeCppHostRpc('clear_fleet_roster', {});
+      } else {
+        await fetch('/api/fleet/host', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clearAll: true }),
+        });
+      }
+      setDevices([]);
+      setSelectedIps([]);
       setFailedIps([]);
-      setGroupFilter('ALL');
-      setShowRangeScanner(false);
-      onPlaySound?.('actionSuccess');
-      appendLog(L(`IP 대역 스캔 완료: ${rangeStartIp}~${rangeEndIp} (${scanned.length}대 좌석 매핑)`, `Scanned ${scanned.length} seats (${rangeStartIp}–${rangeEndIp}).`));
-      onToast?.(L(`${scanned.length}대 좌석 대역 등록 완료`, `Registered ${scanned.length} lab seats.`), 'success');
+      appendLog(L('등록된 관제 PC 목록이 초기화되었습니다.', 'Fleet roster cleared.'));
     } catch (err) {
       onToast?.(String(err instanceof Error ? err.message : err), 'error');
     }
@@ -844,7 +1117,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'powercontroller_lab_roster_50.csv';
+    a.download = 'powernetworkscheduler_roster.csv';
     a.click();
     URL.revokeObjectURL(url);
     onPlaySound?.('actionSuccess');
@@ -855,19 +1128,51 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = String(reader.result || '');
       const parsed = parseCsvRoster(text);
       if (parsed.length === 0) {
         onToast?.(L('CSV에서 유효한 IP 행을 찾지 못했습니다.', 'No valid IP rows found in CSV.'), 'error');
         return;
       }
-      setDevices(parsed);
-      setSelectedIps(parsed.map(p => p.ip));
-      setFailedIps([]);
-      onPlaySound?.('actionSuccess');
-      appendLog(L(`CSV 좌석 대장 불러오기 완료 (${parsed.length}대)`, `Imported ${parsed.length} seats from CSV.`));
-      onToast?.(L(`${parsed.length}대 PC CSV 등록 완료`, `Imported ${parsed.length} lab PCs.`), 'success');
+
+      try {
+        if (isCppWebView2Runtime()) {
+          await invokeCppHostRpc('clear_fleet_roster', {});
+          for (const d of parsed) {
+            await invokeCppHostRpc('upsert_fleet_host', {
+              ip: d.ip,
+              port: 9988,
+              seat_no: d.seatNo,
+              hostname: d.hostname,
+              mac: d.mac,
+              group: d.group,
+              row: d.row,
+              col: d.col,
+              memo: d.memo || '',
+            });
+          }
+          await hydrateRosterFromBackend(true);
+        } else {
+          const res = await fetch('/api/fleet/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hosts: parsed, replace: true }),
+          });
+          if (res.ok) {
+            await hydrateRosterFromBackend(true);
+          }
+        }
+        const importedIps = parsed.map(p => p.ip);
+        setSelectedIps(importedIps);
+        setFailedIps([]);
+        onPlaySound?.('actionSuccess');
+        appendLog(L(`CSV 대장 등록 완료 (${parsed.length}대) — 실상태 폴링 시작`, `Imported ${parsed.length} PC(s) from CSV; probing...`));
+        onToast?.(L(`${parsed.length}대 CSV 등록 완료 · 실상태 확인 중`, `Imported ${parsed.length} PC(s) · polling status`), 'success');
+        await runBatchOnTargets('CSV Poll', importedIps, { kind: 'poll', silent: true });
+      } catch (err) {
+        onToast?.(String(err instanceof Error ? err.message : err), 'error');
+      }
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
@@ -878,51 +1183,53 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     setSelectedIps(prev => (prev.includes(ip) ? prev.filter(x => x !== ip) : [...prev, ip]));
   };
 
-  const panelSurface = theme === 'dark'
-    ? 'bg-[#161b27] border-[#252c3e] text-slate-100'
-    : theme === 'gray'
-    ? 'bg-[#1e293b] border-[#3b4a62] text-slate-100'
-    : theme === 'white'
-    ? 'bg-slate-50 border-slate-200 text-slate-900'
-    : 'bg-[#f3ebde] border-[#d3c5b0] text-[#2c2217]';
+  const panelSurface =
+    theme === 'dark'
+      ? 'bg-[#161b27] border-[#252c3e] text-slate-100'
+      : theme === 'gray'
+      ? 'bg-[#1e293b] border-[#3b4a62] text-slate-100'
+      : theme === 'white'
+      ? 'bg-slate-50 border-slate-200 text-slate-900'
+      : 'bg-[#f3ebde] border-[#d3c5b0] text-[#2c2217]';
 
-  const cardSurface = theme === 'dark'
-    ? 'bg-[#1b2130] border-[#2a3247] text-slate-100'
-    : theme === 'gray'
-    ? 'bg-[#2b374b] border-[#42536e] text-slate-100'
-    : theme === 'white'
-    ? 'bg-white border-slate-200 text-slate-900'
-    : 'bg-[#fdfaf4] border-[#d8cbb8] text-[#2c2217]';
+  const cardSurface =
+    theme === 'dark'
+      ? 'bg-[#1b2130] border-[#2a3247] text-slate-100'
+      : theme === 'gray'
+      ? 'bg-[#2b374b] border-[#42536e] text-slate-100'
+      : theme === 'white'
+      ? 'bg-white border-slate-200 text-slate-900'
+      : 'bg-[#fdfaf4] border-[#d8cbb8] text-[#2c2217]';
 
-  const inputSurface = theme === 'dark'
-    ? 'bg-[#11151f] border-[#2f384e] text-slate-100'
-    : theme === 'gray'
-    ? 'bg-[#172030] border-[#475569] text-slate-100'
-    : theme === 'white'
-    ? 'bg-white border-slate-300 text-slate-900'
-    : 'bg-[#faf5ec] border-[#c8bcaa] text-[#2c2217]';
+  const inputSurface =
+    theme === 'dark'
+      ? 'bg-[#11151f] border-[#2f384e] text-slate-100'
+      : theme === 'gray'
+      ? 'bg-[#172030] border-[#475569] text-slate-100'
+      : theme === 'white'
+      ? 'bg-white border-slate-300 text-slate-900'
+      : 'bg-[#faf5ec] border-[#c8bcaa] text-[#2c2217]';
 
-  const subtleBtn = theme === 'dark'
-    ? 'bg-[#202738] hover:bg-[#2a3349] border-[#303a52] text-slate-200'
-    : theme === 'gray'
-    ? 'bg-[#293548] hover:bg-[#334259] border-[#475569] text-slate-100'
-    : theme === 'white'
-    ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
-    : 'bg-[#ebe1d1] hover:bg-[#e1d4bf] border-[#c8bcaa] text-[#2c2217]';
+  const subtleBtn =
+    theme === 'dark'
+      ? 'bg-[#202738] hover:bg-[#2a3349] border-[#303a52] text-slate-200'
+      : theme === 'gray'
+      ? 'bg-[#293548] hover:bg-[#334259] border-[#475569] text-slate-100'
+      : theme === 'white'
+      ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+      : 'bg-[#ebe1d1] hover:bg-[#e1d4bf] border-[#c8bcaa] text-[#2c2217]';
 
-  const dividerBorder = theme === 'dark'
-    ? 'border-[#252c3e]'
-    : theme === 'gray'
-    ? 'border-[#3b4a62]'
-    : theme === 'white'
-    ? 'border-slate-200'
-    : 'border-[#d3c5b0]';
+  const dividerBorder =
+    theme === 'dark'
+      ? 'border-[#252c3e]'
+      : theme === 'gray'
+      ? 'border-[#3b4a62]'
+      : theme === 'white'
+      ? 'border-slate-200'
+      : 'border-[#d3c5b0]';
 
-  const subText = theme === 'beige'
-    ? 'text-[#6c5942]'
-    : isLight
-    ? 'text-slate-600'
-    : 'text-slate-400';
+  const subText =
+    theme === 'beige' ? 'text-[#6c5942]' : isLight ? 'text-slate-600' : 'text-slate-400';
 
   const activeProfile = LAB_SCHEDULE_PROFILES.find(p => p.id === selectedProfileId) || LAB_SCHEDULE_PROFILES[0];
 
@@ -930,19 +1237,28 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     <div className="space-y-3 text-xs">
       <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCsvFile} className="hidden" />
 
-      {/* Top Utility Toolbar: Fleet KPIs + Roster Actions + Filters */}
+      {/* Top Utility Toolbar: Live KPIs + Real Discovery/Registration + Filters */}
       <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
             <div className="font-bold text-[13px] flex items-center gap-1.5 whitespace-nowrap">
               <Monitor className="w-4 h-4 text-blue-500 shrink-0" />
-              <span>{L('50대 컴퓨터실 원격 통합 관제 타워', '50-PC Lab Control Tower')}</span>
+              <span>{L('네트워크 통합 원격 관제 타워', 'Network Fleet Control Tower')}</span>
             </div>
             <div className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${subText}`}>
               {L(
-                `전체 ${kpis.total} · 온라인 ${kpis.online} · 오프라인 ${kpis.offline} · 실패 ${kpis.failed} · 선택 ${kpis.selected}`,
-                `Total ${kpis.total} · Online ${kpis.online} · Offline ${kpis.offline} · Failed ${kpis.failed} · Selected ${kpis.selected}`
+                `등록 ${kpis.total} · 온라인 ${kpis.online} · 오프라인 ${kpis.offline} · 실패 ${kpis.failed} · 선택 ${kpis.selected}`,
+                `Registered ${kpis.total} · Online ${kpis.online} · Offline ${kpis.offline} · Failed ${kpis.failed} · Selected ${kpis.selected}`
               )}
+            </div>
+            <div
+              className={`text-[10.5px] font-mono flex items-center gap-1 whitespace-nowrap ${
+                beaconActive ? (isLight ? 'text-emerald-700' : 'text-emerald-400') : subText
+              }`}
+              title={L('PowerController 클라이언트 UDP 9986 자동 탐색 수신 상태', 'UDP 9986 Agent Beacon Discovery Status')}
+            >
+              <Radio className="w-3 h-3 shrink-0" />
+              <span>{beaconActive ? 'UDP 9986 Live' : 'UDP 9986 Standby'}</span>
             </div>
           </div>
 
@@ -960,18 +1276,11 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
-                const preset50 = generate50LabPreset('192.168.10.', 101, gridCols);
-                setDevices(preset50);
-                setSelectedIps(preset50.map(d => d.ip));
-                setFailedIps([]);
-                setGroupFilter('ALL');
-                onPlaySound?.('actionSuccess');
-                appendLog(L('컴퓨터실 50대 표준 좌석셋 (192.168.10.101~150) 로드됨', 'Loaded 50-PC standard lab roster (.101–.150).'));
-              }}
-              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+              onClick={() => setShowAddHost(v => !v)}
+              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              {L('50대 실습실 로드', 'Load 50-PC Lab')}
+              <Plus className="w-3.5 h-3.5" />
+              <span>{L('PC 등록', 'Add PC')}</span>
             </button>
             <button
               type="button"
@@ -979,7 +1288,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
               className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
             >
               <Globe className="w-3.5 h-3.5 text-teal-500" />
-              <span>{L('IP 대역 스캔', 'IP Range')}</span>
+              <span>{L('IP 대역 스캔', 'LAN Scan')}</span>
             </button>
             <button
               type="button"
@@ -992,17 +1301,28 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              disabled={devices.length === 0}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap ${subtleBtn}`}
             >
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>{L('CSV 저장', 'Export')}</span>
             </button>
+            {selectedIps.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRemoveSelectedHosts}
+                className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+                title={L('선택한 PC를 목록에서 제거', 'Remove selected PCs from roster')}
+              >
+                <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                <span>{L(`선택 삭제 (${selectedIps.length})`, `Remove (${selectedIps.length})`)}</span>
+              </button>
+            )}
             {onOpenDeviceController && (
               <button
                 type="button"
                 onClick={onOpenDeviceController}
                 className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                title={L('DeviceController.exe 개별 제어 창으로 전환', 'Open DeviceController.exe per-PC panel')}
               >
                 <Cpu className="w-3.5 h-3.5" />
                 <span>{L('개별 제어', 'DeviceController')}</span>
@@ -1013,7 +1333,6 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 type="button"
                 onClick={onOpenMainController}
                 className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
-                title={L('메인 컨트롤러(PowerController)로 전환', 'Open Main PowerController')}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" />
                 <span>{L('메인 컨트롤러', 'Main Controller')}</span>
@@ -1025,52 +1344,176 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         {/* Optional Collapsible Admin Security Auth Drawer */}
         {authDrawerContent}
 
-        {/* Collapsible IP Range Scanner Drawer */}
+        {/* Collapsible Direct Host Registration Drawer */}
+        {showAddHost && (
+          <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[11px]">
+                {L('실제 관리 대상 PC 직접 등록 (TCP 9988 즉시 연결 확인)', 'Register Target PC (Live TCP 9988 Probe)')}
+              </span>
+              {localInterface && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpsertHost({
+                      ip: localInterface.ip,
+                      port: 9988,
+                      seatNo: 'HOST',
+                      hostname: localInterface.hostname,
+                      mac: localInterface.mac,
+                      group: 'Local',
+                      isSelf: true,
+                    })
+                  }
+                  className={`px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer ${subtleBtn}`}
+                >
+                  {L(`이 PC 등록 (${localInterface.ip})`, `Add This PC (${localInterface.ip})`)}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>IPv4 *</label>
+                <input
+                  type="text"
+                  value={addIp}
+                  onChange={e => setAddIp(e.target.value)}
+                  placeholder="192.168.0.10"
+                  className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('포트', 'Port')}</label>
+                <input
+                  type="text"
+                  value={addPort}
+                  onChange={e => setAddPort(e.target.value)}
+                  placeholder="9988"
+                  className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('좌석 번호', 'Seat #')}</label>
+                <input
+                  type="text"
+                  value={addSeatNo}
+                  onChange={e => setAddSeatNo(e.target.value)}
+                  placeholder="PC-01"
+                  className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('호스트명', 'Hostname')}</label>
+                <input
+                  type="text"
+                  value={addHostname}
+                  onChange={e => setAddHostname(e.target.value)}
+                  placeholder={L('자동 조회', 'Auto DNS')}
+                  className={`w-full border rounded px-2 py-1 text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>MAC (WOL)</label>
+                <input
+                  type="text"
+                  value={addMac}
+                  onChange={e => setAddMac(e.target.value)}
+                  placeholder={L('자동(ARP) / XX:XX...', 'Auto ARP / MAC')}
+                  className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={addGroup}
+                  onChange={e => setAddGroup(e.target.value)}
+                  placeholder="LAN"
+                  className={`w-20 border rounded px-2 py-1 text-[11px] ${inputSurface}`}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpsertHost({
+                      ip: addIp,
+                      port: parseInt(addPort, 10) || 9988,
+                      seatNo: addSeatNo,
+                      hostname: addHostname,
+                      mac: addMac,
+                      group: addGroup || 'LAN',
+                    })
+                  }
+                  className="flex-1 py-1 px-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                >
+                  {L('등록', 'Save')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Real IP Range Scanner Drawer */}
         {showRangeScanner && (
-          <div className={`border rounded p-2.5 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end ${cardSurface}`}>
-            <div>
-              <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('시작 IP', 'Start IP')}</label>
-              <input
-                type="text"
-                value={rangeStartIp}
-                onChange={e => setRangeStartIp(e.target.value)}
-                className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
-              />
+          <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('시작 IP', 'Start IP')}</label>
+                <input
+                  type="text"
+                  value={rangeStartIp}
+                  onChange={e => setRangeStartIp(e.target.value)}
+                  className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('종료 IP', 'End IP')}</label>
+                <input
+                  type="text"
+                  value={rangeEndIp}
+                  onChange={e => setRangeEndIp(e.target.value)}
+                  className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('좌석 접두어', 'Seat Prefix')}</label>
+                <input
+                  type="text"
+                  value={rangeSeatPrefix}
+                  onChange={e => setRangeSeatPrefix(e.target.value)}
+                  className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('소속 그룹명', 'Group Name')}</label>
+                <input
+                  type="text"
+                  value={rangeGroup}
+                  onChange={e => setRangeGroup(e.target.value)}
+                  className={`w-full border rounded px-2 py-1 text-[11px] ${inputSurface}`}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={handleRunRangeScan}
+                className="py-1.5 px-3 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded font-bold text-[11px] cursor-pointer whitespace-nowrap"
+              >
+                {L('실제 대역 스캔', 'Run Live Scan')}
+              </button>
             </div>
-            <div>
-              <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('종료 IP', 'End IP')}</label>
+            <label className={`flex items-center gap-1.5 text-[11px] cursor-pointer select-none ${subText}`}>
               <input
-                type="text"
-                value={rangeEndIp}
-                onChange={e => setRangeEndIp(e.target.value)}
-                className={`w-full border rounded px-2 py-1 font-mono tabular-nums text-[11px] ${inputSurface}`}
+                type="checkbox"
+                checked={scanOnlyReachable}
+                onChange={e => setScanOnlyReachable(e.target.checked)}
+                className="rounded border-gray-500 text-teal-600 focus:ring-0"
               />
-            </div>
-            <div>
-              <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('좌석 접두어', 'Seat Prefix')}</label>
-              <input
-                type="text"
-                value={rangeSeatPrefix}
-                onChange={e => setRangeSeatPrefix(e.target.value)}
-                className={`w-full border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
-              />
-            </div>
-            <div>
-              <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('소속 그룹명', 'Group Name')}</label>
-              <input
-                type="text"
-                value={rangeGroup}
-                onChange={e => setRangeGroup(e.target.value)}
-                className={`w-full border rounded px-2 py-1 text-[11px] ${inputSurface}`}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleRunRangeScan}
-              className="py-1.5 px-3 bg-teal-600 hover:bg-teal-500 text-white rounded font-bold text-[11px] cursor-pointer whitespace-nowrap"
-            >
-              {L('대역 스캔 및 매핑', 'Scan & Map')}
-            </button>
+              <span>
+                {L(
+                  'TCP 9988 응답 또는 ARP MAC이 확인된 실제 PC만 목록에 등록 (해제 시 대역 전체 오프라인 포함 매핑)',
+                  'Only register hosts answering TCP 9988 or ARP (uncheck to map entire subnet grid)'
+                )}
+              </span>
+            </label>
           </div>
         )}
 
@@ -1082,7 +1525,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder={L('좌석번호 / IP / 호스트명 검색...', 'Search Seat# / IP / Host...')}
+              placeholder={L('좌석번호 / IP / 호스트명 / MAC 검색...', 'Search Seat# / IP / Host / MAC...')}
               className={`w-full border rounded pl-7 pr-2 py-1 text-[11px] font-mono ${inputSurface}`}
             />
           </div>
@@ -1168,20 +1611,64 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
               className="rounded border-gray-500 text-emerald-600 focus:ring-0"
             />
             <span className={autoPoll ? (isLight ? 'text-emerald-700 font-bold' : 'text-emerald-400 font-bold') : subText}>
-              {L('15초 폴링', '15s Poll')}
+              {L('15초 실폴링', '15s Live Poll')}
             </span>
           </label>
         </div>
       </div>
 
-      {/* Main 2-Column Asymmetric Workspace: Left 50-PC Seat Map + Right Sticky Control Rail */}
+      {/* Main 2-Column Asymmetric Workspace: Left Host Matrix + Right Sticky Control Rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         {/* LEFT COLUMN (68%): Seat Matrix / Data Table + Batch Progress */}
         <div className="lg:col-span-8 space-y-2.5 min-w-0">
           <div className={`border rounded-lg p-2.5 ${panelSurface}`}>
             {filteredDevices.length === 0 ? (
-              <div className={`text-center py-10 text-xs ${subText}`}>
-                {L('조건에 맞는 컴퓨터실 장비가 없습니다. 필터를 변경하거나 [50대 실습실 로드]를 클릭하세요.', 'No devices match filter. Adjust filters or load 50-PC lab preset.')}
+              <div className={`text-center py-10 space-y-2.5 text-xs ${subText}`}>
+                <div className="font-semibold">
+                  {devices.length === 0
+                    ? L(
+                        '등록된 관리 대상 PC가 없습니다. 가짜 샘플 대신 실제 PC를 등록하거나 대역을 스캔하세요.',
+                        'No registered target PCs yet. Add a real PC, import CSV, or scan your LAN.'
+                      )
+                    : L('검색·필터 조건에 맞는 PC가 없습니다.', 'No PCs match the current filter.')}
+                </div>
+                {devices.length === 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddHost(true)}
+                      className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      {L('+ PC 직접 등록', '+ Add Target PC')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRangeScanner(true)}
+                      className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      {L('IP 대역 실제 스캔', 'Scan IP Range')}
+                    </button>
+                    {localInterface && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpsertHost({
+                            ip: localInterface.ip,
+                            port: 9988,
+                            seatNo: 'HOST',
+                            hostname: localInterface.hostname,
+                            mac: localInterface.mac,
+                            group: 'Local',
+                            isSelf: true,
+                          })
+                        }
+                        className={`px-3 py-1.5 rounded border font-semibold text-[11px] cursor-pointer ${subtleBtn}`}
+                      >
+                        {L(`이 PC 추가 (${localInterface.ip})`, `Register This PC (${localInterface.ip})`)}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             ) : viewMode === 'grid' ? (
               <div
@@ -1216,14 +1703,11 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                       key={pc.ip}
                       type="button"
                       onClick={() => toggleSelectIp(pc.ip)}
-                      title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · MAC: ${pc.mac} · ${pc.lastAck || ''}`}
+                      title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · MAC: ${pc.mac || '-'} · ${pc.lastError || pc.lastAck || ''}`}
                       className={`text-left border rounded p-1.5 transition-colors cursor-pointer select-none flex flex-col justify-between gap-0.5 ${tileStyle}`}
                     >
                       <div className="flex items-center justify-between gap-1 w-full">
-                        <span className="font-mono tabular-nums font-bold text-[10px] truncate flex items-center gap-0.5">
-                          {pc.seatNo.replace('LAB-', '#')}
-                          {pc.isSelf && <Crown className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
-                        </span>
+                        <span className="font-mono tabular-nums font-bold text-[10px] truncate">{pc.seatNo}</span>
                         <span
                           className={`font-mono text-[9px] font-bold shrink-0 ${
                             pc.status === 'online'
@@ -1299,15 +1783,10 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                           <td className="py-1.5 px-2">
                             <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
                           </td>
-                          <td className="py-1.5 px-2 font-bold">
-                            <span className="inline-flex items-center gap-1">
-                              {pc.seatNo}
-                              {pc.isSelf && <Crown className="w-3 h-3 text-amber-500" />}
-                            </span>
-                          </td>
+                          <td className="py-1.5 px-2 font-bold">{pc.seatNo}</td>
                           <td className={`py-1.5 px-2 ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>{pc.ip}</td>
                           <td className="py-1.5 px-2 font-sans">{pc.hostname}</td>
-                          <td className={`py-1.5 px-2 ${subText}`}>{pc.mac}</td>
+                          <td className={`py-1.5 px-2 ${subText}`}>{pc.mac || '-'}</td>
                           <td className="py-1.5 px-2 font-sans font-bold">
                             <span
                               className={`inline-flex items-center gap-1.5 ${
@@ -1336,7 +1815,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                           </td>
                           <td className="py-1.5 px-2 text-amber-500">{pc.timerRunning ? formatTimerShort(pc.remainingSeconds) : '-'}</td>
                           <td className="py-1.5 px-2">{pc.rulesCount}</td>
-                          <td className={`py-1.5 px-2 font-sans truncate max-w-[120px] ${pc.status === 'failed' ? 'text-red-500' : subText}`}>
+                          <td className={`py-1.5 px-2 font-sans truncate max-w-[140px] ${pc.status === 'failed' ? 'text-red-500' : subText}`}>
                             {pc.lastError || pc.lastAck || '-'}
                           </td>
                         </tr>
@@ -1348,7 +1827,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             )}
           </div>
 
-          {/* Batch Progress Bar & Retry Failed */}
+          {/* Batch Progress Bar & Retry Failed / Clear Roster */}
           <div className={`border rounded-lg p-2.5 space-y-1.5 ${panelSurface}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-mono tabular-nums text-[11px] font-bold">
@@ -1356,28 +1835,33 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                   ? `${batchProgress.label}: ${batchProgress.done}/${batchProgress.total} · OK ${batchProgress.ok} · Fail ${batchProgress.fail}`
                   : L(`대기 중 · 선택 ${selectedIps.length}대 준비됨`, `Idle · ${selectedIps.length} target(s) armed`)}
               </div>
-              {failedIps.length > 0 && lastBatchAction && (
-                <button
-                  type="button"
-                  disabled={batchRunning}
-                  onClick={() =>
-                    runBatchOnTargets(`Retry ${lastBatchAction.label}`, failedIps, {
-                      ...lastBatchAction,
-                      isRetry: true,
-                    })
-                  }
-                  className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>{L(`실패 PC 재시도 (${failedIps.length})`, `Retry Failed (${failedIps.length})`)}</span>
-                </button>
-              )}
+              <div className="flex items-center gap-1.5">
+                {failedIps.length > 0 && lastBatchAction && (
+                  <button
+                    type="button"
+                    disabled={batchRunning}
+                    onClick={() => runBatchOnTargets(`Retry ${lastBatchAction.label}`, failedIps, lastBatchAction)}
+                    className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{L(`실패 PC 재시도 (${failedIps.length})`, `Retry Failed (${failedIps.length})`)}</span>
+                  </button>
+                )}
+                {devices.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchRunning}
+                    onClick={handleClearRoster}
+                    className={`px-2 py-1 border rounded text-[10.5px] font-semibold cursor-pointer ${subtleBtn}`}
+                  >
+                    {L('목록 초기화', 'Clear Roster')}
+                  </button>
+                )}
+              </div>
             </div>
             <div className={`w-full h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
               <div
-                className={`h-full transition-all duration-200 ${
-                  batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
+                className={`h-full transition-all duration-200 ${batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
                 style={{
                   width: batchProgress.total > 0 ? `${Math.round((batchProgress.done / batchProgress.total) * 100)}%` : '0%',
                 }}
@@ -1541,12 +2025,12 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             </div>
           </div>
 
-          {/* Card 3: Class-Period / Lab Schedule Profile Bundle Push */}
+          {/* Card 3: Class-Period / Schedule Profile Bundle Push */}
           <div className={`border rounded-lg p-2.5 space-y-2 ${panelSurface}`}>
             <div className="flex items-center justify-between font-bold">
               <span className="flex items-center gap-1.5">
                 <FileSpreadsheet className="w-3.5 h-3.5 text-teal-500" />
-                <span>{L('교시·일과별 프로필 일괄 배포', 'Class-Period Lab Profile')}</span>
+                <span>{L('일과별 스케줄 프로필 배포', 'Schedule Profile Push')}</span>
               </span>
               <span className={`text-[10px] font-mono tabular-nums ${subText}`}>{activeProfile.rulesCount} rules</span>
             </div>
@@ -1569,7 +2053,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                   runBatchOnTargets(
                     isEn ? `Profile (${activeProfile.rulesCount}R)` : `프로필 (${activeProfile.rulesCount}종)`,
                     selectedIps,
-                    { kind: 'profile', rulesAdded: activeProfile.rulesCount }
+                    { kind: 'profile', cmd: activeProfile.summaryRules[0]?.mode || 'shutdown', rulesAdded: activeProfile.rulesCount }
                   )
                 }
                 className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
@@ -1621,3 +2105,5 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     </div>
   );
 };
+
+export default LabNetworkFleetPanel;

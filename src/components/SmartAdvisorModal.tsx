@@ -190,12 +190,12 @@ export default function SmartAdvisorModal({
   onClose,
   onApplyRecommendation,
   lang = 'ko',
-  theme = 'dark'
+  theme = 'beige'
 }: SmartAdvisorModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'night' | 'efficiency' | 'health' | 'security'>('all');
   const [appliedId, setAppliedId] = useState<string | null>(null);
 
-  const t = modalThemeStyles[theme] || modalThemeStyles.dark;
+  const t = modalThemeStyles[theme] || modalThemeStyles.beige;
 
   if (!isOpen) return null;
 
@@ -251,10 +251,10 @@ export default function SmartAdvisorModal({
         <div className="px-4 py-2 border-b border-gray-500/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar select-none text-xs">
           {[
             { id: 'all', labelKo: '전체 추천', labelEn: 'All Scenarios' },
-            { id: 'night', labelKo: '🌙 야간/취침', labelEn: '🌙 Bedtime' },
-            { id: 'efficiency', labelKo: '⚡ 성능/절전', labelEn: '⚡ Efficiency' },
-            { id: 'security', labelKo: '🛡️ 퇴근/보안', labelEn: '🛡️ Security' },
-            { id: 'health', labelKo: '☕ 건강/휴식', labelEn: '☕ Health' }
+            { id: 'night', labelKo: '야간/취침', labelEn: 'Bedtime' },
+            { id: 'efficiency', labelKo: '성능/절전', labelEn: 'Efficiency' },
+            { id: 'security', labelKo: '퇴근/보안', labelEn: 'Security' },
+            { id: 'health', labelKo: '건강/휴식', labelEn: 'Health' }
           ].map((cat) => (
             <button
               key={cat.id}
@@ -306,15 +306,15 @@ export default function SmartAdvisorModal({
                   <div className="flex items-center gap-2 font-mono text-[11px]">
                     <span className="px-1.5 py-0.5 rounded bg-black/15 dark:bg-white/10 font-semibold text-blue-500 dark:text-blue-400">
                       {rec.targetType === 'timer' 
-                        ? (lang === 'en' ? `⏳ Delay: ${rec.defaultMinutes}m` : `⏳ 지연: ${rec.defaultMinutes}분`)
-                        : (lang === 'en' ? `⏰ Schedule: ${rec.defaultTime}` : `⏰ 예약: ${rec.defaultTime}`)}
+                        ? (lang === 'en' ? `Delay: ${rec.defaultMinutes}m` : `지연: ${rec.defaultMinutes}분`)
+                        : (lang === 'en' ? `Schedule: ${rec.defaultTime}` : `예약: ${rec.defaultTime}`)}
                     </span>
                     <span className="text-gray-400 font-sans">
-                      {rec.mode === 'shutdown' && (lang === 'en' ? '🔴 Shutdown' : '🔴 시스템 종료')}
-                      {rec.mode === 'restart' && (lang === 'en' ? '🔵 Restart' : '🔵 재시작')}
-                      {rec.mode === 'sleep' && (lang === 'en' ? '🌙 Sleep' : '🌙 절전 모드')}
-                      {rec.mode === 'screenoff' && (lang === 'en' ? '💻 Screen Off' : '💻 화면 끄기')}
-                      {rec.mode === 'alarm' && (lang === 'en' ? '⏰ Alarm' : '⏰ 알람')}
+                      {rec.mode === 'shutdown' && (lang === 'en' ? 'Shutdown' : '시스템 종료')}
+                      {rec.mode === 'restart' && (lang === 'en' ? 'Restart' : '재시작')}
+                      {rec.mode === 'sleep' && (lang === 'en' ? 'Sleep' : '절전 모드')}
+                      {rec.mode === 'screenoff' && (lang === 'en' ? 'Screen Off' : '화면 끄기')}
+                      {rec.mode === 'alarm' && (lang === 'en' ? 'Alarm' : '알람')}
                     </span>
                   </div>
 
@@ -345,7 +345,7 @@ export default function SmartAdvisorModal({
         {/* Footer */}
         <div className={`p-3 px-4 border-t border-gray-500/10 flex items-center justify-between text-xs select-none ${t.header}`}>
           <span className={`text-[11px] ${t.subtext}`}>
-            💡 {lang === 'en' ? 'Presets automatically configure timer and start trigger.' : '선택하신 추천 시나리오에 맞춰 즉시 타이머 입력창에 세팅됩니다.'}
+            {lang === 'en' ? 'Presets automatically configure timer and start trigger.' : '선택하신 추천 시나리오에 맞춰 즉시 타이머 입력창에 세팅됩니다.'}
           </span>
           <button
             onClick={onClose}

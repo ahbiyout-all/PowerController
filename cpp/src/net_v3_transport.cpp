@@ -6,8 +6,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <future>
+#include <iomanip>
 #include <mutex>
+#include <sstream>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,7 +29,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <net/if.h>
+#include <netdb.h>
 #include <netinet/in.h>
+#include <netpacket/packet.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -487,6 +493,12 @@ DispatchItemResult NetV3Transport::sendTcpCommandV3(
     DispatchItemResult item;
     item.ip = target_ip;
 
+    if (!isAllowedLanIpv4(target_ip, false)) {
+        item.ok = false;
+        item.message = "Blocked non-LAN IPv4 target";
+        return item;
+    }
+
     NativeSocket sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 #ifdef _WIN32
     if (sock == INVALID_SOCKET) {
@@ -539,6 +551,7 @@ DispatchItemResult NetV3Transport::sendTcpCommandV3(
         return item;
     }
 
+    item.ack_plain_json = ack_res.plaintext_json;
     auto ok_flag = jsonExtractBool(ack_res.plaintext_json, "ok");
     auto msg_flag = jsonExtractString(ack_res.plaintext_json, "message");
     item.ok = ok_flag.value_or(true);
@@ -599,6 +612,9 @@ bool NetV3Transport::sendUdpBeaconV3(
     uint16_t port,
     const std::string& telemetry_json
 ) {
+    if (!isAllowedLanIpv4(scheduler_ip, true)) {
+        return false;
+    }
     NativeSocket sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 #ifdef _WIN32
     if (sock == INVALID_SOCKET) return false;
@@ -629,6 +645,9 @@ bool NetV3Transport::sendUdpBypassV3(
     uint16_t port,
     const std::string& bypass_json
 ) {
+    if (!isAllowedLanIpv4(target_ip, true)) {
+        return false;
+    }
     NativeSocket sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 #ifdef _WIN32
     if (sock == INVALID_SOCKET) return false;
@@ -680,6 +699,7 @@ bool NetV3Transport::sendWolMagicPacket(
     const std::string& broadcast_ip,
     uint16_t port
 ) {
+    if (!isAllowedLanIpv4(broadcast_ip, true)) return false;
     auto magic = buildWolMagicPacket(mac_address);
     if (magic.size() != 102) return false;
     ensureSocketsInit();
@@ -704,6 +724,268 @@ bool NetV3Transport::sendWolMagicPacket(
                          reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     closeSocket(sock);
     return sent == 102;
+}
+
+bool NetV3Transport::isValidIpv4(const std::string& ip) {
+    ensureSocketsInit();
+    in_addr addr{};
+    return inet_pton(AF_INET, ip.c_str(), &addr) == 1;
+}
+
+bool NetV3Transport::isAllowedLanIpv4(const std::string& ip, bool allow_broadcast) {
+    ensureSocketsInit();
+    in_addr addr{};
+    if (inet_pton(AF_INET, ip.c_str(), &addr) != 1) {
+        return false;
+    }
+    uint32_t host = ntohl(addr.s_addr);
+    uint8_t b0 = static_cast<uint8_t>((host >> 24) & 0xFF);
+    uint8_t b1 = static_cast<uint8_t>((host >> 16) & 0xFF);
+    if (allow_broadcast && host == 0xFFFFFFFFu) return true;
+    if (b0 == 0 || b0 >= 224) return false;                  // Unspecified, multicast, reserved
+    if (b0 == 169 && b1 == 254) return false;                // Link-local / cloud metadata (169.254/16)
+    if (b0 == 127) return true;                              // Loopback (127/8)
+    if (b0 == 10) return true;                               // RFC1918 10/8
+    if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;      // RFC1918 172.16/12
+    if (b0 == 192 && b1 == 168) return true;                 // RFC1918 192.168/16
+    if (b0 == 100 && b1 >= 64 && b1 <= 127) return true;     // RFC6598 CGNAT / Tailscale 100.64/10
+    return false;
+}
+
+std::vector<std::string> NetV3Transport::expandIpv4Range(
+    const std::string& start_ip,
+    const std::string& end_ip,
+    size_t max_hosts
+) {
+    ensureSocketsInit();
+    in_addr s_addr{};
+    in_addr e_addr{};
+    if (inet_pton(AF_INET, start_ip.c_str(), &s_addr) != 1 ||
+        inet_pton(AF_INET, end_ip.c_str(), &e_addr) != 1) {
+        return {};
+    }
+    uint32_t s = ntohl(s_addr.s_addr);
+    uint32_t e = ntohl(e_addr.s_addr);
+    if (e < s) return {};
+    uint64_t count = static_cast<uint64_t>(e - s) + 1;
+    if (count > max_hosts) {
+        count = max_hosts;
+    }
+    std::vector<std::string> ips;
+    ips.reserve(static_cast<size_t>(count));
+    for (uint64_t i = 0; i < count; ++i) {
+        in_addr cur{};
+        cur.s_addr = htonl(static_cast<uint32_t>(s + i));
+        char buf[INET_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET, &cur, buf, sizeof(buf))) {
+            ips.emplace_back(buf);
+        }
+    }
+    return ips;
+}
+
+LocalInterfaceInfo NetV3Transport::detectPrimaryInterface() {
+    ensureSocketsInit();
+    LocalInterfaceInfo info;
+    char hostbuf[256]{};
+    if (::gethostname(hostbuf, sizeof(hostbuf) - 1) == 0 && hostbuf[0] != '\0') {
+        info.hostname = hostbuf;
+    }
+
+#ifdef _WIN32
+    ULONG bufLen = 15000;
+    std::vector<uint8_t> adaptBuf(bufLen);
+    auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
+    ULONG rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    if (rc == ERROR_BUFFER_OVERFLOW) {
+        adaptBuf.resize(bufLen);
+        addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    }
+    if (rc == NO_ERROR) {
+        for (auto* p = addrs; p != nullptr; p = p->Next) {
+            if (p->IfType == IF_TYPE_SOFTWARE_LOOPBACK || p->OperStatus != IfOperStatusUp) continue;
+            for (auto* ua = p->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
+                if (ua->Address.lpSockaddr && ua->Address.lpSockaddr->sa_family == AF_INET) {
+                    auto* sin = reinterpret_cast<sockaddr_in*>(ua->Address.lpSockaddr);
+                    std::string candidate = ipToString(*sin);
+                    if (candidate == "127.0.0.1" || candidate.rfind("169.254.", 0) == 0) continue;
+                    info.ip = candidate;
+                    if (p->PhysicalAddressLength == 6) {
+                        std::ostringstream mac_ss;
+                        mac_ss << std::uppercase << std::hex << std::setfill('0');
+                        for (ULONG i = 0; i < 6; ++i) {
+                            if (i > 0) mac_ss << ':';
+                            mac_ss << std::setw(2) << static_cast<unsigned int>(p->PhysicalAddress[i]);
+                        }
+                        info.mac = mac_ss.str();
+                    }
+                    return info;
+                }
+            }
+        }
+    }
+#else
+    struct ifaddrs* ifa = nullptr;
+    if (getifaddrs(&ifa) == 0 && ifa) {
+        std::string chosen_ifname;
+        for (auto* p = ifa; p != nullptr; p = p->ifa_next) {
+            if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+            if ((p->ifa_flags & IFF_LOOPBACK) != 0 || (p->ifa_flags & IFF_UP) == 0) continue;
+            auto* sin = reinterpret_cast<sockaddr_in*>(p->ifa_addr);
+            std::string candidate = ipToString(*sin);
+            if (candidate == "127.0.0.1") continue;
+            info.ip = candidate;
+            if (p->ifa_name) chosen_ifname = p->ifa_name;
+            break;
+        }
+        if (!chosen_ifname.empty()) {
+            for (auto* p = ifa; p != nullptr; p = p->ifa_next) {
+                if (!p->ifa_addr || p->ifa_addr->sa_family != AF_PACKET || !p->ifa_name) continue;
+                if (chosen_ifname != p->ifa_name) continue;
+                auto* sll = reinterpret_cast<sockaddr_ll*>(p->ifa_addr);
+                if (sll->sll_halen == 6) {
+                    std::ostringstream mac_ss;
+                    mac_ss << std::uppercase << std::hex << std::setfill('0');
+                    for (int i = 0; i < 6; ++i) {
+                        if (i > 0) mac_ss << ':';
+                        mac_ss << std::setw(2) << static_cast<unsigned int>(sll->sll_addr[i]);
+                    }
+                    info.mac = mac_ss.str();
+                    break;
+                }
+            }
+        }
+        freeifaddrs(ifa);
+    }
+#endif
+    return info;
+}
+
+std::string NetV3Transport::resolveHostname(const std::string& ip) {
+    ensureSocketsInit();
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    if (inet_pton(AF_INET, ip.c_str(), &sa.sin_addr) != 1) {
+        return "";
+    }
+    char host[NI_MAXHOST]{};
+    if (::getnameinfo(reinterpret_cast<const sockaddr*>(&sa), sizeof(sa),
+                      host, sizeof(host), nullptr, 0, NI_NAMEREQD) == 0) {
+        return std::string(host);
+    }
+    return "";
+}
+
+std::string NetV3Transport::lookupArpMac(const std::string& ip) {
+    ensureSocketsInit();
+    if (!isValidIpv4(ip)) return "";
+
+#ifdef _WIN32
+    IPAddr dest_ip = 0;
+    if (inet_pton(AF_INET, ip.c_str(), &dest_ip) != 1) return "";
+    ULONG mac_addr[2]{};
+    ULONG phys_len = 6;
+    if (SendARP(dest_ip, 0, mac_addr, &phys_len) == NO_ERROR && phys_len == 6) {
+        const auto* b = reinterpret_cast<const uint8_t*>(mac_addr);
+        std::ostringstream oss;
+        oss << std::uppercase << std::hex << std::setfill('0');
+        for (int i = 0; i < 6; ++i) {
+            if (i > 0) oss << ':';
+            oss << std::setw(2) << static_cast<unsigned int>(b[i]);
+        }
+        return oss.str();
+    }
+    return "";
+#else
+    std::ifstream arp("/proc/net/arp");
+    if (!arp) return "";
+    std::string line;
+    std::getline(arp, line);  // skip header
+    while (std::getline(arp, line)) {
+        std::istringstream iss(line);
+        std::string entry_ip, hw_type, flags, hw_addr;
+        if (!(iss >> entry_ip >> hw_type >> flags >> hw_addr)) continue;
+        if (entry_ip == ip && hw_addr != "00:00:00:00:00:00" && hw_addr.size() == 17) {
+            for (char& ch : hw_addr) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            return hw_addr;
+        }
+    }
+    return "";
+#endif
+}
+
+HostProbeResult NetV3Transport::probeTcpHost(const std::string& ip, uint16_t port, int timeout_ms) {
+    ensureSocketsInit();
+    HostProbeResult res;
+    res.ip = ip;
+    res.port = port > 0 ? port : 9988;
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(res.port);
+    if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) {
+        res.error_message = "Invalid IPv4";
+        return res;
+    }
+    if (!isAllowedLanIpv4(ip, false)) {
+        res.error_message = "Blocked non-LAN IPv4 target";
+        return res;
+    }
+
+    NativeSocket sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+    if (sock == INVALID_SOCKET) {
+#else
+    if (sock < 0) {
+#endif
+        res.error_message = "Socket allocation failed";
+        return res;
+    }
+
+    auto t0 = std::chrono::steady_clock::now();
+    bool ok = connectWithTimeout(sock, addr, std::clamp(timeout_ms, 80, 5000));
+    auto t1 = std::chrono::steady_clock::now();
+    closeSocket(sock);
+
+    res.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    res.reachable = ok;
+    res.mac = lookupArpMac(ip);
+    if (ok) {
+        res.hostname = resolveHostname(ip);
+    } else {
+        res.error_message = "TCP " + std::to_string(res.port) + " unreachable";
+    }
+    return res;
+}
+
+std::vector<HostProbeResult> NetV3Transport::scanIpv4Range(
+    const std::string& start_ip,
+    const std::string& end_ip,
+    uint16_t port,
+    int timeout_ms,
+    size_t max_workers
+) {
+    auto ips = expandIpv4Range(start_ip, end_ip, 254);
+    if (ips.empty()) return {};
+
+    size_t concurrency = std::max<size_t>(1, std::min(max_workers, ips.size()));
+    std::atomic<size_t> next_idx{0};
+    std::vector<HostProbeResult> results(ips.size());
+    std::vector<std::thread> workers;
+    workers.reserve(concurrency);
+
+    for (size_t w = 0; w < concurrency; ++w) {
+        workers.emplace_back([&]() {
+            while (true) {
+                size_t idx = next_idx.fetch_add(1);
+                if (idx >= ips.size()) break;
+                results[idx] = probeTcpHost(ips[idx], port, timeout_ms);
+            }
+        });
+    }
+    for (auto& th : workers) th.join();
+    return results;
 }
 
 }  // namespace pc_v3

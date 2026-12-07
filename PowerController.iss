@@ -89,11 +89,15 @@ Name: "startupicon"; Description: "{cm:CreateStartupIcon}"; GroupDescription: "{
 Source: "dist\PowerController.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\index.html"; DestDir: "{app}\dist"; Flags: ignoreversion
 Source: "dist\assets\*"; DestDir: "{app}\dist\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "PowerController.png"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "PowerController.ico"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\manifest.json"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "public\manifest.json"; DestDir: "{app}\dist"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; -------------------------------------------------------------------------------
-; 3. Companion Tools, Native DLLs, Configuration Scripts, Assets & License Files
+; 2. Companion Tools, Native DLLs, Configuration Scripts, Assets & License Files
 ; (불필요한 개발용 문서 및 포터블 파일 제외, 순수 필수 파일만 배포)
 ; -------------------------------------------------------------------------------
 Source: "PowerCoreNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
