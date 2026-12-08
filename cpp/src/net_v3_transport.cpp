@@ -758,14 +758,14 @@ std::vector<std::string> NetV3Transport::expandIpv4Range(
     size_t max_hosts
 ) {
     ensureSocketsInit();
-    in_addr s_addr{};
-    in_addr e_addr{};
-    if (inet_pton(AF_INET, start_ip.c_str(), &s_addr) != 1 ||
-        inet_pton(AF_INET, end_ip.c_str(), &e_addr) != 1) {
+    in_addr start_addr{};
+    in_addr end_addr{};
+    if (inet_pton(AF_INET, start_ip.c_str(), &start_addr) != 1 ||
+        inet_pton(AF_INET, end_ip.c_str(), &end_addr) != 1) {
         return {};
     }
-    uint32_t s = ntohl(s_addr.s_addr);
-    uint32_t e = ntohl(e_addr.s_addr);
+    uint32_t s = ntohl(start_addr.s_addr);
+    uint32_t e = ntohl(end_addr.s_addr);
     if (e < s) return {};
     uint64_t count = static_cast<uint64_t>(e - s) + 1;
     if (count > max_hosts) {
