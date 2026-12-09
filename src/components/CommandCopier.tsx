@@ -294,7 +294,7 @@ export default function CommandCopier({ mode, durationSeconds, lang = 'ko', them
               <button
                 id={`btn-copy-${cmd.id}`}
                 onClick={() => handleCopy(cmd.id, cmd.code)}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-805 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors cursor-pointer"
+                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors cursor-pointer"
                 title={lang === 'en' ? 'Copy Command' : '명령어 복사'}
               >
                 {copiedId === cmd.id ? (
@@ -321,8 +321,8 @@ export default function CommandCopier({ mode, durationSeconds, lang = 'ko', them
         <ShieldAlert className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 mt-0.5 flex-shrink-0" />
         <span className="text-[10px] text-amber-700 dark:text-amber-400 leading-tight">
           {lang === 'en' 
-            ? `When the web widget timer expires, it will automatically launch the custom ${getModeLabel()} full-screen virtual power simulation.`
-            : `웹 위젯 타이머 만기 시 ${getModeLabel()} 풀스크린 가상 전력 시뮬레이션으로 자동 돌입합니다.`}
+            ? `In web browser preview, timer completion launches an on-screen ${getModeLabel()} preview; native desktop builds run real OS commands.`
+            : `웹 브라우저 미리보기에서는 타이머 만료 시 ${getModeLabel()} 안내 오버레이를 띄우며, 설치형 Windows 앱은 실제 OS 명령을 실행합니다.`}
         </span>
       </div>
     </div>

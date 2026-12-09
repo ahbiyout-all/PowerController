@@ -6,7 +6,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -42,30 +45,168 @@ std::filesystem::path utf8RulePath(const std::string& p) {
 }
 
 struct ClientRule {
+    std::string id;
     std::string rule_name;
-    std::string cmd;
-    std::string schedule_time;
+    std::string cmd = "alarm";
+    std::string schedule_time = "00:00";
+    std::string days_csv = "0,1,2,3,4,5,6";
+    bool enabled = true;
+    bool force_close = true;
+};
+
+struct AgentPrefs {
+    bool boot_to_tray = false;
+    bool minimize_to_tray = true;
+    bool always_on_top = false;
+    bool force_close = true;
+    bool receiver_enabled = true;
+};
+
+struct PendingPairRequest {
+    bool active = false;
+    std::string req_id;
+    std::string scheduler_ip;
+    uint16_t scheduler_port = 9988;
+    uint16_t scheduler_session_port = 9989;
+    std::string scheduler_hwid;
+    std::string scheduler_hostname;
+    std::string peer_pubkey_hex;
+    std::string sas_code;
+    pc_v3::EcdhKeyPair client_kp;
+    std::string shared_x_hex;
+    int64_t expires_utc = 0;
+};
+
+struct PairingRecord {
+    bool paired = false;
+    bool same_pc_linked = false;
+    bool allow_same_pc_auto = true;
+    std::string scheduler_ip;
+    uint16_t scheduler_port = 9988;
+    uint16_t scheduler_session_port = 9989;
+    std::string scheduler_hwid;
+    std::string scheduler_hostname;
+    PendingPairRequest pending;
 };
 
 struct ClientAgentState {
     std::mutex mtx;
-    bool receiver_enabled = true;
+    AgentPrefs prefs;
+    PairingRecord pairing;
     bool timer_running = false;
+    bool timer_paused = false;
     int remaining_seconds = 0;
     std::string active_mode = "shutdown";
     std::string rules_file = "power_scheduler_rules.json";
+    std::string prefs_file = "agent_prefs.json";
+    std::string pairing_file = "pairing_state_v3.json";
     std::vector<ClientRule> rules;
 };
+
+std::string serializeRuleJson(const ClientRule& r) {
+    std::ostringstream oss;
+    oss << "{\"id\": \"" << pc_v3::jsonEscape(r.id)
+        << "\", \"name\": \"" << pc_v3::jsonEscape(r.rule_name)
+        << "\", \"rule_name\": \"" << pc_v3::jsonEscape(r.rule_name)
+        << "\", \"cmd\": \"" << pc_v3::jsonEscape(r.cmd)
+        << "\", \"time\": \"" << pc_v3::jsonEscape(r.schedule_time)
+        << "\", \"schedule_time\": \"" << pc_v3::jsonEscape(r.schedule_time)
+        << "\", \"days_csv\": \"" << pc_v3::jsonEscape(r.days_csv)
+        << "\", \"enabled\": " << (r.enabled ? "true" : "false")
+        << ", \"force_close\": " << (r.force_close ? "true" : "false") << "}";
+    return oss.str();
+}
+
+std::string serializeRulesArrayJson(const std::vector<ClientRule>& rules) {
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < rules.size(); ++i) {
+        oss << serializeRuleJson(rules[i]);
+        if (i + 1 < rules.size()) oss << ",";
+    }
+    oss << "]";
+    return oss.str();
+}
+
+std::optional<std::vector<ClientRule>> parseRulesArray(const std::string& json_str, const std::string& key_name = "rules") {
+    size_t scan_start = std::string::npos;
+    if (!key_name.empty()) {
+        std::string needle = "\"" + key_name + "\"";
+        size_t pos = json_str.find(needle);
+        if (pos != std::string::npos) {
+            size_t bracket = json_str.find('[', pos + needle.size());
+            if (bracket != std::string::npos) scan_start = bracket + 1;
+        }
+    }
+    if (scan_start == std::string::npos) {
+        size_t first_ws = json_str.find_first_not_of(" \t\r\n");
+        if (first_ws != std::string::npos && json_str[first_ws] == '[') {
+            scan_start = first_ws + 1;
+        }
+    }
+    if (scan_start == std::string::npos) {
+        return std::nullopt;
+    }
+
+    std::vector<ClientRule> parsed;
+    bool in_str = false;
+    int obj_depth = 0;
+    size_t obj_start = 0;
+
+    for (size_t i = scan_start; i < json_str.size(); ++i) {
+        char c = json_str[i];
+        if (in_str) {
+            if (c == '\\') {
+                ++i;
+            } else if (c == '\"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '\"') {
+            in_str = true;
+            continue;
+        }
+        if (c == ']' && obj_depth == 0) {
+            break;
+        }
+        if (c == '{') {
+            if (obj_depth == 0) obj_start = i;
+            ++obj_depth;
+        } else if (c == '}') {
+            if (obj_depth > 0) {
+                --obj_depth;
+                if (obj_depth == 0) {
+                    std::string obj = json_str.substr(obj_start, i - obj_start + 1);
+                    auto rname = pc_v3::jsonExtractString(obj, "name")
+                                     .value_or(pc_v3::jsonExtractString(obj, "rule_name").value_or(""));
+                    if (!rname.empty()) {
+                        ClientRule r;
+                        r.id = pc_v3::jsonExtractString(obj, "id")
+                                   .value_or("rule-" + std::to_string(parsed.size() + 1) + "-" + pc_v3::CryptoV3::generateNonceHex(4));
+                        r.rule_name = std::move(rname);
+                        r.cmd = pc_v3::jsonExtractString(obj, "cmd")
+                                    .value_or(pc_v3::jsonExtractString(obj, "mode").value_or("alarm"));
+                        r.schedule_time = pc_v3::jsonExtractString(obj, "time")
+                                              .value_or(pc_v3::jsonExtractString(obj, "schedule_time").value_or("00:00"));
+                        r.days_csv = pc_v3::jsonExtractString(obj, "days_csv").value_or("0,1,2,3,4,5,6");
+                        r.enabled = pc_v3::jsonExtractBool(obj, "enabled").value_or(true);
+                        r.force_close = pc_v3::jsonExtractBool(obj, "force_close").value_or(true);
+                        parsed.push_back(std::move(r));
+                    }
+                }
+            }
+        }
+    }
+    return parsed;
+}
 
 void saveRulesToFile(const ClientAgentState& state) {
     std::ofstream out(utf8RulePath(state.rules_file), std::ios::trunc);
     if (!out) return;
     out << "[\n";
     for (size_t i = 0; i < state.rules.size(); ++i) {
-        const auto& r = state.rules[i];
-        out << "  {\"rule_name\": \"" << pc_v3::jsonEscape(r.rule_name)
-            << "\", \"cmd\": \"" << pc_v3::jsonEscape(r.cmd)
-            << "\", \"time\": \"" << pc_v3::jsonEscape(r.schedule_time) << "\"}";
+        out << "  " << serializeRuleJson(state.rules[i]);
         if (i + 1 < state.rules.size()) out << ",";
         out << "\n";
     }
@@ -75,16 +216,122 @@ void saveRulesToFile(const ClientAgentState& state) {
 void loadRulesFromFile(ClientAgentState& state) {
     std::ifstream in(utf8RulePath(state.rules_file));
     if (!in) return;
-    std::string line;
-    while (std::getline(in, line)) {
-        auto name = pc_v3::jsonExtractString(line, "rule_name");
-        if (!name.has_value()) continue;
-        ClientRule r;
-        r.rule_name = *name;
-        r.cmd = pc_v3::jsonExtractString(line, "cmd").value_or("alarm");
-        r.schedule_time = pc_v3::jsonExtractString(line, "time").value_or("00:00");
-        state.rules.push_back(std::move(r));
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    if (auto arr = parseRulesArray(content, ""); arr.has_value()) {
+        state.rules = std::move(*arr);
     }
+}
+
+void savePrefsToFile(const ClientAgentState& state) {
+    std::ofstream out(utf8RulePath(state.prefs_file), std::ios::trunc);
+    if (!out) return;
+    out << "{\n"
+        << "  \"boot_to_tray\": " << (state.prefs.boot_to_tray ? "true" : "false") << ",\n"
+        << "  \"minimize_to_tray\": " << (state.prefs.minimize_to_tray ? "true" : "false") << ",\n"
+        << "  \"always_on_top\": " << (state.prefs.always_on_top ? "true" : "false") << ",\n"
+        << "  \"force_close\": " << (state.prefs.force_close ? "true" : "false") << ",\n"
+        << "  \"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << "\n"
+        << "}\n";
+}
+
+void loadPrefsFromFile(ClientAgentState& state) {
+    std::ifstream in(utf8RulePath(state.prefs_file));
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    state.prefs.boot_to_tray = pc_v3::jsonExtractBool(content, "boot_to_tray").value_or(state.prefs.boot_to_tray);
+    state.prefs.minimize_to_tray = pc_v3::jsonExtractBool(content, "minimize_to_tray").value_or(state.prefs.minimize_to_tray);
+    state.prefs.always_on_top = pc_v3::jsonExtractBool(content, "always_on_top").value_or(state.prefs.always_on_top);
+    state.prefs.force_close = pc_v3::jsonExtractBool(content, "force_close").value_or(state.prefs.force_close);
+    state.prefs.receiver_enabled = pc_v3::jsonExtractBool(content, "receiver_enabled").value_or(state.prefs.receiver_enabled);
+}
+
+void savePairingToFile(const ClientAgentState& state) {
+    std::ofstream out(utf8RulePath(state.pairing_file), std::ios::trunc);
+    if (!out) return;
+    out << "{\n"
+        << "  \"paired\": " << (state.pairing.paired ? "true" : "false") << ",\n"
+        << "  \"same_pc_linked\": " << (state.pairing.same_pc_linked ? "true" : "false") << ",\n"
+        << "  \"allow_same_pc_auto\": " << (state.pairing.allow_same_pc_auto ? "true" : "false") << ",\n"
+        << "  \"scheduler_ip\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_ip) << "\",\n"
+        << "  \"scheduler_port\": " << state.pairing.scheduler_port << ",\n"
+        << "  \"scheduler_session_port\": " << state.pairing.scheduler_session_port << ",\n"
+        << "  \"scheduler_hwid\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_hwid) << "\",\n"
+        << "  \"scheduler_hostname\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_hostname) << "\"\n"
+        << "}\n";
+}
+
+void loadPairingFromFile(ClientAgentState& state) {
+    std::ifstream in(utf8RulePath(state.pairing_file));
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    state.pairing.paired = pc_v3::jsonExtractBool(content, "paired").value_or(false);
+    state.pairing.same_pc_linked = pc_v3::jsonExtractBool(content, "same_pc_linked").value_or(false);
+    state.pairing.allow_same_pc_auto = pc_v3::jsonExtractBool(content, "allow_same_pc_auto").value_or(true);
+    state.pairing.scheduler_ip = pc_v3::jsonExtractString(content, "scheduler_ip").value_or("");
+    state.pairing.scheduler_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(content, "scheduler_port").value_or(9988));
+    state.pairing.scheduler_session_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(content, "scheduler_session_port").value_or(9989));
+    state.pairing.scheduler_hwid = pc_v3::jsonExtractString(content, "scheduler_hwid").value_or("");
+    state.pairing.scheduler_hostname = pc_v3::jsonExtractString(content, "scheduler_hostname").value_or("");
+}
+
+std::string buildPairingStateJson(
+    const ClientAgentState& state,
+    const pc_v3::NetV3Transport& transport,
+    const std::string& rpc_id,
+    bool is_event = false
+) {
+    int64_t now = pc_v3::CryptoV3::currentUtcSeconds();
+    bool has_pending = state.pairing.pending.active && now <= state.pairing.pending.expires_utc;
+    std::ostringstream oss;
+    oss << "{";
+    if (is_event) {
+        oss << "\"event\": \"pairing_state\", ";
+    } else {
+        oss << "\"id\": \"" << pc_v3::jsonEscape(rpc_id) << "\", \"ok\": true, ";
+    }
+    oss << "\"paired\": " << (state.pairing.paired ? "true" : "false") << ", "
+        << "\"same_pc_linked\": " << (state.pairing.same_pc_linked ? "true" : "false") << ", "
+        << "\"session_connected\": " << (transport.isSessionConnected() ? "true" : "false") << ", "
+        << "\"scheduler_ip\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_ip) << "\", "
+        << "\"scheduler_port\": " << state.pairing.scheduler_port << ", "
+        << "\"scheduler_session_port\": " << state.pairing.scheduler_session_port << ", "
+        << "\"scheduler_hwid\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_hwid) << "\", "
+        << "\"scheduler_hostname\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_hostname) << "\", "
+        << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ", ";
+    if (has_pending) {
+        oss << "\"pending_request\": {"
+            << "\"req_id\": \"" << pc_v3::jsonEscape(state.pairing.pending.req_id) << "\", "
+            << "\"scheduler_ip\": \"" << pc_v3::jsonEscape(state.pairing.pending.scheduler_ip) << "\", "
+            << "\"scheduler_port\": " << state.pairing.pending.scheduler_port << ", "
+            << "\"scheduler_session_port\": " << state.pairing.pending.scheduler_session_port << ", "
+            << "\"scheduler_hwid\": \"" << pc_v3::jsonEscape(state.pairing.pending.scheduler_hwid) << "\", "
+            << "\"scheduler_hostname\": \"" << pc_v3::jsonEscape(state.pairing.pending.scheduler_hostname) << "\", "
+            << "\"sas_code\": \"" << pc_v3::jsonEscape(state.pairing.pending.sas_code) << "\", "
+            << "\"expires_utc\": " << state.pairing.pending.expires_utc << "}";
+    } else {
+        oss << "\"pending_request\": null";
+    }
+    oss << "}";
+    return oss.str();
+}
+
+bool dayMatchesCsv(const std::string& days_csv, int wday) {
+    if (days_csv.empty()) return true;
+    std::stringstream ss(days_csv);
+    std::string tok;
+    while (std::getline(ss, tok, ',')) {
+        try {
+            if (std::stoi(tok) == wday) return true;
+        } catch (...) {
+        }
+    }
+    return false;
 }
 
 std::string buildStatusJson(
@@ -106,8 +353,14 @@ std::string buildStatusJson(
         << "\"ip\": \"" << pc_v3::jsonEscape(nic.ip) << "\", "
         << "\"tier\": \"" << pc_v3::jsonEscape(lic.tier_name) << "\", "
         << "\"max_seats\": " << lic.max_seats << ", "
-        << "\"receiver_enabled\": " << (state.receiver_enabled ? "true" : "false") << ", "
+        << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ", "
+        << "\"paired\": " << (state.pairing.paired ? "true" : "false") << ", "
+        << "\"same_pc_linked\": " << (state.pairing.same_pc_linked ? "true" : "false") << ", "
+        << "\"session_connected\": " << (transport.isSessionConnected() ? "true" : "false") << ", "
+        << "\"scheduler_ip\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_ip) << "\", "
+        << "\"scheduler_hostname\": \"" << pc_v3::jsonEscape(state.pairing.scheduler_hostname) << "\", "
         << "\"timer_running\": " << (state.timer_running ? "true" : "false") << ", "
+        << "\"timer_paused\": " << (state.timer_paused ? "true" : "false") << ", "
         << "\"remaining_seconds\": " << state.remaining_seconds << ", "
         << "\"active_mode\": \"" << pc_v3::jsonEscape(state.active_mode) << "\", "
         << "\"rules_count\": " << state.rules.size() << ", "
@@ -136,8 +389,6 @@ int main(int argc, char** argv) {
         else if (arg == "--scheduler" && i + 1 < argc) scheduler_ip = argv[++i];
         else if (arg == "--secret" && i + 1 < argc) cli_secret = argv[++i];
     }
-
-    std::string site_secret = Win32WebView2Host::loadOrCreateSiteSecret("PowerController", cli_secret);
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
@@ -173,6 +424,31 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    ClientAgentState state;
+    state.rules_file = Win32WebView2Host::writableDataPath("power_scheduler_rules.json", "PowerController");
+    state.prefs_file = Win32WebView2Host::writableDataPath("agent_prefs.json", "PowerController");
+    state.pairing_file = Win32WebView2Host::writableDataPath("pairing_state_v3.json", "PowerController");
+    loadRulesFromFile(state);
+    loadPrefsFromFile(state);
+    loadPairingFromFile(state);
+
+    // Same-PC auto-linking unless explicitly paired remotely or user clicked disconnect
+    bool same_pc_linked_now = false;
+    std::string site_secret = (!state.pairing.paired && state.pairing.allow_same_pc_auto)
+        ? Win32WebView2Host::resolveSamePcSiteSecret("PowerController", cli_secret, true, &same_pc_linked_now)
+        : Win32WebView2Host::loadOrCreateSiteSecret("PowerController", cli_secret);
+
+    if (same_pc_linked_now) {
+        state.pairing.same_pc_linked = true;
+        if (state.pairing.scheduler_ip.empty()) {
+            state.pairing.scheduler_ip = "127.0.0.1";
+            state.pairing.scheduler_hostname = "이 PC (자동 연동)";
+            state.pairing.scheduler_port = 9988;
+            state.pairing.scheduler_session_port = 9989;
+        }
+        savePairingToFile(state);
+    }
+
     const std::string lic_path = Win32WebView2Host::writableDataPath("powercontroller_v3.lic", "PowerController");
     LicenseEngine license;
     license.loadFromFile(lic_path);
@@ -181,66 +457,270 @@ int main(int argc, char** argv) {
     hardware.loadAvailableDlls();
     hardware.ensureFirewallPorts(9988, 9985, 9986);
 
-    ClientAgentState state;
-    state.rules_file = Win32WebView2Host::writableDataPath("power_scheduler_rules.json", "PowerController");
-    loadRulesFromFile(state);
-
     TransportConfig cfg;
     cfg.tcp_port = 9988;
+    cfg.session_port = 9989;
     cfg.udp_bypass_port = 9985;
     cfg.udp_beacon_port = 9986;
 
     NetV3Transport transport(license, site_secret, cfg);
 
+    std::mutex host_ptr_mtx;
+    Win32WebView2Host* active_host_ptr = nullptr;
+    auto pushWebEvent = [&](const std::string& json_ev) {
+        std::lock_guard<std::mutex> lk(host_ptr_mtx);
+        if (active_host_ptr) {
+            active_host_ptr->postEventToWebView(json_ev);
+        }
+    };
+
+    auto buildTelemetryPayload = [&]() -> std::string {
+        auto lic = license.currentLicense();
+        auto nic = NetV3Transport::detectPrimaryInterface();
+        size_t rcount = 0;
+        bool trun = false;
+        bool tpause = false;
+        int rem = 0;
+        std::string amode;
+        bool is_paired = false;
+        bool is_same_pc = false;
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            rcount = state.rules.size();
+            trun = state.timer_running;
+            tpause = state.timer_paused;
+            rem = state.remaining_seconds;
+            amode = state.active_mode;
+            is_paired = state.pairing.paired;
+            is_same_pc = state.pairing.same_pc_linked;
+        }
+        return "{\"type\": \"beacon\", \"proto_ver\": \"3.0\", "
+               "\"hwid\": \"" + jsonEscape(license.deviceHwid()) + "\", "
+               "\"hostname\": \"" + jsonEscape(nic.hostname) + "\", "
+               "\"mac\": \"" + jsonEscape(nic.mac) + "\", "
+               "\"ip\": \"" + jsonEscape(nic.ip) + "\", "
+               "\"tier\": \"" + jsonEscape(lic.tier_name) + "\", "
+               "\"paired\": " + std::string((is_paired || is_same_pc) ? "true" : "false") + ", "
+               "\"same_pc_linked\": " + std::string(is_same_pc ? "true" : "false") + ", "
+               "\"session_connected\": " + std::string(transport.isSessionConnected() ? "true" : "false") + ", "
+               "\"rules_count\": " + std::to_string(rcount) + ", "
+               "\"timer_running\": " + std::string(trun ? "true" : "false") + ", "
+               "\"timer_paused\": " + std::string(tpause ? "true" : "false") + ", "
+               "\"remaining_seconds\": " + std::to_string(rem) + ", "
+               "\"active_mode\": \"" + jsonEscape(amode) + "\", "
+               "\"port\": " + std::to_string(transport.activeTcpPort()) + "}";
+    };
+
+    auto pushSessionRulesSnapshot = [&]() {
+        if (!transport.isSessionConnected()) return;
+        std::string arr_json;
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            arr_json = serializeRulesArrayJson(state.rules);
+        }
+        transport.sendClientSessionFrame(
+            "{\"type\":\"rules_list\",\"hwid\":\"" + jsonEscape(license.deviceHwid()) +
+            "\",\"rules\":" + arr_json + "}"
+        );
+    };
+
     auto handleIncoming = [&](const std::string& plaintext_json, const EnvelopeV3& env, const std::string& peer_ip) -> std::string {
         auto cmd_type = jsonExtractString(plaintext_json, "type")
                             .value_or(jsonExtractString(plaintext_json, "kind").value_or("command"));
-        auto action = jsonExtractString(plaintext_json, "cmd").value_or("alarm");
+        auto action = jsonExtractString(plaintext_json, "cmd")
+                          .value_or(jsonExtractString(plaintext_json, "action").value_or("alarm"));
         auto rule_name = jsonExtractString(plaintext_json, "rule_name").value_or("Network Scheduled Rule");
-        auto sched_time = jsonExtractString(plaintext_json, "time").value_or("00:00");
+        auto sched_time = jsonExtractString(plaintext_json, "time")
+                              .value_or(jsonExtractString(plaintext_json, "schedule_time").value_or("00:00"));
+        auto days_csv = jsonExtractString(plaintext_json, "days_csv").value_or("0,1,2,3,4,5,6");
+        bool force_close = jsonExtractBool(plaintext_json, "force_close").value_or(true);
         int grace_sec = static_cast<int>(jsonExtractInt64(plaintext_json, "grace_sec").value_or(0));
 
-        if (cmd_type == "query_status" || cmd_type == "poll") {
+        if (cmd_type == "query_status" || cmd_type == "poll" || cmd_type == "session_auth_ack") {
             std::lock_guard<std::mutex> lk(state.mtx);
             return buildStatusJson(state, license, transport, hardware, "tcp");
         }
 
-        if (cmd_type == "clear_rules" || cmd_type == "clear") {
-            std::lock_guard<std::mutex> lk(state.mtx);
-            state.rules.clear();
-            saveRulesToFile(state);
-            return "{\"ok\": true, \"rules_count\": 0, \"message\": \"Scheduled rules cleared\"}";
-        }
-
-        if (cmd_type == "add_rules" || cmd_type == "profile") {
-            std::lock_guard<std::mutex> lk(state.mtx);
-            int count_to_add = static_cast<int>(std::clamp<int64_t>(
-                jsonExtractInt64(plaintext_json, "rules_added").value_or(1), 1, 20));
-            for (int idx = 0; idx < count_to_add; ++idx) {
-                std::string suffix = count_to_add > 1 ? (" #" + std::to_string(idx + 1)) : "";
-                state.rules.push_back(ClientRule{rule_name + suffix, action, sched_time});
+        if (cmd_type == "rules_query" || cmd_type == "get_rules") {
+            std::string rules_arr;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                rules_arr = serializeRulesArrayJson(state.rules);
             }
-            saveRulesToFile(state);
-            return "{\"ok\": true, \"rules_count\": " + std::to_string(state.rules.size()) +
-                   ", \"message\": \"Rule synced over v3.0\"}";
+            return "{\"ok\": true, \"type\": \"rules_list\", \"hwid\": \"" +
+                   jsonEscape(license.deviceHwid()) + "\", \"rules\": " + rules_arr + "}";
         }
 
         {
             std::lock_guard<std::mutex> lk(state.mtx);
-            if (!state.receiver_enabled) {
+            if (!state.prefs.receiver_enabled) {
                 return "{\"ok\": false, \"message\": \"Remote receiver disabled by local policy\"}";
             }
         }
 
+        if (cmd_type == "clear_rules" || cmd_type == "clear") {
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                state.rules.clear();
+                saveRulesToFile(state);
+            }
+            pushWebEvent("{\"event\":\"rules_synced\",\"rules\":[]}");
+            pushSessionRulesSnapshot();
+            return "{\"ok\": true, \"rules_count\": 0, \"message\": \"Scheduled rules cleared\"}";
+        }
+
+        if (cmd_type == "rules_sync") {
+            std::string op = jsonExtractString(plaintext_json, "op").value_or("replace");
+            std::string target_rule_id = jsonExtractString(plaintext_json, "rule_id").value_or("");
+            std::string updated_rules_json;
+            size_t count = 0;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                if (op == "replace") {
+                    if (auto arr = parseRulesArray(plaintext_json, "rules")) {
+                        state.rules = std::move(*arr);
+                    }
+                } else if (op == "toggle") {
+                    bool en = jsonExtractBool(plaintext_json, "enabled").value_or(true);
+                    for (auto& r : state.rules) {
+                        if (r.id == target_rule_id) r.enabled = en;
+                    }
+                } else if (op == "delete") {
+                    state.rules.erase(
+                        std::remove_if(state.rules.begin(), state.rules.end(),
+                                       [&](const ClientRule& r) { return r.id == target_rule_id; }),
+                        state.rules.end()
+                    );
+                } else if (op == "upsert") {
+                    if (auto arr = parseRulesArray(plaintext_json, "rules"); arr && !arr->empty()) {
+                        for (const auto& nr : *arr) {
+                            bool replaced = false;
+                            for (auto& er : state.rules) {
+                                if (er.id == nr.id || (er.rule_name == nr.rule_name && er.schedule_time == nr.schedule_time)) {
+                                    er = nr;
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) state.rules.push_back(nr);
+                        }
+                    } else {
+                        ClientRule r;
+                        r.id = target_rule_id.empty() ? ("net-" + CryptoV3::generateNonceHex(5)) : target_rule_id;
+                        r.rule_name = rule_name;
+                        r.cmd = action;
+                        r.schedule_time = sched_time;
+                        r.days_csv = days_csv;
+                        r.enabled = jsonExtractBool(plaintext_json, "enabled").value_or(true);
+                        r.force_close = force_close;
+                        state.rules.push_back(std::move(r));
+                    }
+                }
+                saveRulesToFile(state);
+                count = state.rules.size();
+                updated_rules_json = serializeRulesArrayJson(state.rules);
+            }
+            pushWebEvent("{\"event\":\"rules_synced\",\"rules\":" + updated_rules_json + "}");
+            pushSessionRulesSnapshot();
+            return "{\"ok\": true, \"rules_count\": " + std::to_string(count) +
+                   ", \"rules\": " + updated_rules_json + ", \"message\": \"Rules synced over v3.0\"}";
+        }
+
+        if (cmd_type == "add_rules" || cmd_type == "profile") {
+            std::string updated_rules_json;
+            size_t count = 0;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                auto structured = parseRulesArray(plaintext_json, "rules");
+                if (structured.has_value() && !structured->empty()) {
+                    for (const auto& nr : *structured) {
+                        bool updated = false;
+                        for (auto& er : state.rules) {
+                            if (er.rule_name == nr.rule_name && er.schedule_time == nr.schedule_time) {
+                                er = nr;
+                                updated = true;
+                                break;
+                            }
+                        }
+                        if (!updated) state.rules.push_back(nr);
+                    }
+                } else {
+                    ClientRule r;
+                    r.id = "net-" + CryptoV3::generateNonceHex(6);
+                    r.rule_name = rule_name;
+                    r.cmd = action;
+                    r.schedule_time = sched_time;
+                    r.days_csv = days_csv;
+                    r.enabled = true;
+                    r.force_close = force_close;
+                    state.rules.push_back(std::move(r));
+                }
+                saveRulesToFile(state);
+                count = state.rules.size();
+                updated_rules_json = serializeRulesArrayJson(state.rules);
+            }
+            pushWebEvent("{\"event\":\"rules_synced\",\"rules\":" + updated_rules_json + "}");
+            pushSessionRulesSnapshot();
+            return "{\"ok\": true, \"rules_count\": " + std::to_string(count) +
+                   ", \"message\": \"Rules synced over v3.0\"}";
+        }
+
+        if (cmd_type == "timer_control") {
+            std::string t_act = jsonExtractString(plaintext_json, "action").value_or("cancel");
+            std::string ev_json;
+            bool canceled_power = false;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                if (t_act == "pause") {
+                    if (state.timer_running) state.timer_paused = true;
+                } else if (t_act == "resume") {
+                    if (state.timer_running) state.timer_paused = false;
+                } else if (t_act == "cancel") {
+                    state.timer_running = false;
+                    state.timer_paused = false;
+                    state.remaining_seconds = 0;
+                    canceled_power = true;
+                } else if (t_act == "start") {
+                    int mins = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(plaintext_json, "minutes").value_or(10), 1, 1440));
+                    state.timer_running = true;
+                    state.timer_paused = false;
+                    state.remaining_seconds = mins * 60;
+                    if (auto cm = jsonExtractString(plaintext_json, "cmd")) state.active_mode = *cm;
+                }
+                std::ostringstream ev;
+                ev << "{\"event\":\"timer_control\",\"action\":\"" << jsonEscape(t_act) << "\","
+                   << "\"timer_running\":" << (state.timer_running ? "true" : "false") << ","
+                   << "\"timer_paused\":" << (state.timer_paused ? "true" : "false") << ","
+                   << "\"remaining_seconds\":" << state.remaining_seconds << ","
+                   << "\"active_mode\":\"" << jsonEscape(state.active_mode) << "\"}";
+                ev_json = ev.str();
+            }
+            if (canceled_power) {
+                hardware.cancelScheduledPower();
+            }
+            pushWebEvent(ev_json);
+            if (transport.isSessionConnected()) {
+                transport.sendClientSessionFrame(buildTelemetryPayload());
+            }
+            return "{\"ok\": true, \"action\": \"" + jsonEscape(t_act) + "\", \"message\": \"Timer control applied\"}";
+        }
+
         if (cmd_type == "cancel_power") {
             hardware.cancelScheduledPower();
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                state.timer_running = false;
+                state.timer_paused = false;
+                state.remaining_seconds = 0;
+            }
+            pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
             return "{\"ok\": true, \"message\": \"Scheduled shutdown cancelled\"}";
         }
 
         if (cmd_type == "rule_alert" || action == "alarm") {
             Win32WebView2Host::showRuleNotificationModal30s(rule_name, action, 30);
         } else if (cmd_type == "command" || cmd_type == "power") {
-            hardware.executePowerAction(action, grace_sec, true);
+            hardware.executePowerAction(action, grace_sec, force_close);
         }
 
         std::cout << "[PowerController v3.0] Verified command from " << peer_ip
@@ -248,39 +728,216 @@ int main(int argc, char** argv) {
         return "{\"ok\": true, \"message\": \"Verified v3.0 ACK (" + jsonEscape(action) + ")\"}";
     };
 
-    transport.startTcpServer(handleIncoming, cfg.tcp_port);
-    transport.startUdpBypassListener(handleIncoming, cfg.udp_bypass_port);
+    // Pre-pairing discovery / ECDH approval handler (strictly never executes privileged commands)
+    transport.setPairingHandler([&](const std::string& raw_json, const std::string& peer_ip) -> std::string {
+        std::string op = jsonExtractString(raw_json, "pairing_op").value_or("");
+        auto nic = NetV3Transport::detectPrimaryInterface();
+        if (op == "lan_discover") {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            std::ostringstream oss;
+            oss << "{\"ok\": true, \"proto_ver\": \"3.0\", \"pairing_op\": \"lan_discover_ack\", "
+                << "\"hwid\": \"" << jsonEscape(license.deviceHwid()) << "\", "
+                << "\"hostname\": \"" << jsonEscape(nic.hostname) << "\", "
+                << "\"mac\": \"" << jsonEscape(nic.mac) << "\", "
+                << "\"ip\": \"" << jsonEscape(nic.ip) << "\", "
+                << "\"tcp_port\": " << transport.activeTcpPort() << ", "
+                << "\"paired\": " << (state.pairing.paired ? "true" : "false") << ", "
+                << "\"same_pc_linked\": " << (state.pairing.same_pc_linked ? "true" : "false") << ", "
+                << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << "}";
+            return oss.str();
+        }
+        if (op == "pair_request") {
+            std::string req_id = jsonExtractString(raw_json, "req_id").value_or("");
+            std::string sched_ip = jsonExtractString(raw_json, "scheduler_ip").value_or(peer_ip);
+            uint16_t sched_port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(raw_json, "scheduler_port").value_or(9988), 1, 65535));
+            uint16_t sched_sess_port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(raw_json, "scheduler_session_port").value_or(9989), 1, 65535));
+            std::string sched_hwid = jsonExtractString(raw_json, "scheduler_hwid").value_or("");
+            std::string sched_host = jsonExtractString(raw_json, "scheduler_hostname").value_or(sched_ip);
+            std::string peer_pub = jsonExtractString(raw_json, "pubkey_hex").value_or("");
 
-    // 2.0s Outbound UDP 9986 signed beacon heartbeat
-    std::atomic<bool> beacon_alive{true};
-    std::thread beacon_thread([&]() {
-        while (beacon_alive.load()) {
-            auto lic = license.currentLicense();
-            auto nic = NetV3Transport::detectPrimaryInterface();
-            size_t rcount = 0;
-            bool trun = false;
-            int rem = 0;
-            std::string amode;
+            if (req_id.empty() || sched_hwid.empty() || !NetV3Transport::isAllowedLanIpv4(sched_ip, false)) {
+                return "{\"ok\": false, \"message\": \"Invalid pairing parameters\"}";
+            }
+            auto kp = CryptoV3::generateEcdhP256KeyPair();
+            auto shared_x = CryptoV3::computeEcdhP256SharedSecretHex(kp.private_key_hex, peer_pub);
+            if (!shared_x.has_value()) {
+                return "{\"ok\": false, \"message\": \"Invalid peer ECDH P-256 public key\"}";
+            }
+            std::string sas = CryptoV3::computePairingSasCode(
+                peer_pub, kp.public_key_hex, sched_hwid, license.deviceHwid()
+            );
+            int64_t expires_utc = CryptoV3::currentUtcSeconds() + 180;
+
+            std::string pending_ev;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
-                rcount = state.rules.size();
-                trun = state.timer_running;
-                rem = state.remaining_seconds;
-                amode = state.active_mode;
+                state.pairing.pending.active = true;
+                state.pairing.pending.req_id = req_id;
+                state.pairing.pending.scheduler_ip = sched_ip;
+                state.pairing.pending.scheduler_port = sched_port;
+                state.pairing.pending.scheduler_session_port = sched_sess_port;
+                state.pairing.pending.scheduler_hwid = sched_hwid;
+                state.pairing.pending.scheduler_hostname = sched_host;
+                state.pairing.pending.peer_pubkey_hex = peer_pub;
+                state.pairing.pending.sas_code = sas;
+                state.pairing.pending.client_kp = kp;
+                state.pairing.pending.shared_x_hex = *shared_x;
+                state.pairing.pending.expires_utc = expires_utc;
+
+                std::ostringstream ev;
+                ev << "{\"event\": \"pairing_request\", "
+                   << "\"req_id\": \"" << jsonEscape(req_id) << "\", "
+                   << "\"scheduler_ip\": \"" << jsonEscape(sched_ip) << "\", "
+                   << "\"scheduler_hwid\": \"" << jsonEscape(sched_hwid) << "\", "
+                   << "\"scheduler_hostname\": \"" << jsonEscape(sched_host) << "\", "
+                   << "\"sas_code\": \"" << jsonEscape(sas) << "\", "
+                   << "\"expires_utc\": " << expires_utc << "}";
+                pending_ev = ev.str();
             }
-            std::string telemetry = "{\"type\": \"beacon\", \"proto_ver\": \"3.0\", "
-                                    "\"hwid\": \"" + jsonEscape(license.deviceHwid()) + "\", "
-                                    "\"hostname\": \"" + jsonEscape(nic.hostname) + "\", "
-                                    "\"mac\": \"" + jsonEscape(nic.mac) + "\", "
-                                    "\"ip\": \"" + jsonEscape(nic.ip) + "\", "
-                                    "\"tier\": \"" + jsonEscape(lic.tier_name) + "\", "
-                                    "\"rules_count\": " + std::to_string(rcount) + ", "
-                                    "\"timer_running\": " + std::string(trun ? "true" : "false") + ", "
-                                    "\"remaining_seconds\": " + std::to_string(rem) + ", "
-                                    "\"active_mode\": \"" + jsonEscape(amode) + "\", "
-                                    "\"port\": " + std::to_string(transport.activeTcpPort()) + "}";
-            transport.sendUdpBeaconV3(scheduler_ip, cfg.udp_beacon_port, telemetry);
-            for (int step = 0; step < 20 && beacon_alive.load(); ++step) {
+            pushWebEvent(pending_ev);
+
+            std::ostringstream resp;
+            resp << "{\"ok\": true, \"pairing_op\": \"pair_challenge\", "
+                 << "\"req_id\": \"" << jsonEscape(req_id) << "\", "
+                 << "\"client_hwid\": \"" << jsonEscape(license.deviceHwid()) << "\", "
+                 << "\"client_hostname\": \"" << jsonEscape(nic.hostname) << "\", "
+                 << "\"client_pubkey_hex\": \"" << jsonEscape(kp.public_key_hex) << "\", "
+                 << "\"sas_code\": \"" << jsonEscape(sas) << "\", "
+                 << "\"status\": \"pending_approval\"}";
+            return resp.str();
+        }
+        return "{\"ok\": false, \"message\": \"Unsupported pairing_op\"}";
+    });
+
+    auto startClientSessionForPairing = [&]() {
+        std::string target_ip;
+        uint16_t target_sess_port = 9989;
+        bool should_connect = false;
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            if ((state.pairing.paired || state.pairing.same_pc_linked) &&
+                !state.pairing.scheduler_ip.empty() &&
+                NetV3Transport::isAllowedLanIpv4(state.pairing.scheduler_ip, false)) {
+                should_connect = true;
+                target_ip = state.pairing.scheduler_ip;
+                target_sess_port = state.pairing.scheduler_session_port > 0 ? state.pairing.scheduler_session_port : 9989;
+            }
+        }
+        if (!should_connect) return;
+
+        auto nic = NetV3Transport::detectPrimaryInterface();
+        transport.startSessionClient(
+            target_ip,
+            target_sess_port,
+            nic.hostname,
+            [&](const std::string& plaintext_json, const EnvelopeV3& env) {
+                std::string ftype = jsonExtractString(plaintext_json, "type").value_or("");
+                if (ftype == "session_auth_ack" || ftype == "heartbeat" || ftype == "ack") {
+                    return;
+                }
+                std::string reply = handleIncoming(plaintext_json, env, target_ip);
+                if (!reply.empty()) {
+                    transport.sendClientSessionFrame(reply);
+                }
+            },
+            [&](bool connected, const std::string&) {
+                if (connected) {
+                    transport.sendClientSessionFrame(buildTelemetryPayload());
+                    pushSessionRulesSnapshot();
+                }
+                std::lock_guard<std::mutex> lk(state.mtx);
+                pushWebEvent(buildPairingStateJson(state, transport, "0", true));
+            }
+        );
+    };
+
+    transport.startTcpServer(handleIncoming, cfg.tcp_port);
+    transport.startUdpBypassListener(handleIncoming, cfg.udp_bypass_port);
+    startClientSessionForPairing();
+
+    // 2.0s Signed UDP Beacon (multi-NIC subnet broadcast or linked unicast) + 1s Local Schedule Evaluator
+    std::atomic<bool> bg_alive{true};
+    std::thread beacon_thread([&]() {
+        while (bg_alive.load()) {
+            std::string telemetry = buildTelemetryPayload();
+            std::string paired_ip;
+            bool is_same_pc = false;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                if (state.pairing.paired) paired_ip = state.pairing.scheduler_ip;
+                is_same_pc = state.pairing.same_pc_linked;
+            }
+
+            if (!paired_ip.empty() && NetV3Transport::isAllowedLanIpv4(paired_ip, false)) {
+                transport.sendUdpBeaconV3(paired_ip, cfg.udp_beacon_port, telemetry);
+            } else if (scheduler_ip != "255.255.255.255") {
+                transport.sendUdpBeaconV3(scheduler_ip, cfg.udp_beacon_port, telemetry);
+            } else {
+                if (is_same_pc) {
+                    transport.sendUdpBeaconV3("127.0.0.1", cfg.udp_beacon_port, telemetry);
+                }
+                auto subnets = NetV3Transport::enumerateSubnetBroadcasts();
+                for (const auto& s : subnets) {
+                    transport.sendUdpBeaconV3(s.broadcast_ip, cfg.udp_beacon_port, telemetry);
+                }
+            }
+            for (int step = 0; step < 20 && bg_alive.load(); ++step) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+    });
+
+    std::thread scheduler_thread([&]() {
+        std::unordered_map<std::string, std::string> last_fired;
+        while (bg_alive.load()) {
+            std::time_t now_t = std::time(nullptr);
+            std::tm tm_now{};
+#ifdef _WIN32
+            localtime_s(&tm_now, &now_t);
+#else
+            localtime_r(&now_t, &tm_now);
+#endif
+            char hhmm[16]{};
+            char minute_key[64]{};
+            std::snprintf(hhmm, sizeof(hhmm), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
+            std::snprintf(minute_key, sizeof(minute_key), "%04d-%02d-%02d %02d:%02d",
+                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                          tm_now.tm_hour, tm_now.tm_min);
+            std::string cur_hhmm(hhmm);
+            std::string cur_min(minute_key);
+
+            std::vector<ClientRule> to_trigger;
+            {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                for (const auto& r : state.rules) {
+                    if (!r.enabled) continue;
+                    if (r.schedule_time != cur_hhmm) continue;
+                    if (!dayMatchesCsv(r.days_csv, tm_now.tm_wday)) continue;
+                    std::string rkey = r.id.empty() ? (r.rule_name + "@" + r.schedule_time) : r.id;
+                    auto it = last_fired.find(rkey);
+                    if (it != last_fired.end() && it->second == cur_min) continue;
+                    last_fired[rkey] = cur_min;
+                    to_trigger.push_back(r);
+                }
+            }
+
+            for (const auto& r : to_trigger) {
+                pushWebEvent(
+                    "{\"event\":\"rule_triggered\",\"id\":\"" + jsonEscape(r.id) +
+                    "\",\"rule_name\":\"" + jsonEscape(r.rule_name) +
+                    "\",\"cmd\":\"" + jsonEscape(r.cmd) +
+                    "\",\"time\":\"" + jsonEscape(r.schedule_time) + "\"}"
+                );
+                if (r.cmd == "alarm" || r.cmd == "notify") {
+                    Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 30);
+                } else {
+                    Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 15);
+                    int grace = (r.cmd == "shutdown" || r.cmd == "restart" || r.cmd == "reboot") ? 15 : 0;
+                    hardware.executePowerAction(r.cmd, grace, r.force_close);
+                }
+            }
+
+            for (int step = 0; step < 10 && bg_alive.load(); ++step) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
@@ -295,7 +952,9 @@ int main(int argc, char** argv) {
     host_cfg.data_dir_name = "PowerController";
     host_cfg.virtual_host = "powercontroller.local";
     host_cfg.installer_prefix = "PowerController_Setup_";
-    host_cfg.start_minimized_to_tray = start_tray;
+    host_cfg.start_minimized_to_tray = start_tray || state.prefs.boot_to_tray;
+    host_cfg.minimize_to_tray = state.prefs.minimize_to_tray;
+    host_cfg.always_on_top = state.prefs.always_on_top;
     host_cfg.initial_width = 860;
     host_cfg.initial_height = 630;
     host_cfg.min_width = 760;
@@ -304,43 +963,251 @@ int main(int argc, char** argv) {
     int exit_code = 0;
     if (!headless) {
         Win32WebView2Host host(host_cfg, license, transport, hardware);
+        {
+            std::lock_guard<std::mutex> lk(host_ptr_mtx);
+            active_host_ptr = &host;
+        }
         host.setCustomRpcHandler([&](const std::string& method, const std::string& id, const std::string& rpc_json) -> std::optional<std::string> {
             if (method == "query_host_status") {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 return buildStatusJson(state, license, transport, hardware, id);
             }
-            if (method == "sync_rules" || method == "add_rules") {
+            if (method == "get_pairing_state") {
                 std::lock_guard<std::mutex> lk(state.mtx);
-                ClientRule r{
-                    jsonExtractString(rpc_json, "rule_name").value_or("Local Rule"),
-                    jsonExtractString(rpc_json, "cmd").value_or("alarm"),
-                    jsonExtractString(rpc_json, "time").value_or("18:00")
-                };
-                state.rules.push_back(std::move(r));
-                saveRulesToFile(state);
+                return buildPairingStateJson(state, transport, id, false);
+            }
+            if (method == "approve_pairing") {
+                std::string req_id = jsonExtractString(rpc_json, "req_id").value_or("");
+                PendingPairRequest req_copy;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    int64_t now = CryptoV3::currentUtcSeconds();
+                    if (!state.pairing.pending.active || now > state.pairing.pending.expires_utc) {
+                        state.pairing.pending.active = false;
+                        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"No active pairing request or request expired\"}";
+                    }
+                    if (!req_id.empty() && req_id != state.pairing.pending.req_id) {
+                        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Pairing request ID mismatch\"}";
+                    }
+                    req_copy = state.pairing.pending;
+                }
+
+                std::string wrap_key = CryptoV3::derivePairingWrapKey(
+                    req_copy.shared_x_hex, req_copy.scheduler_hwid, license.deviceHwid()
+                );
+                std::string proof_hmac = CryptoV3::hmacSha256Hex(wrap_key, "APPROVE:" + req_copy.req_id);
+                std::ostringstream confirm_ss;
+                confirm_ss << "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_confirm\","
+                           << "\"req_id\":\"" << jsonEscape(req_copy.req_id) << "\","
+                           << "\"approved\":true,"
+                           << "\"client_hwid\":\"" << jsonEscape(license.deviceHwid()) << "\","
+                           << "\"client_pubkey_hex\":\"" << jsonEscape(req_copy.client_kp.public_key_hex) << "\","
+                           << "\"proof_hmac\":\"" << jsonEscape(proof_hmac) << "\"}";
+
+                auto res = NetV3Transport::sendRawTcpJson(
+                    req_copy.scheduler_ip, req_copy.scheduler_port, confirm_ss.str(), 1500, 3000
+                );
+                if (!res.ok) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"" +
+                           jsonEscape("Scheduler pairing confirmation failed: " + res.message) + "\"}";
+                }
+                auto sealed_opt = jsonExtractString(res.ack_plain_json, "sealed_secret");
+                if (!sealed_opt.has_value()) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Scheduler did not return wrapped secret\"}";
+                }
+                auto unwrapped = CryptoV3::unsealPayload(*sealed_opt, wrap_key);
+                if (!unwrapped.has_value() || unwrapped->size() < 8) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Failed to unwrap site secret with ECDH wrap key\"}";
+                }
+
+                uint16_t sess_port = static_cast<uint16_t>(
+                    jsonExtractInt64(res.ack_plain_json, "scheduler_session_port").value_or(req_copy.scheduler_session_port)
+                );
+                Win32WebView2Host::saveSiteSecret("PowerController", *unwrapped);
+                transport.setSiteSecret(*unwrapped);
+
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.pairing.paired = true;
+                    state.pairing.same_pc_linked = false;
+                    state.pairing.scheduler_ip = req_copy.scheduler_ip;
+                    state.pairing.scheduler_port = req_copy.scheduler_port;
+                    state.pairing.scheduler_session_port = sess_port;
+                    state.pairing.scheduler_hwid = req_copy.scheduler_hwid;
+                    state.pairing.scheduler_hostname = req_copy.scheduler_hostname;
+                    state.pairing.pending = PendingPairRequest{};
+                    savePairingToFile(state);
+                }
+
+                startClientSessionForPairing();
+                std::lock_guard<std::mutex> lk(state.mtx);
+                return buildPairingStateJson(state, transport, id, false);
+            }
+            if (method == "decline_pairing") {
+                PendingPairRequest req_copy;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    req_copy = state.pairing.pending;
+                    state.pairing.pending = PendingPairRequest{};
+                }
+                if (req_copy.active && !req_copy.scheduler_ip.empty()) {
+                    std::string decl_json = "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_confirm\",\"req_id\":\"" +
+                        jsonEscape(req_copy.req_id) + "\",\"approved\":false,\"client_hwid\":\"" +
+                        jsonEscape(license.deviceHwid()) + "\"}";
+                    NetV3Transport::sendRawTcpJson(req_copy.scheduler_ip, req_copy.scheduler_port, decl_json, 900, 1500);
+                }
+                std::lock_guard<std::mutex> lk(state.mtx);
+                return buildPairingStateJson(state, transport, id, false);
+            }
+            if (method == "disconnect_pairing") {
+                transport.stopSessionClient();
+                std::string rotated = CryptoV3::generateNonceHex(24);
+                Win32WebView2Host::saveSiteSecret("PowerController", rotated);
+                transport.setSiteSecret(rotated);
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.pairing.paired = false;
+                    state.pairing.same_pc_linked = false;
+                    state.pairing.allow_same_pc_auto = false;
+                    state.pairing.scheduler_ip.clear();
+                    state.pairing.scheduler_hwid.clear();
+                    state.pairing.scheduler_hostname.clear();
+                    state.pairing.pending = PendingPairRequest{};
+                    savePairingToFile(state);
+                    return buildPairingStateJson(state, transport, id, false);
+                }
+            }
+            if (method == "get_rules") {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules\": " +
+                       serializeRulesArrayJson(state.rules) + "}";
+            }
+            if (method == "save_rules") {
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    auto parsed = parseRulesArray(rpc_json, "rules");
+                    if (parsed.has_value()) {
+                        state.rules = std::move(*parsed);
+                        saveRulesToFile(state);
+                    }
+                }
+                pushSessionRulesSnapshot();
+                std::lock_guard<std::mutex> lk(state.mtx);
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": " +
                        std::to_string(state.rules.size()) + "}";
             }
+            if (method == "sync_rules" || method == "add_rules") {
+                size_t cnt = 0;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    auto structured = parseRulesArray(rpc_json, "rules");
+                    if (structured.has_value() && !structured->empty()) {
+                        for (auto& nr : *structured) {
+                            bool updated = false;
+                            for (auto& er : state.rules) {
+                                if ((!nr.id.empty() && er.id == nr.id) ||
+                                    (er.rule_name == nr.rule_name && er.schedule_time == nr.schedule_time)) {
+                                    er = nr;
+                                    updated = true;
+                                    break;
+                                }
+                            }
+                            if (!updated) state.rules.push_back(std::move(nr));
+                        }
+                    } else {
+                        ClientRule r{
+                            jsonExtractString(rpc_json, "rule_id").value_or("local-" + CryptoV3::generateNonceHex(4)),
+                            jsonExtractString(rpc_json, "rule_name").value_or("Local Rule"),
+                            jsonExtractString(rpc_json, "cmd").value_or("alarm"),
+                            jsonExtractString(rpc_json, "time").value_or("18:00"),
+                            jsonExtractString(rpc_json, "days_csv").value_or("0,1,2,3,4,5,6"),
+                            jsonExtractBool(rpc_json, "enabled").value_or(true),
+                            jsonExtractBool(rpc_json, "force_close").value_or(true)
+                        };
+                        state.rules.push_back(std::move(r));
+                    }
+                    saveRulesToFile(state);
+                    cnt = state.rules.size();
+                }
+                pushSessionRulesSnapshot();
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": " +
+                       std::to_string(cnt) + "}";
+            }
             if (method == "clear_rules") {
-                std::lock_guard<std::mutex> lk(state.mtx);
-                state.rules.clear();
-                saveRulesToFile(state);
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.rules.clear();
+                    saveRulesToFile(state);
+                }
+                pushSessionRulesSnapshot();
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": 0}";
+            }
+            if (method == "sync_timer_state") {
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    if (auto run = jsonExtractBool(rpc_json, "timer_running")) state.timer_running = *run;
+                    if (auto paused = jsonExtractBool(rpc_json, "timer_paused")) state.timer_paused = *paused;
+                    if (auto rem = jsonExtractInt64(rpc_json, "remaining_seconds")) state.remaining_seconds = static_cast<int>(*rem);
+                    if (auto md = jsonExtractString(rpc_json, "active_mode")) state.active_mode = *md;
+                }
+                if (transport.isSessionConnected()) {
+                    transport.sendClientSessionFrame(buildTelemetryPayload());
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+            }
+            if (method == "get_agent_prefs") {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                bool auto_start = Win32WebView2Host::getAutoStartEnabled("PowerController");
+                std::ostringstream oss;
+                oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+                    << "\"boot_to_tray\": " << (state.prefs.boot_to_tray ? "true" : "false") << ", "
+                    << "\"minimize_to_tray\": " << (state.prefs.minimize_to_tray ? "true" : "false") << ", "
+                    << "\"always_on_top\": " << (state.prefs.always_on_top ? "true" : "false") << ", "
+                    << "\"force_close\": " << (state.prefs.force_close ? "true" : "false") << ", "
+                    << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ", "
+                    << "\"auto_start\": " << (auto_start ? "true" : "false") << "}";
+                return oss.str();
+            }
+            if (method == "save_agent_prefs") {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                if (auto v = jsonExtractBool(rpc_json, "boot_to_tray")) state.prefs.boot_to_tray = *v;
+                if (auto v = jsonExtractBool(rpc_json, "minimize_to_tray")) {
+                    state.prefs.minimize_to_tray = *v;
+                    host.setMinimizeToTray(*v);
+                }
+                if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
+                    state.prefs.always_on_top = *v;
+                    host.setAlwaysOnTop(*v);
+                }
+                if (auto v = jsonExtractBool(rpc_json, "force_close")) state.prefs.force_close = *v;
+                if (auto v = jsonExtractBool(rpc_json, "receiver_enabled")) state.prefs.receiver_enabled = *v;
+                if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
+                    Win32WebView2Host::setAutoStartEnabled("PowerController", *v, state.prefs.boot_to_tray);
+                }
+                savePrefsToFile(state);
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
             }
             if (method == "set_receiver_enabled") {
                 std::lock_guard<std::mutex> lk(state.mtx);
-                state.receiver_enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
+                state.prefs.receiver_enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
+                savePrefsToFile(state);
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"receiver_enabled\": " +
-                       std::string(state.receiver_enabled ? "true" : "false") + "}";
+                       std::string(state.prefs.receiver_enabled ? "true" : "false") + "}";
             }
             return std::nullopt;
         });
         exit_code = host.runDesktopAppLoop();
+        {
+            std::lock_guard<std::mutex> lk(host_ptr_mtx);
+            active_host_ptr = nullptr;
+        }
     }
 
-    beacon_alive.store(false);
+    bg_alive.store(false);
     if (beacon_thread.joinable()) beacon_thread.join();
+    if (scheduler_thread.joinable()) scheduler_thread.join();
     transport.stopAll();
     Win32WebView2Host::releaseSingleInstanceMutex();
     return exit_code;
 }
+

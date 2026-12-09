@@ -7,6 +7,7 @@ import {
   LogOut,
   Bell,
   Play,
+  Pause,
   RotateCcw,
   Square,
   Settings,
@@ -21,6 +22,8 @@ import {
   HardDrive,
   AlertTriangle,
   Lock,
+  Link2,
+  Unlink,
   BatteryCharging,
   BatteryFull,
   BatteryMedium,
@@ -50,17 +53,18 @@ import {
   COMPANY_NAME_KO,
   COMPANY_NAME_EN,
   HostControlBridge,
-  HostControlCommand,
   LabDevice,
   LabDeviceStatus,
   LicenseInfo,
+  PairingState,
   SoundTheme,
   ThemeType,
 } from '../types';
 import { soundEngine, SOUND_THEMES } from '../utils/soundEngine';
 import { UpdateModal, useGitHubReleaseCheck } from './GitHubUpdateBanner';
 import { LabNetworkFleetPanel } from './LabNetworkFleetPanel';
-import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole } from '../utils/cppWebViewBridge';
+import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole, postCppHostRpc, subscribeCppHostEvents } from '../utils/cppWebViewBridge';
+import { PowerControllerLogo } from './PowerControllerLogo';
 import {
   AppLang,
   getInitialLanguage,
@@ -168,7 +172,6 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   onSchedulerAuthTokenChange,
   masterRecoveryKey: propMasterRecoveryKey,
   onMasterRecoveryKeyChange,
-  hostControl: propHostControl,
   licenseInfo,
   deviceHwid,
   onOpenCommercialLicense,
@@ -216,7 +219,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     );
   };
 
-  const [logoLoadFailed, setLogoLoadFailed] = useState<boolean>(false);
+  const [secretStatus, setSecretStatus] = useState<{ configured: boolean; secretLength: number; fingerprint: string } | null>(null);
   const [currentTheme, setCurrentTheme] = useState<ThemeType>(() => {
     if (propTheme) return propTheme;
     try {
@@ -325,10 +328,12 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   // Timer run countdown
   const [remainingSeconds, setRemainingSeconds] = useState(30 * 60);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
+  const [isTimerPaused, setIsTimerPaused] = useState(false);
+  const [pairingState, setPairingState] = useState<PairingState | null>(null);
 
-  // 2-column checkboxes
+  // 2-column checkboxes (hydrated from C++ agent_prefs + Windows Run registry)
   const [isPinned, setIsPinned] = useState(false);
-  const [autoStart, setAutoStart] = useState(true);
+  const [autoStart, setAutoStart] = useState(false);
   const [bootToTray, setBootToTray] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [forceClose, setForceClose] = useState(true);
@@ -391,7 +396,14 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   // Settings popup inside desktop
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsSecretDraft, setSettingsSecretDraft] = useState('');
   const [showSchedulerPopup, setShowSchedulerPopup] = useState(false);
+
+  useEffect(() => {
+    if (showSettingsModal) {
+      setSettingsSecretDraft('');
+    }
+  }, [showSettingsModal]);
   const {
     latestRelease,
     hasUpdate,
@@ -403,6 +415,23 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     checkUpdate,
   } = useGitHubReleaseCheck(true, updateAppRole);
   const [showToast, setShowToast] = useState<string | null>(null);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lockClockText, setLockClockText] = useState<string>(() => new Date().toLocaleTimeString());
+
+  useEffect(() => {
+    if (!isDesktopLocked) return;
+    setLockClockText(new Date().toLocaleTimeString());
+    const timer = setInterval(() => {
+      setLockClockText(new Date().toLocaleTimeString());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isDesktopLocked]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   // Sound Engine States & Integration
   const [currentSoundTheme, setCurrentSoundTheme] = useState<SoundTheme>(() => {
@@ -525,6 +554,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       const threshold = idleLockMinutes * 60 * 1000;
       if (elapsed >= threshold) {
         setIsDesktopLocked(true);
+        if (isCppWebView2Runtime()) {
+          postCppHostRpc('lock_workstation');
+        }
         soundEngine.play(currentSoundTheme, 'warningTick');
         showInAppToast(
           L(
@@ -628,23 +660,84 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     }
   };
 
-  // Schedule rules (bilingual defaults synced to active language)
-  const buildDefaultRules = (targetLang: AppLang): ScheduleRuleItem[] =>
-    targetLang === 'en'
-      ? [
-          { id: '1', name: 'Weekday End-of-Day Auto Shutdown', mode: 'shutdown', time: '18:30', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], enabled: true, forceClose: true },
-          { id: '2', name: 'Late Night Auto Shutdown', mode: 'shutdown', time: '23:30', days: ['Daily'], enabled: true, forceClose: true },
-          { id: '3', name: 'Lunch Break Sleep Mode', mode: 'sleep', time: '12:00', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], enabled: false, forceClose: false },
-          { id: '4', name: 'Monday Morning Scheduled Reboot', mode: 'restart', time: '08:30', days: ['Mon'], enabled: true, forceClose: true }
-        ]
-      : [
-          { id: '1', name: '정시 퇴근 자동 종료', mode: 'shutdown', time: '18:30', days: ['월', '화', '수', '목', '금'], enabled: true, forceClose: true },
-          { id: '2', name: '야간 심야 자동 종료', mode: 'shutdown', time: '23:30', days: ['매일'], enabled: true, forceClose: true },
-          { id: '3', name: '점심시간 절전 모드', mode: 'sleep', time: '12:00', days: ['월', '화', '수', '목', '금'], enabled: false, forceClose: false },
-          { id: '4', name: '월요일 아침 정기 리부팅', mode: 'restart', time: '08:30', days: ['월'], enabled: true, forceClose: true }
-        ];
+  const DAY_TOKEN_TO_INDEX: Record<string, string> = {
+    '일': '0', Sun: '0', '0': '0',
+    '월': '1', Mon: '1', '1': '1',
+    '화': '2', Tue: '2', '2': '2',
+    '수': '3', Wed: '3', '3': '3',
+    '목': '4', Thu: '4', '4': '4',
+    '금': '5', Fri: '5', '5': '5',
+    '토': '6', Sat: '6', '6': '6',
+  };
+  const INDEX_TO_DAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
+  const INDEX_TO_DAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-  const [rules, setRules] = useState<ScheduleRuleItem[]>(() => buildDefaultRules(currentLang));
+  const encodeDaysCsv = (days: string[]): string => {
+    if (days.includes('매일') || days.includes('Daily')) return '0,1,2,3,4,5,6';
+    if (days.includes('평일') || days.includes('Weekdays')) return '1,2,3,4,5';
+    if (days.includes('주말') || days.includes('Weekends')) return '0,6';
+    const indices = days
+      .map(d => DAY_TOKEN_TO_INDEX[d.trim()])
+      .filter((v): v is string => Boolean(v));
+    return indices.length > 0 ? Array.from(new Set(indices)).join(',') : '0,1,2,3,4,5,6';
+  };
+
+  const decodeDaysCsv = (daysCsv: string, targetLang: AppLang): string[] => {
+    const parts = daysCsv.split(',').map(s => s.trim()).filter(Boolean);
+    const unique = Array.from(new Set(parts)).sort();
+    if (unique.join(',') === '0,1,2,3,4,5,6' || parts.length === 0) {
+      return [targetLang === 'en' ? 'Daily' : '매일'];
+    }
+    const table = targetLang === 'en' ? INDEX_TO_DAY_EN : INDEX_TO_DAY_KO;
+    return unique.map(idx => table[Number(idx)]).filter(Boolean);
+  };
+
+  const mapCmdToRuleMode = (cmd: string): ScheduleRuleItem['mode'] => {
+    const c = (cmd || '').toLowerCase();
+    if (c === 'reboot' || c === 'restart') return 'restart';
+    if (c === 'sleep' || c === 'hibernate') return 'sleep';
+    if (c === 'screenoff') return 'screenoff';
+    if (c === 'logout') return 'logout';
+    if (c === 'alarm') return 'alarm';
+    return 'shutdown';
+  };
+
+  const serializeRulesForCpp = (items: ScheduleRuleItem[]) =>
+    items.map(r => ({
+      id: r.id,
+      name: r.name,
+      rule_name: r.name,
+      cmd: r.mode === 'restart' ? 'reboot' : r.mode,
+      time: r.time,
+      days_csv: encodeDaysCsv(r.days),
+      enabled: r.enabled,
+      force_close: r.forceClose,
+    }));
+
+  const [rules, setRules] = useState<ScheduleRuleItem[]>(() => {
+    try {
+      if (isCppWebView2Runtime()) return [];
+      const saved = localStorage.getItem('power_desktop_schedule_rules');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed as ScheduleRuleItem[];
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return [];
+  });
+
+  const persistScheduleRules = (nextRules: ScheduleRuleItem[]) => {
+    try {
+      localStorage.setItem('power_desktop_schedule_rules', JSON.stringify(nextRules));
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+      postCppHostRpc('save_rules', { rules: serializeRulesForCpp(nextRules) });
+    }
+  };
 
   // New rule form
   const [newRuleName, setNewRuleName] = useState(() => (currentLang === 'en' ? 'Night Auto Shutdown' : '야간 자동 종료'));
@@ -653,14 +746,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   const buildDefaultLogs = (targetLang: AppLang): string[] =>
     targetLang === 'en'
-      ? [
-          `[${new Date().toLocaleTimeString('en-US')}] [System] PowerController initialized cleanly.`,
-          `[${new Date().toLocaleTimeString('en-US')}] [Config] User preferences and schedule rules loaded.`
-        ]
-      : [
-          `[${new Date().toLocaleTimeString('ko-KR')}] [시스템] PowerController가 정상적으로 시작되었습니다.`,
-          `[${new Date().toLocaleTimeString('ko-KR')}] [설정] 사용자 환경설정 및 반복 스케줄을 불러왔습니다.`
-        ];
+      ? [`[${new Date().toLocaleTimeString('en-US')}] [System] PowerController v${APP_VERSION} ready.`]
+      : [`[${new Date().toLocaleTimeString('ko-KR')}] [시스템] PowerController v${APP_VERSION} 준비 완료.`];
 
   // Logs
   const [logs, setLogs] = useState<string[]>(() => buildDefaultLogs(currentLang));
@@ -706,85 +793,326 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           ? {
               ...d,
               timerRunning: isTimerRunning,
-              timerPaused: false,
+              timerPaused: isTimerRunning && isTimerPaused,
               remainingSeconds: isTimerRunning ? remainingSeconds : 0,
               activeMode: isTimerRunning ? powerMode : undefined,
             }
           : d
       )
     );
-  }, [isTimerRunning, remainingSeconds, powerMode]);
+  }, [isTimerRunning, isTimerPaused, remainingSeconds, powerMode]);
 
-  const effectiveHostControl: HostControlBridge = {
-    networkReceiveEnabled: networkReceive,
-    hostAuthToken,
-    masterRecoveryKey,
-    onExecuteHostCommand: (command: HostControlCommand) => {
-      if (propHostControl) {
-        const res = propHostControl.onExecuteHostCommand(command);
-        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-        setLogs(prev => [
-          `[${ts}] [${res.ok ? 'OK' : 'LOCK'}] [Host TCP 9988] ${res.message}`,
-          ...prev.slice(0, 49),
-        ]);
-        if (res.ok && command.kind === 'power') {
-          const rawCmd = (command.cmd || 'alarm').toLowerCase();
-          if (rawCmd === 'lock') {
-            setIsDesktopLocked(true);
-          } else {
-            const mapped =
-              rawCmd === 'reboot' || rawCmd === 'restart'
-                ? 'restart'
-                : rawCmd === 'sleep'
-                ? 'sleep'
-                : rawCmd === 'screenoff'
-                ? 'screenoff'
-                : rawCmd === 'logout'
-                ? 'logout'
-                : rawCmd === 'shutdown'
-                ? 'shutdown'
-                : 'alarm';
-            setPowerMode(mapped);
-            if (mapped !== 'alarm') {
-              setIsTimerRunning(false);
+  const normalizePairingPayload = (raw: Record<string, unknown> | null | undefined): PairingState | null => {
+    if (!raw) return null;
+    const pendingRaw = (raw.pending_request || raw.pendingRequest) as Record<string, unknown> | undefined;
+    const reqId = String(pendingRaw?.req_id || pendingRaw?.reqId || '');
+    const sasCode = String(pendingRaw?.sas_code || pendingRaw?.sasCode || '');
+    return {
+      paired: Boolean(raw.paired),
+      samePcLinked: Boolean(raw.same_pc_linked ?? raw.samePcLinked),
+      sessionConnected: Boolean(raw.session_connected ?? raw.sessionConnected),
+      schedulerIp: String(raw.scheduler_ip || raw.schedulerIp || ''),
+      schedulerHostname: String(raw.scheduler_hostname || raw.schedulerHostname || ''),
+      schedulerHwid: String(raw.scheduler_hwid || raw.schedulerHwid || ''),
+      pendingRequest:
+        pendingRaw && (pendingRaw.active || reqId)
+          ? {
+              active: Boolean(pendingRaw.active ?? Boolean(reqId)),
+              reqId,
+              schedulerIp: String(pendingRaw.scheduler_ip || pendingRaw.schedulerIp || ''),
+              schedulerHostname: String(pendingRaw.scheduler_hostname || pendingRaw.schedulerHostname || ''),
+              schedulerHwid: String(pendingRaw.scheduler_hwid || pendingRaw.schedulerHwid || ''),
+              sasCode,
+              expiresUtc: Number(pendingRaw.expires_utc ?? pendingRaw.expiresUtc ?? 0),
             }
-          }
-        }
-        return res;
-      }
-
-      // Standalone DesktopAppView fallback when used without App.tsx bridge
-      const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-      if (command.kind !== 'poll' && !networkReceive) {
-        const msg = L('호스트 TCP 9988 원격 수신이 비활성화되어 거부됨', 'Host TCP 9988 receiver disabled');
-        setLogs(prev => [`[${ts}] [BLOCKED] ${msg}`, ...prev.slice(0, 49)]);
-        return { ok: false, message: msg };
-      }
-      const tokenMatches =
-        !hostAuthToken ||
-        command.authToken === hostAuthToken ||
-        (command.masterKey && command.masterKey === masterRecoveryKey);
-      if (command.kind !== 'poll' && !tokenMatches) {
-        const msg = L('보안 인증 토큰 불일치로 거부됨', 'Auth token mismatch rejected');
-        setLogs(prev => [`[${ts}] [AUTH ERR] ${msg}`, ...prev.slice(0, 49)]);
-        return { ok: false, message: msg };
-      }
-      if (command.kind === 'poll') {
-        return { ok: true, message: L('호스트 텔레메트리 동기화 완료', 'Host telemetry synced') };
-      }
-      const msg = L(`호스트 PC 원격 명령 [${command.cmd || command.kind}] 수신 완료`, `Host PC command [${command.cmd || command.kind}] accepted`);
-      setLogs(prev => [`[${ts}] [TCP 9988] ${msg}`, ...prev.slice(0, 49)]);
-      return { ok: true, message: msg };
-    },
+          : null,
+    };
   };
 
-  // Synchronize default preset rules & default log strings when language changes
+  const refreshClientPairingState = async () => {
+    if (lockedRole === 'scheduler') return;
+    if (isCppWebView2Runtime()) {
+      const pResp = await invokeCppHostRpc('get_pairing_state');
+      if (pResp?.ok) {
+        setPairingState(normalizePairingPayload(pResp));
+      }
+      return;
+    }
+    try {
+      const res = await fetch('/api/fleet/security');
+      if (res.ok) {
+        const data = await res.json();
+        setPairingState({
+          paired: Boolean(data.samePcAnchorActive),
+          samePcLinked: Boolean(data.samePcAnchorActive),
+          sessionConnected: false,
+          schedulerIp: data.samePcAnchorActive ? '127.0.0.1' : '',
+          schedulerHostname: data.samePcAnchorActive ? 'Local Control Tower' : '',
+          schedulerHwid: '',
+          pendingRequest: null,
+        });
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  // Hydrate real C++ agent preferences, pairing state & persisted rules on mount
   useEffect(() => {
-    setRules(prev => {
-      const defaults = buildDefaultRules(currentLang);
-      const isDefaultIds = prev.length === 4 && prev.every((r, idx) => r.id === String(idx + 1));
-      return isDefaultIds ? defaults : prev;
+    let active = true;
+    if (lockedRole === 'scheduler') return;
+
+    if (!isCppWebView2Runtime()) {
+      refreshClientPairingState();
+      return;
+    }
+
+    (async () => {
+      const prefsResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        boot_to_tray?: boolean;
+        minimize_to_tray?: boolean;
+        always_on_top?: boolean;
+        force_close?: boolean;
+        receiver_enabled?: boolean;
+        auto_start?: boolean;
+      }>('get_agent_prefs');
+      if (active && prefsResp?.ok) {
+        if (typeof prefsResp.always_on_top === 'boolean') setIsPinned(prefsResp.always_on_top);
+        if (typeof prefsResp.auto_start === 'boolean') setAutoStart(prefsResp.auto_start);
+        if (typeof prefsResp.boot_to_tray === 'boolean') setBootToTray(prefsResp.boot_to_tray);
+        if (typeof prefsResp.minimize_to_tray === 'boolean') setMinimizeToTray(prefsResp.minimize_to_tray);
+        if (typeof prefsResp.force_close === 'boolean') setForceClose(prefsResp.force_close);
+        if (typeof prefsResp.receiver_enabled === 'boolean') setNetworkReceive(prefsResp.receiver_enabled);
+      }
+
+      const rulesResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        rules?: Array<{
+          id?: string;
+          name?: string;
+          rule_name?: string;
+          cmd?: string;
+          time?: string;
+          days_csv?: string;
+          enabled?: boolean;
+          force_close?: boolean;
+        }>;
+      }>('get_rules');
+      if (active && rulesResp?.ok && Array.isArray(rulesResp.rules)) {
+        const mapped: ScheduleRuleItem[] = rulesResp.rules.map((r, idx) => ({
+          id: r.id || `rule-${idx + 1}`,
+          name: r.name || r.rule_name || 'Scheduled Rule',
+          mode: mapCmdToRuleMode(r.cmd || 'shutdown'),
+          time: r.time || '18:00',
+          days: decodeDaysCsv(r.days_csv || '0,1,2,3,4,5,6', currentLang),
+          enabled: r.enabled !== false,
+          forceClose: r.force_close !== false,
+        }));
+        setRules(mapped);
+        try {
+          localStorage.setItem('power_desktop_schedule_rules', JSON.stringify(mapped));
+        } catch {}
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          isEn
+            ? `[${ts}] [Native Config] Loaded ${mapped.length} persistent rule(s) from %LOCALAPPDATA%\\PowerController.`
+            : `[${ts}] [로컬 설정] %LOCALAPPDATA%\\PowerController에서 예약 규칙 ${mapped.length}건을 불러왔습니다.`,
+          ...prev.slice(0, 49),
+        ]);
+      }
+
+      const pResp = await invokeCppHostRpc('get_pairing_state');
+      if (active && pResp?.ok) {
+        setPairingState(normalizePairingPayload(pResp));
+      }
+    })();
+
+    const unsub = subscribeCppHostEvents(payload => {
+      if (!active) return;
+      const ev = payload.event;
+      if (ev === 'pairing_state') {
+        setPairingState(normalizePairingPayload(payload));
+      } else if (ev === 'pairing_request') {
+        setPairingState(prev => ({
+          paired: prev?.paired ?? false,
+          samePcLinked: prev?.samePcLinked ?? false,
+          sessionConnected: prev?.sessionConnected ?? false,
+          schedulerIp: prev?.schedulerIp ?? '',
+          schedulerHostname: prev?.schedulerHostname ?? '',
+          schedulerHwid: prev?.schedulerHwid ?? '',
+          pendingRequest: {
+            active: true,
+            reqId: String(payload.req_id || ''),
+            schedulerIp: String(payload.scheduler_ip || ''),
+            schedulerHostname: String(payload.scheduler_hostname || 'PowerNetworkScheduler'),
+            schedulerHwid: String(payload.scheduler_hwid || ''),
+            sasCode: String(payload.sas_code || ''),
+            expiresUtc: Number(payload.expires_utc || 0),
+          },
+        }));
+        soundEngine.play(currentSoundTheme, 'warningTick');
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          isEn
+            ? `[${ts}] [Settings] Received Control Tower pairing request (${String(payload.scheduler_ip || '')}, SAS ${String(payload.sas_code || '')}).`
+            : `[${ts}] [환경설정] 원격 관제 연결 승인 요청 도착 (${String(payload.scheduler_ip || '')}, 코드 ${String(payload.sas_code || '')}).`,
+          ...prev.slice(0, 49),
+        ]);
+      } else if (ev === 'timer_control') {
+        const action = String(payload.action || '').toLowerCase();
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        if (action === 'pause') {
+          setIsTimerPaused(true);
+          if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
+            setRemainingSeconds(payload.remaining_seconds);
+          }
+          soundEngine.play(currentSoundTheme, 'buttonClick');
+          setLogs(prev => [
+            isEn ? `[${ts}] [Remote Sync] Timer paused by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 일시 정지되었습니다.`,
+            ...prev.slice(0, 49),
+          ]);
+        } else if (action === 'resume') {
+          setIsTimerRunning(true);
+          setIsTimerPaused(false);
+          if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
+            setRemainingSeconds(payload.remaining_seconds);
+          }
+          soundEngine.play(currentSoundTheme, 'actionSuccess');
+          setLogs(prev => [
+            isEn ? `[${ts}] [Remote Sync] Timer resumed by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 재개되었습니다.`,
+            ...prev.slice(0, 49),
+          ]);
+        } else if (action === 'cancel') {
+          setIsTimerRunning(false);
+          setIsTimerPaused(false);
+          soundEngine.play(currentSoundTheme, 'warningTick');
+          setLogs(prev => [
+            isEn ? `[${ts}] [Remote Sync] Timer canceled by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 취소되었습니다.`,
+            ...prev.slice(0, 49),
+          ]);
+        } else if (action === 'start') {
+          if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
+            setRemainingSeconds(payload.remaining_seconds);
+          }
+          if (typeof payload.active_mode === 'string' && payload.active_mode) {
+            setPowerMode(mapCmdToRuleMode(payload.active_mode));
+          }
+          setIsTimerRunning(true);
+          setIsTimerPaused(false);
+          soundEngine.play(currentSoundTheme, 'actionSuccess');
+          setLogs(prev => [
+            isEn ? `[${ts}] [Remote Sync] Timer started by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 시작되었습니다.`,
+            ...prev.slice(0, 49),
+          ]);
+        }
+      } else if (ev === 'rules_synced' && Array.isArray(payload.rules)) {
+        const mapped: ScheduleRuleItem[] = (payload.rules as Array<Record<string, unknown>>).map((r, idx) => ({
+          id: String(r.id || `rule-${idx + 1}`),
+          name: String(r.name || r.rule_name || 'Scheduled Rule'),
+          mode: mapCmdToRuleMode(String(r.cmd || 'shutdown')),
+          time: String(r.time || r.schedule_time || '18:00'),
+          days: decodeDaysCsv(String(r.days_csv || '0,1,2,3,4,5,6'), currentLang),
+          enabled: r.enabled !== false,
+          forceClose: r.force_close !== false,
+        }));
+        setRules(mapped);
+        try {
+          localStorage.setItem('power_desktop_schedule_rules', JSON.stringify(mapped));
+        } catch {}
+        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          isEn
+            ? `[${ts}] [Schedule Sync] Synced ${mapped.length} rule(s) from Control Tower.`
+            : `[${ts}] [스케줄 동기화] 관제 타워에서 예약 규칙 ${mapped.length}건이 동기화되었습니다.`,
+          ...prev.slice(0, 49),
+        ]);
+      }
     });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [lockedRole]);
+
+  // Hydrate real HMAC site secret status (fingerprint only, zero plaintext leak)
+  const refreshSecretStatus = async () => {
+    try {
+      if (isCppWebView2Runtime()) {
+        const resp = await invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          configured?: boolean;
+          secret_length?: number;
+          fingerprint?: string;
+        }>('get_site_secret_status');
+        if (resp?.ok) {
+          setSecretStatus({
+            configured: Boolean(resp.configured),
+            secretLength: Number(resp.secret_length || 0),
+            fingerprint: String(resp.fingerprint || ''),
+          });
+        }
+        return;
+      }
+      const res = await fetch('/api/fleet/security');
+      if (res.ok) {
+        const data = await res.json();
+        setSecretStatus({
+          configured: Boolean(data.configured),
+          secretLength: Number(data.secretLength || 0),
+          fingerprint: String(data.fingerprint || ''),
+        });
+        if (typeof data.receiverEnabled === 'boolean') {
+          setNetworkReceive(data.receiverEnabled);
+        }
+      }
+    } catch {
+      // Leave null when server unavailable
+    }
+  };
+
+  useEffect(() => {
+    if (activeApp === 'network' || activeApp === 'devices' || showSettingsModal || lockedRole === 'scheduler') {
+      refreshSecretStatus();
+    }
+  }, [activeApp, showSettingsModal, lockedRole]);
+
+  // Keep remainingSeconds ref so 5s timer sync interval is not reset every 1 second
+  const remainingSecondsRef = useRef(remainingSeconds);
+  useEffect(() => {
+    remainingSecondsRef.current = remainingSeconds;
+  }, [remainingSeconds]);
+
+  // Sync live countdown, pause state & power mode to C++ host so beacons & TCP 9989 sessions report accurate state
+  useEffect(() => {
+    if (!isCppWebView2Runtime() || lockedRole === 'scheduler') return;
+    postCppHostRpc('sync_timer_state', {
+      timer_running: isTimerRunning,
+      timer_paused: isTimerPaused,
+      remaining_seconds: remainingSecondsRef.current,
+      active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+    });
+  }, [isTimerRunning, isTimerPaused, powerMode, lockedRole]);
+
+  useEffect(() => {
+    if (!isCppWebView2Runtime() || lockedRole === 'scheduler' || !isTimerRunning) return;
+    const syncId = setInterval(() => {
+      postCppHostRpc('sync_timer_state', {
+        timer_running: true,
+        timer_paused: isTimerPaused,
+        remaining_seconds: remainingSecondsRef.current,
+        active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+      });
+    }, 5000);
+    return () => clearInterval(syncId);
+  }, [isTimerRunning, isTimerPaused, powerMode, lockedRole]);
+
+  // Synchronize default input label / initial boot log when language changes (without touching user rules)
+  useEffect(() => {
     setNewRuleName(prev =>
       prev === '야간 자동 종료' || prev === 'Night Auto Shutdown'
         ? currentLang === 'en'
@@ -793,7 +1121,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         : prev
     );
     setLogs(prev => {
-      if (prev.length === 2 && (prev[0].includes('PowerController가') || prev[0].includes('PowerController initialized'))) {
+      if (prev.length === 1 && (prev[0].includes('PowerController v') || prev[0].includes('PowerController 초기화'))) {
         return buildDefaultLogs(currentLang);
       }
       return prev;
@@ -812,10 +1140,45 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     }
   }, [currentLang]);
 
+  // Real recurring schedule rule checker in browser mode (C++ mode runs background scheduler_thread natively)
+  const lastFiredRuleMinuteRef = useRef<Record<string, string>>({});
+  useEffect(() => {
+    if (isCppWebView2Runtime() || lockedRole === 'scheduler') return;
+    const checker = setInterval(() => {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const hhmm = `${hh}:${mm}`;
+      const dow = String(now.getDay());
+      const dateStamp = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${hhmm}`;
+
+      rules.forEach(rule => {
+        if (!rule.enabled || rule.time !== hhmm) return;
+        const allowedDays = encodeDaysCsv(rule.days).split(',');
+        if (!allowedDays.includes(dow)) return;
+        if (lastFiredRuleMinuteRef.current[rule.id] === dateStamp) return;
+        lastFiredRuleMinuteRef.current[rule.id] = dateStamp;
+
+        soundEngine.play(currentSoundTheme, rule.mode === 'alarm' ? 'timerAlarm' : 'actionSuccess');
+        const ts = now.toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          isEn
+            ? `[${ts}] [Schedule Matched] '${rule.name}' triggered (${rule.mode})`
+            : `[${ts}] [예약 실행] '${rule.name}' 규칙 시각(${hhmm}) 도달 — 동작: ${rule.mode}`,
+          ...prev.slice(0, 49),
+        ]);
+        showInAppToast(
+          L(`예약 규칙 [${rule.name}] 시각(${hhmm}) 도달`, `Scheduled rule [${rule.name}] triggered at ${hhmm}`)
+        );
+      });
+    }, 1000);
+    return () => clearInterval(checker);
+  }, [rules, currentSoundTheme, lockedRole, isEn]);
+
   // Countdown effect (pure interval decrement; audio & completion handled outside state updater)
   const prevDesktopSecRef = useRef<number>(remainingSeconds);
   useEffect(() => {
-    if (!isTimerRunning) {
+    if (!isTimerRunning || isTimerPaused) {
       prevDesktopSecRef.current = remainingSeconds;
       return;
     }
@@ -824,10 +1187,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       setRemainingSeconds(prev => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(interval);
-  }, [isTimerRunning]);
+  }, [isTimerRunning, isTimerPaused]);
 
   useEffect(() => {
-    if (!isTimerRunning) {
+    if (!isTimerRunning || isTimerPaused) {
       prevDesktopSecRef.current = remainingSeconds;
       return;
     }
@@ -837,33 +1200,153 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
     if (remainingSeconds <= 0) {
       setIsTimerRunning(false);
+      setIsTimerPaused(false);
       triggerActionDone();
       return;
     }
     if ((remainingSeconds <= 10 && remainingSeconds > 0) || remainingSeconds === 30 || remainingSeconds === 60) {
       playSoundEffect('warningTick');
     }
-  }, [isTimerRunning, remainingSeconds, currentSoundTheme, soundFeedbackEnabled, powerMode, forceClose, isEn]);
+  }, [isTimerRunning, isTimerPaused, remainingSeconds, currentSoundTheme, soundFeedbackEnabled, powerMode, forceClose, isEn]);
 
-  const triggerActionDone = () => {
+  const triggerActionDone = async () => {
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-    setLogs(prev => [
-      isEn
-        ? `[${timestamp}] [Timer Executed] Mode '${powerMode}' executed cleanly. (Force Close: ${forceClose ? '/f' : 'off'})`
-        : `[${timestamp}] [타이머 실행] 모드 '${powerMode}' 명령이 성공적으로 실행되었습니다. (강제 닫기: ${forceClose ? '/f' : '없음'})`,
-      ...prev
-    ]);
     if (powerMode === 'alarm') {
       soundEngine.play(currentSoundTheme, 'timerAlarm');
-    } else {
-      soundEngine.play(currentSoundTheme, 'actionSuccess');
+      setLogs(prev => [
+        isEn
+          ? `[${timestamp}] [Timer Executed] Alarm notification played.`
+          : `[${timestamp}] [알람 실행] 타이머 만료 알람음이 울렸습니다.`,
+        ...prev.slice(0, 49),
+      ]);
+      showInAppToast(L('[완료] 알람 알림이 울렸습니다.', '[Completed] Alarm notification triggered.'));
+      return;
     }
-    showInAppToast(L(`[완료] ${powerMode} 동작이 실행되었습니다.`, `[Completed] Action '${powerMode}' executed.`));
+
+    if (isCppWebView2Runtime()) {
+      const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
+      const resp = await invokeCppHostRpc<{ id: string; ok: boolean; message?: string }>('native_power_action', {
+        action: nativeAction,
+        grace_sec: 0,
+        force_close: forceClose,
+      });
+      const ok = Boolean(resp?.ok);
+      if (ok) {
+        soundEngine.play(currentSoundTheme, 'actionSuccess');
+        setLogs(prev => [
+          isEn
+            ? `[${timestamp}] [Native Power Executed] Win32 API '${powerMode}' invoked (Force: ${forceClose ? '/f' : 'off'}).`
+            : `[${timestamp}] [실제 전원 실행] Win32 API '${powerMode}' 명령을 실행했습니다. (강제 닫기: ${forceClose ? '/f' : '없음'})`,
+          ...prev.slice(0, 49),
+        ]);
+        showInAppToast(L(`[실행 완료] 시스템 ${powerMode} 동작이 시작되었습니다.`, `[Executed] System ${powerMode} started.`));
+      } else {
+        soundEngine.play(currentSoundTheme, 'warningTick');
+        setLogs(prev => [
+          isEn
+            ? `[${timestamp}] [Native Power Error] Failed to execute '${powerMode}': ${resp?.message || 'Privilege or OS error'}`
+            : `[${timestamp}] [전원 실행 실패] '${powerMode}' 실행 오류: ${resp?.message || '권한 또는 OS 오류'}`,
+          ...prev.slice(0, 49),
+        ]);
+        showInAppToast(L(`전원 동작(${powerMode}) 실행에 실패했습니다.`, `Failed to execute ${powerMode}.`));
+      }
+      return;
+    }
+
+    soundEngine.play(currentSoundTheme, 'actionSuccess');
+    setLogs(prev => [
+      isEn
+        ? `[${timestamp}] [Timer Completed] Countdown reached 00:00:00 (Web preview cannot power off host OS).`
+        : `[${timestamp}] [타이머 만료] 00:00:00 도달 (웹 미리보기 환경에서는 OS 전원을 직접 차단하지 않습니다).`,
+      ...prev.slice(0, 49),
+    ]);
+    showInAppToast(
+      L(
+        `[타이머 만료] ${powerMode} (실제 OS 전원 제어는 설치형 앱에서 실행됩니다)`,
+        `[Timer Ended] ${powerMode} (Native OS power action runs in installed app)`
+      )
+    );
+  };
+
+  // Real agent preference & Win32 host RPC handlers
+  const handleAlwaysOnTopChange = (enabled: boolean) => {
+    setIsPinned(enabled);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('set_always_on_top', { enabled });
+      postCppHostRpc('save_agent_prefs', { always_on_top: enabled });
+    }
+    showInAppToast(enabled ? L('창 상단 고정 활성화', 'Always on Top enabled') : L('창 상단 고정 해제', 'Always on Top disabled'));
+  };
+
+  const handleAutoStartChange = async (enabled: boolean) => {
+    if (isCppWebView2Runtime()) {
+      const resp = await invokeCppHostRpc<{ id: string; ok: boolean; enabled?: boolean }>('set_auto_start', {
+        enabled,
+        start_in_tray: bootToTray,
+      });
+      const actual = typeof resp?.enabled === 'boolean' ? resp.enabled : enabled;
+      setAutoStart(actual);
+      if (resp?.ok) {
+        showInAppToast(
+          actual
+            ? L('Windows 시작 프로그램에 등록되었습니다.', 'Added to Windows startup registry.')
+            : L('Windows 시작 프로그램에서 해제되었습니다.', 'Removed from Windows startup registry.')
+        );
+      } else {
+        showInAppToast(L('시작 프로그램 레지스트리 설정에 실패했습니다.', 'Failed to update startup registry.'));
+      }
+    } else {
+      setAutoStart(enabled);
+    }
+  };
+
+  const handleBootToTrayChange = (enabled: boolean) => {
+    setBootToTray(enabled);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('save_agent_prefs', { boot_to_tray: enabled });
+      if (autoStart) {
+        postCppHostRpc('set_auto_start', { enabled: true, start_in_tray: enabled });
+      }
+    }
+  };
+
+  const handleMinimizeToTrayChange = (enabled: boolean) => {
+    setMinimizeToTray(enabled);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('save_agent_prefs', { minimize_to_tray: enabled });
+    }
+  };
+
+  const handleForceCloseChange = (enabled: boolean) => {
+    setForceClose(enabled);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('save_agent_prefs', { force_close: enabled });
+    }
+  };
+
+  const handleNetworkReceiveToggle = (enabled: boolean) => {
+    setNetworkReceive(enabled);
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('set_receiver_enabled', { enabled });
+      postCppHostRpc('save_agent_prefs', { receiver_enabled: enabled });
+    } else {
+      void fetch('/api/fleet/security', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receiverEnabled: enabled }),
+      }).catch(() => undefined);
+    }
   };
 
   const showInAppToast = (msg: string) => {
+    if (toastTimeoutRef.current) {
+      clearTimeout(toastTimeoutRef.current);
+    }
     setShowToast(msg);
-    setTimeout(() => setShowToast(null), 3000);
+    toastTimeoutRef.current = setTimeout(() => {
+      setShowToast(null);
+      toastTimeoutRef.current = null;
+    }, 3000);
   };
 
   const formatDigitalTime = (totalSec: number) => {
@@ -903,6 +1386,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       setRemainingSeconds(targetTotal);
     }
 
+    setIsTimerPaused(false);
     setIsTimerRunning(true);
     playSoundEffect('actionSuccess');
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
@@ -923,23 +1407,82 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     );
   };
 
-  const stopTimer = () => {
-    setIsTimerRunning(false);
+  const pauseTimer = () => {
+    if (!isTimerRunning || isTimerPaused) return;
+    setIsTimerPaused(true);
     playSoundEffect('buttonClick');
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
     setLogs(prev => [
-      isEn ? `[${timestamp}] [Timer Paused] Timer paused/stopped` : `[${timestamp}] [타이머 정지] 타이머 일시 정지/중지됨`,
+      isEn ? `[${timestamp}] [Timer Paused] Timer paused` : `[${timestamp}] [일시 정지] 타이머가 일시 정지되었습니다.`,
       ...prev
     ]);
-    showInAppToast(L('타이머가 정지되었습니다.', 'Timer stopped.'));
+    showInAppToast(L('타이머가 일시 정지되었습니다.', 'Timer paused.'));
+  };
+
+  const resumeTimer = () => {
+    if (!isTimerRunning || !isTimerPaused) return;
+    setIsTimerPaused(false);
+    playSoundEffect('actionSuccess');
+    const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+    setLogs(prev => [
+      isEn ? `[${timestamp}] [Timer Resumed] Timer resumed` : `[${timestamp}] [타이머 재개] 타이머 카운트다운이 재개되었습니다.`,
+      ...prev
+    ]);
+    showInAppToast(L('타이머가 재개되었습니다.', 'Timer resumed.'));
+  };
+
+  const stopTimer = () => {
+    setIsTimerRunning(false);
+    setIsTimerPaused(false);
+    playSoundEffect('buttonClick');
+    const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+    setLogs(prev => [
+      isEn ? `[${timestamp}] [Timer Stopped] Timer stopped` : `[${timestamp}] [타이머 중지] 타이머가 중지되었습니다.`,
+      ...prev
+    ]);
+    showInAppToast(L('타이머가 중지되었습니다.', 'Timer stopped.'));
   };
 
   const resetTimer = () => {
     setIsTimerRunning(false);
+    setIsTimerPaused(false);
     playSoundEffect('buttonClick');
     const total = inputH * 3600 + inputM * 60 + inputS;
     setRemainingSeconds(total > 0 ? total : 30 * 60);
     showInAppToast(L('타이머가 초기화되었습니다.', 'Timer reset.'));
+  };
+
+  const handleApprovePairing = async (reqId: string) => {
+    if (!isCppWebView2Runtime()) return;
+    const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('approve_pairing', { req_id: reqId });
+    if (resp?.ok) {
+      playSoundEffect('actionSuccess');
+      showInAppToast(L('원격 관제 연결이 승인되었습니다.', 'Remote Control Tower pairing approved.'));
+      await refreshClientPairingState();
+    } else {
+      playSoundEffect('warningTick');
+      showInAppToast(resp?.message || L('연결 승인 처리에 실패했습니다.', 'Failed to approve pairing.'));
+    }
+  };
+
+  const handleDeclinePairing = async (reqId: string) => {
+    if (!isCppWebView2Runtime()) return;
+    await invokeCppHostRpc('decline_pairing', { req_id: reqId });
+    playSoundEffect('buttonClick');
+    showInAppToast(L('연결 요청을 거절했습니다.', 'Pairing request declined.'));
+    await refreshClientPairingState();
+  };
+
+  const handleDisconnectPairing = async () => {
+    if (!isCppWebView2Runtime()) return;
+    const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('disconnect_pairing', {});
+    if (resp?.ok) {
+      playSoundEffect('buttonClick');
+      showInAppToast(L('원격 관제 연결이 해제되었습니다.', 'Remote Control Tower connection disconnected.'));
+      await refreshClientPairingState();
+    } else {
+      showInAppToast(resp?.message || L('연결 해제에 실패했습니다.', 'Failed to disconnect pairing.'));
+    }
   };
 
   const addPresetTime = (sec: number) => {
@@ -957,32 +1500,38 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     playSoundEffect('actionSuccess');
     const newRule: ScheduleRuleItem = {
       id: Date.now().toString(),
-      name: newRuleName,
+      name: newRuleName.trim(),
       mode: newRuleMode,
       time: newRuleTime,
       days: [L('매일', 'Daily')],
       enabled: true,
-      forceClose: true
+      forceClose
     };
-    setRules(prev => [...prev, newRule]);
+    const nextRules = [...rules, newRule];
+    setRules(nextRules);
+    persistScheduleRules(nextRules);
     setNewRuleName('');
     showInAppToast(L(`'${newRule.name}' 스케줄이 등록되었습니다.`, `Rule '${newRule.name}' registered.`));
     setLogs(prev => [
       isEn
         ? `[${new Date().toLocaleTimeString('en-US')}] [Schedule Added] ${newRule.name} (${newRule.time})`
         : `[${new Date().toLocaleTimeString('ko-KR')}] [신규 스케줄 등록] ${newRule.name} (${newRule.time})`,
-      ...prev
+      ...prev.slice(0, 49)
     ]);
   };
 
   const deleteScheduleRule = (id: string) => {
     playSoundEffect('buttonClick');
-    setRules(prev => prev.filter(r => r.id !== id));
+    const nextRules = rules.filter(r => r.id !== id);
+    setRules(nextRules);
+    persistScheduleRules(nextRules);
     showInAppToast(L('스케줄 규칙이 삭제되었습니다.', 'Schedule rule deleted.'));
   };
 
   const toggleRuleEnabled = (id: string) => {
-    setRules(prev => prev.map(r => r.id === id ? { ...r, enabled: !r.enabled } : r));
+    const nextRules = rules.map(r => (r.id === id ? { ...r, enabled: !r.enabled } : r));
+    setRules(nextRules);
+    persistScheduleRules(nextRules);
   };
 
   const desktopBg = isDark ? 'bg-[#0b0e14] text-slate-100'
@@ -1024,21 +1573,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       {/* Unified 4-Theme Top Application Toolbar */}
       <header className={`border-b px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs ${titleBarBg}`}>
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-6 h-6 rounded overflow-hidden border border-blue-600/30 flex items-center justify-center bg-blue-600 shrink-0">
-            {!logoLoadFailed ? (
-              <img
-                src="./PowerController.png"
-                alt="App Logo"
-                onError={() => setLogoLoadFailed(true)}
-                onLoad={(e) => {
-                  if (e.currentTarget.naturalWidth === 0) setLogoLoadFailed(true);
-                }}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <Power className="w-3.5 h-3.5 text-white" />
-            )}
-          </div>
+          <PowerControllerLogo
+            role={lockedRole === 'scheduler' || activeApp === 'network' || activeApp === 'devices' ? 'scheduler' : 'client'}
+            className="w-6 h-6 shrink-0"
+          />
           <div className="flex items-center gap-2 whitespace-nowrap">
             <span className={`font-bold text-[13px] ${primaryText}`}>
               {lockedRole === 'scheduler' || activeApp === 'network'
@@ -1069,7 +1607,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               {L('오프라인', 'Offline')} {labDevices.filter(d => d.status === 'offline').length}
             </span>
             <span className={`hidden lg:inline font-mono text-[11px] ${secondaryText}`}>
-              TCP 9988 · UDP 9986
+              TCP 9988/9989 · UDP 9986
             </span>
           </div>
         ) : lockedRole === 'client' ? null : (
@@ -1368,7 +1906,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       <div className={`border rounded-md py-6 px-3 text-center flex-1 flex flex-col items-center justify-center ${cardBg}`}>
                         <div className={`text-[11px] font-semibold mb-2 tabular-nums ${secondaryText}`}>
                           {isTimerRunning
-                            ? L('카운트다운 실행 중', 'Countdown Running')
+                            ? isTimerPaused
+                              ? L('일시 정지 상태', 'Timer Paused')
+                              : L('카운트다운 실행 중', 'Countdown Running')
                             : runType === 'schedule'
                             ? L(
                                 `목표 시각: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`,
@@ -1378,7 +1918,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                         </div>
                         <div className={`text-4xl sm:text-[44px] leading-none font-mono font-bold tracking-wider tabular-nums ${
                           isTimerRunning
-                            ? isLight ? 'text-emerald-700' : 'text-emerald-400'
+                            ? isTimerPaused
+                              ? isLight ? 'text-amber-700' : 'text-amber-400'
+                              : isLight ? 'text-emerald-700' : 'text-emerald-400'
                             : isLight ? 'text-blue-700' : 'text-blue-400'
                         }`}>
                           {formatDigitalTime(remainingSeconds)}
@@ -1402,7 +1944,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       </div>
 
                       {/* Primary Execution Buttons */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         {!isTimerRunning ? (
                           <button
                             type="button"
@@ -1413,19 +1955,31 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <span>{L('타이머 시작', 'Start Timer')}</span>
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={stopTimer}
-                            className="flex-1 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            <Square className="w-4 h-4 fill-white" />
-                            <span>{L('타이머 중지', 'Stop Timer')}</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={isTimerPaused ? resumeTimer : pauseTimer}
+                              className={`flex-1 py-2.5 text-white font-bold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                isTimerPaused ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-amber-600 hover:bg-amber-500'
+                              }`}
+                            >
+                              {isTimerPaused ? <Play className="w-4 h-4 fill-white" /> : <Pause className="w-4 h-4" />}
+                              <span>{isTimerPaused ? L('재개', 'Resume') : L('일시정지', 'Pause')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={stopTimer}
+                              className="px-3 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Square className="w-3.5 h-3.5 fill-white" />
+                              <span>{L('중지', 'Stop')}</span>
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
                           onClick={resetTimer}
-                          className={`px-3.5 py-2.5 font-bold rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap border ${subtleBtnBg}`}
+                          className={`px-3 py-2.5 font-bold rounded flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap border ${subtleBtnBg}`}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>{L('리셋', 'Reset')}</span>
@@ -1710,7 +2264,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <input
                               type="checkbox"
                               checked={isPinned}
-                              onChange={e => setIsPinned(e.target.checked)}
+                              onChange={e => handleAlwaysOnTopChange(e.target.checked)}
                               className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                             />
                             <span>{L('상단 고정', 'Always on Top')}</span>
@@ -1719,7 +2273,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <input
                               type="checkbox"
                               checked={autoStart}
-                              onChange={e => setAutoStart(e.target.checked)}
+                              onChange={e => handleAutoStartChange(e.target.checked)}
                               className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                             />
                             <span>{L('시작 시 자동 실행', 'Run on Startup')}</span>
@@ -1728,7 +2282,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <input
                               type="checkbox"
                               checked={bootToTray}
-                              onChange={e => setBootToTray(e.target.checked)}
+                              onChange={e => handleBootToTrayChange(e.target.checked)}
                               className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                             />
                             <span>{L('부팅 시 트레이', 'Boot to Tray')}</span>
@@ -1737,7 +2291,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <input
                               type="checkbox"
                               checked={minimizeToTray}
-                              onChange={e => setMinimizeToTray(e.target.checked)}
+                              onChange={e => handleMinimizeToTrayChange(e.target.checked)}
                               className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                             />
                             <span>{L('최소화 시 트레이', 'Min to Tray')}</span>
@@ -1749,7 +2303,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             <input
                               type="checkbox"
                               checked={forceClose}
-                              onChange={e => setForceClose(e.target.checked)}
+                              onChange={e => handleForceCloseChange(e.target.checked)}
                               className="rounded text-emerald-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
                             />
                             <span>{L('저장 안 된 앱 강제 종료 (/f)', 'Force Close Unsaved Apps (/f)')}</span>
@@ -1774,42 +2328,51 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   </div>
 
                   <div className={`border rounded-lg p-2.5 max-h-[280px] overflow-y-auto space-y-1.5 ${panelBg}`}>
-                    {rules.map(rule => (
-                      <div
-                        key={rule.id}
-                        className={`border px-3 py-2 rounded flex items-center justify-between gap-2 text-xs ${cardBg}`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={rule.enabled}
-                            onChange={() => toggleRuleEnabled(rule.id)}
-                            className="rounded border-slate-400 text-blue-600 w-4 h-4 cursor-pointer shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <div className={`font-bold flex items-center gap-2 ${primaryText}`}>
-                              <span className="truncate">{rule.name}</span>
-                              <span className={`px-1.5 py-0.5 text-[10px] rounded font-mono font-bold uppercase ${
-                                isLight ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-                              }`}>
-                                {rule.mode}
-                              </span>
-                            </div>
-                            <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${secondaryText}`}>
-                              {rule.time} · {rule.days.join(', ')}
+                    {rules.length === 0 ? (
+                      <div className={`py-8 text-center text-xs ${secondaryText}`}>
+                        {L(
+                          '등록된 반복 스케줄이 없습니다. 아래 양식에서 새 규칙을 추가하세요.',
+                          'No recurring schedules registered yet. Add a new rule below.'
+                        )}
+                      </div>
+                    ) : (
+                      rules.map(rule => (
+                        <div
+                          key={rule.id}
+                          className={`border px-3 py-2 rounded flex items-center justify-between gap-2 text-xs ${cardBg}`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled}
+                              onChange={() => toggleRuleEnabled(rule.id)}
+                              className="rounded border-slate-400 text-blue-600 w-4 h-4 cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className={`font-bold flex items-center gap-2 ${primaryText}`}>
+                                <span className="truncate">{rule.name}</span>
+                                <span className={`px-1.5 py-0.5 text-[10px] rounded font-mono font-bold uppercase ${
+                                  isLight ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                                }`}>
+                                  {rule.mode}
+                                </span>
+                              </div>
+                              <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${secondaryText}`}>
+                                {rule.time} · {rule.days.join(', ')}
+                              </div>
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => deleteScheduleRule(rule.id)}
+                            className={`hover:text-red-500 p-1.5 rounded cursor-pointer shrink-0 ${secondaryText}`}
+                            title={L('삭제', 'Delete')}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => deleteScheduleRule(rule.id)}
-                          className={`hover:text-red-500 p-1.5 rounded cursor-pointer shrink-0 ${secondaryText}`}
-                          title={L('삭제', 'Delete')}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
 
                   {/* Quick Add Rule Form */}
@@ -2153,6 +2716,94 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                     </div>
                   </div>
 
+                  {/* Remote Control Tower Connection (Settings Only) */}
+                  <div className={`sm:col-span-2 p-3 rounded-lg border space-y-2.5 ${panelBg}`}>
+                    <div className={`flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b ${subtleDivider}`}>
+                      <span className={`font-bold flex items-center gap-1.5 ${primaryText}`}>
+                        <Link2 className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                        <span>{L('원격 관제 연결', 'Remote Control Connection')}</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums ${
+                          pairingState?.paired || pairingState?.samePcLinked
+                            ? isLight ? 'text-emerald-700 font-semibold' : 'text-emerald-400 font-semibold'
+                            : secondaryText
+                        }`}
+                      >
+                        {pairingState?.samePcLinked
+                          ? L('동일 PC 관제 타워와 자동 연동됨', 'Auto-linked to local Control Tower')
+                          : pairingState?.paired
+                          ? `${pairingState.schedulerHostname || 'PowerNetworkScheduler'} (${pairingState.schedulerIp || '-'}) · ${
+                              pairingState.sessionConnected
+                                ? L('상시 연결됨', 'Session Active')
+                                : L('연결 대기', 'Standby')
+                            }`
+                          : L('미연결 (대기 중)', 'Not Connected (Standby)')}
+                      </span>
+                    </div>
+
+                    {pairingState?.pendingRequest?.active && (
+                      <div className={`border rounded p-2.5 flex flex-wrap items-center justify-between gap-2.5 ${cardBg}`}>
+                        <div className="space-y-0.5 min-w-0">
+                          <div className={`font-bold text-[11.5px] ${primaryText}`}>
+                            {L('관제 타워 연결 승인 요청이 도착했습니다', 'Control Tower Pairing Request')}
+                          </div>
+                          <div className={`text-[11px] font-mono tabular-nums ${secondaryText}`}>
+                            {pairingState.pendingRequest.schedulerHostname} ({pairingState.pendingRequest.schedulerIp}) ·{' '}
+                            {L('확인 코드', 'SAS Code')}:{' '}
+                            <strong className={`text-sm tracking-widest ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
+                              {pairingState.pendingRequest.sasCode}
+                            </strong>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleApprovePairing(pairingState.pendingRequest!.reqId)}
+                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{L('연결 승인', 'Approve')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeclinePairing(pairingState.pendingRequest!.reqId)}
+                            className={`px-3 py-1.5 font-bold rounded border text-[11px] cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
+                          >
+                            {L('거절', 'Decline')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={networkReceive}
+                          onChange={(e) => handleNetworkReceiveToggle(e.target.checked)}
+                          className="rounded cursor-pointer"
+                        />
+                        <span className={secondaryText}>
+                          {L('원격 전원 및 스케줄 제어 수신 허용', 'Allow remote power & schedule control')}
+                        </span>
+                      </label>
+
+                      {(pairingState?.paired || pairingState?.samePcLinked) && isCppWebView2Runtime() && (
+                        <button
+                          type="button"
+                          onClick={handleDisconnectPairing}
+                          className={`px-2.5 py-1 rounded border text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                            isLight ? 'bg-red-50 border-red-300 hover:bg-red-100 text-red-700' : 'bg-red-600/20 border-red-500/40 hover:bg-red-600/30 text-red-300'
+                          }`}
+                        >
+                          <Unlink className="w-3 h-3" />
+                          <span>{L('연결 해제', 'Disconnect')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Official Creator & Channel Info */}
                   <div className={`sm:col-span-2 p-3 rounded-lg border space-y-2 ${panelBg}`}>
                     <div className={`flex items-center justify-between pb-1.5 border-b ${subtleDivider}`}>
@@ -2267,11 +2918,14 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 </div>
                 <div className={`flex items-center gap-2 ${secondaryText}`}>
                   <span className={`text-[11px] font-mono tabular-nums ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                    TCP 9988 · UDP 9986
+                    TCP 9988/9989 · UDP 9986
                   </span>
                   <button
                     type="button"
-                    onClick={() => setIsWindowMaximized(!isWindowMaximized)}
+                    onClick={() => {
+                      setIsWindowMaximized(prev => !prev);
+                      if (isCppWebView2Runtime()) postCppHostRpc('window_action', { action: 'maximize' });
+                    }}
                     className={`p-1 rounded cursor-pointer ${subtleBtnBg}`}
                     title={L('창 크기 전환', 'Toggle Maximize')}
                   >
@@ -2308,7 +2962,6 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 onClearConsoleLogs={clearRemoteLogs}
                 authToken={schedulerAuthToken}
                 masterKey={masterRecoveryKey}
-                hostControl={effectiveHostControl}
                 licenseInfo={licenseInfo}
                 senderHwid={deviceHwid}
                 onOpenCommercialLicense={onOpenCommercialLicense}
@@ -2326,19 +2979,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                     className={`px-2.5 py-1 rounded text-[11px] font-bold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       !networkReceive
                         ? isLight ? 'bg-rose-50 text-rose-700 border-rose-300' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                        : !hostAuthToken || schedulerAuthToken === hostAuthToken
+                        : secretStatus?.configured
                         ? isLight ? 'bg-emerald-50 text-emerald-700 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                         : isLight ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                     }`}
-                    title={L('관리자 보안 인증 및 비상 복구 키 서랍 열기/닫기', 'Toggle Admin Security & Recovery Drawer')}
+                    title={L('관리자 HMAC 보안 키 설정 및 실시간 검증 서랍 열기/닫기', 'Toggle Admin HMAC Secret & Live Verification Drawer')}
                   >
                     <KeyRound className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {!networkReceive
                         ? L('Host 9988 차단', 'Host 9988 Locked')
-                        : !hostAuthToken || schedulerAuthToken === hostAuthToken
-                        ? L('보안 토큰 일치 (HMAC)', 'HMAC Token OK')
-                        : L('보안 토큰 불일치', 'Token Mismatch')}
+                        : secretStatus?.configured
+                        ? L(`HMAC 키 활성 (#${secretStatus.fingerprint.slice(0, 6)})`, `HMAC Active (#${secretStatus.fingerprint.slice(0, 6)})`)
+                        : L('HMAC 키 확인 중', 'Checking HMAC Key')}
                     </span>
                     {showAdminSecurityDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </button>
@@ -2349,14 +3002,17 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className={`flex items-center gap-1.5 font-bold text-xs ${primaryText}`}>
                           <ShieldCheck className="w-4 h-4 text-blue-500 shrink-0" />
-                          <span>{L('관리자 보안 인증 & 비상 복구 키 (ScheduleCrypto)', 'Admin Security & Recovery Key (ScheduleCrypto)')}</span>
+                          <span>{L('v3.0 HMAC-SHA256 보안 키 관리 (site_secret)', 'v3.0 HMAC-SHA256 Site Secret Management')}</span>
                         </div>
                         <span className={`text-[11px] font-mono ${secondaryText}`}>
                           {!networkReceive
-                            ? L('호스트 TCP 9988 수신 꺼짐', 'Host TCP 9988 listener disabled')
-                            : !hostAuthToken || schedulerAuthToken === hostAuthToken
-                            ? L('호스트 PC(#01)와 인증 토큰이 일치합니다.', 'Auth token matches Host PC (#01).')
-                            : L('호스트 PC 토큰과 다릅니다. 동기화 또는 비상 재설정을 실행하세요.', 'Token differs from Host PC. Pull or reset token.')}
+                            ? L('로컬 TCP 9988 수신 꺼짐', 'Local TCP 9988 listener disabled')
+                            : secretStatus?.configured
+                            ? L(
+                                `OS CSPRNG 키 저장됨 · ${secretStatus.secretLength}B · 지문 ${secretStatus.fingerprint}`,
+                                `CSPRNG Secret Active · ${secretStatus.secretLength}B · FP ${secretStatus.fingerprint}`
+                              )
+                            : L('서버/네이티브 보안 상태를 불러오지 못했습니다.', 'Security status unavailable')}
                         </span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
@@ -2364,80 +3020,123 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                           type="password"
                           value={masterRecoveryKey}
                           onChange={(e) => setMasterRecoveryKey(e.target.value)}
-                          placeholder={L('마스터 복구 키', 'Master Recovery Key')}
+                          placeholder={L('관리자 확인 키 (선택)', 'Operator Confirm Key (Optional)')}
                           className={`md:col-span-3 border px-2.5 py-1.5 rounded font-mono text-xs ${inputFieldBg}`}
                         />
                         <input
-                          type="text"
+                          type="password"
                           value={schedulerAuthToken}
                           onChange={(e) => setSchedulerAuthToken(e.target.value)}
-                          placeholder={L('사내 보안 인증 토큰', 'Network Security Token')}
+                          placeholder={L('새 공용 사이트 시크릿 (8자 이상)', 'New Shared Site Secret (8+ chars)')}
                           className={`md:col-span-4 border px-2.5 py-1.5 rounded font-mono text-xs ${inputFieldBg}`}
                         />
                         <div className="md:col-span-5 flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              const matched = !hostAuthToken || schedulerAuthToken === hostAuthToken;
+                            onClick={async () => {
                               const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-                              if (!networkReceive) {
-                                appendRemoteLog(`[${ts}] [AUTH] Host TCP 9988 receiver disabled -> blocked`);
-                                showInAppToast(L('호스트 PC의 9988 수신 허용 옵션이 꺼져 있습니다.', 'Host PC TCP 9988 receiver is disabled.'));
-                                return;
-                              }
-                              if (matched) {
-                                playSoundEffect('actionSuccess');
-                                appendRemoteLog(`[${ts}] [AUTH] HMAC-SHA256 Token Verified with Host PC (#01) [OK]`);
-                                showInAppToast(L('호스트 PC와 보안 토큰이 정상 일치합니다.', 'Security token verified with Host PC.'));
-                              } else {
+                              try {
+                                if (isCppWebView2Runtime()) {
+                                  const resp = await invokeCppHostRpc<{ id: string; ok: boolean; elapsed_ms?: number; message?: string }>('send_v3_command', {
+                                    target_ip: '127.0.0.1',
+                                    port: 9988,
+                                    action: 'poll',
+                                  });
+                                  if (resp?.ok) {
+                                    playSoundEffect('actionSuccess');
+                                    appendRemoteLog(`[${ts}] [AUTH] 127.0.0.1:9988 v3.0 HMAC Poll ACK (${resp.elapsed_ms ?? 0}ms) [OK]`);
+                                    showInAppToast(L('로컬 에이전트(127.0.0.1:9988) HMAC 서명 핸드셰이크 성공', 'Local TCP 9988 HMAC handshake succeeded.'));
+                                  } else {
+                                    playSoundEffect('warningTick');
+                                    appendRemoteLog(`[${ts}] [AUTH] 127.0.0.1:9988 handshake failed: ${resp?.message || 'No listener'} [WARN]`);
+                                    showInAppToast(resp?.message || L('로컬 TCP 9988 응답이 없습니다.', 'No response from 127.0.0.1:9988.'));
+                                  }
+                                } else {
+                                  const res = await fetch('/api/fleet/poll', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ targets: ['127.0.0.1'] }),
+                                  });
+                                  const data = await res.json();
+                                  const item = data?.results?.[0];
+                                  if (res.ok && item?.ok) {
+                                    playSoundEffect('actionSuccess');
+                                    appendRemoteLog(`[${ts}] [AUTH] 127.0.0.1:9988 v3.0 HMAC Poll ACK [OK]`);
+                                    showInAppToast(L('로컬 에이전트(127.0.0.1:9988) HMAC 서명 핸드셰이크 성공', 'Local TCP 9988 HMAC handshake succeeded.'));
+                                  } else {
+                                    playSoundEffect('warningTick');
+                                    appendRemoteLog(`[${ts}] [AUTH] 127.0.0.1:9988 probe: ${item?.message || data?.message || 'Offline'} [INFO]`);
+                                    showInAppToast(item?.message || L('로컬 TCP 9988 에이전트 미실행 또는 시크릿 불일치', 'Local 9988 agent offline or secret mismatch.'));
+                                  }
+                                }
+                              } catch (err) {
                                 playSoundEffect('warningTick');
-                                appendRemoteLog(`[${ts}] [AUTH] Token mismatch! Scheduler='${schedulerAuthToken || '(empty)'}' vs Host Token [ERR]`);
-                                showInAppToast(L('호스트 PC 보안 토큰과 일치하지 않습니다. 동기화 또는 비상 초기화를 실행하세요.', 'Token mismatch with Host PC.'));
+                                showInAppToast(err instanceof Error ? err.message : String(err));
                               }
                             }}
                             className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold cursor-pointer whitespace-nowrap"
                           >
-                            {L('토큰 검증', 'Verify')}
+                            {L('실시간 핸드셰이크 검증', 'Live HMAC Probe')}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setSchedulerAuthToken(hostAuthToken);
+                            onClick={async () => {
+                              await refreshSecretStatus();
                               const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-                              appendRemoteLog(`[${ts}] [SYNC] Scheduler token synced from Host PC Settings [OK]`);
+                              appendRemoteLog(`[${ts}] [SECURITY] Refreshed backend site_secret status & SHA-256 fingerprint`);
                               playSoundEffect('actionSuccess');
-                              showInAppToast(L('호스트 설정의 보안 토큰을 스케줄러에 동기화했습니다.', 'Synced security token from Host Settings.'));
+                              showInAppToast(L('백엔드 보안 키 지문을 새로고침했습니다.', 'Refreshed backend security fingerprint.'));
                             }}
                             className={`px-2.5 py-1.5 rounded text-[11px] font-bold border cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
                           >
-                            {L('호스트 동기화', 'Pull Host Token')}
+                            {L('상태 새로고침', 'Refresh Status')}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
                               const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-                              if (masterRecoveryKey.trim().length < 8) {
-                                playSoundEffect('warningTick');
-                                appendRemoteLog(`[${ts}] [RESCUE] Recovery key must be at least 8 characters [ERR]`);
-                                showInAppToast(L('마스터 복구 키(8자 이상)를 입력하세요.', 'Enter a recovery key (at least 8 characters).'));
-                                return;
-                              }
                               const nextToken = schedulerAuthToken.trim();
                               if (nextToken.length < 8) {
                                 playSoundEffect('warningTick');
-                                appendRemoteLog(`[${ts}] [RESCUE] New site token must be at least 8 characters [ERR]`);
-                                showInAppToast(L('재설정할 보안 토큰(8자 이상)을 먼저 입력하세요.', 'Enter a new site security token (at least 8 characters).'));
+                                showInAppToast(L('새 보안 키는 최소 8자 이상이어야 합니다.', 'Site secret must be at least 8 characters.'));
                                 return;
                               }
-                              setHostAuthToken(nextToken);
-                              setSchedulerAuthToken(nextToken);
-                              appendRemoteLog(`[${ts}] [RESCUE] Emergency Token Reset applied to Host PC [OK]`);
-                              playSoundEffect('actionSuccess');
-                              showInAppToast(L('복구 키 확인 완료: 호스트 PC 보안 토큰이 재설정되었습니다.', 'Emergency token reset applied to Host PC.'));
+                              try {
+                                if (isCppWebView2Runtime()) {
+                                  const resp = await invokeCppHostRpc<{ id: string; ok: boolean; fingerprint?: string; message?: string }>('set_site_secret', {
+                                    site_secret: nextToken,
+                                  });
+                                  if (!resp?.ok) throw new Error(resp?.message || 'Failed to update site secret');
+                                  await refreshSecretStatus();
+                                } else {
+                                  const res = await fetch('/api/fleet/security', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      siteSecret: nextToken,
+                                      masterKey: masterRecoveryKey.trim() || undefined,
+                                    }),
+                                  });
+                                  const data = await res.json();
+                                  if (!res.ok || !data.ok) throw new Error(data.message || 'Security update failed');
+                                  setSecretStatus({
+                                    configured: Boolean(data.configured),
+                                    secretLength: Number(data.secretLength || nextToken.length),
+                                    fingerprint: String(data.fingerprint || ''),
+                                  });
+                                }
+                                setHostAuthToken(nextToken);
+                                appendRemoteLog(`[${ts}] [SECURITY] v3.0 site_secret updated and persisted [OK]`);
+                                playSoundEffect('actionSuccess');
+                                showInAppToast(L('새 HMAC-SHA256 보안 키가 저장되었습니다.', 'New HMAC-SHA256 site secret saved.'));
+                              } catch (err) {
+                                playSoundEffect('warningTick');
+                                showInAppToast(err instanceof Error ? err.message : String(err));
+                              }
                             }}
                             className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[11px] font-bold cursor-pointer whitespace-nowrap"
                           >
-                            {L('비상 토큰 재설정', 'Emergency Reset')}
+                            {L('보안 키 저장/적용', 'Apply Secret')}
                           </button>
                         </div>
                       </div>
@@ -2494,7 +3193,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <div className={`flex items-center gap-1 ${secondaryText}`}>
                 <button
                   type="button"
-                  onClick={() => setIsWindowMaximized(!isWindowMaximized)}
+                  onClick={() => {
+                    setIsWindowMaximized(prev => !prev);
+                    if (isCppWebView2Runtime()) postCppHostRpc('window_action', { action: 'maximize' });
+                  }}
                   className={`p-1 rounded cursor-pointer ${subtleBtnBg}`}
                   title={L('최대화', 'Maximize')}
                 >
@@ -2520,22 +3222,22 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             )}
 
             <div className="p-4 space-y-3.5 text-xs">
-              <div className={`border p-3 rounded space-y-1 ${isLight ? 'bg-emerald-50 border-emerald-300' : 'bg-emerald-950/30 border-emerald-500/40'}`}>
-                <div className={`font-bold flex items-center gap-1.5 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>{L('ScheduleCrypto HMAC-SHA256 무결성 검증 완료', 'ScheduleCrypto HMAC-SHA256 Verified')}</span>
+              <div className={`border p-3 rounded space-y-1 ${isLight ? 'bg-blue-50 border-blue-200' : 'bg-blue-950/30 border-blue-500/30'}`}>
+                <div className={`font-bold flex items-center gap-1.5 ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
+                  <HardDrive className="w-4 h-4" />
+                  <span>{L('표준 전원 스케줄 일괄 등록기', 'Standard Power Schedule Preset Injector')}</span>
                 </div>
                 <div className={`text-[11px] ${secondaryText}`}>
                   {L(
-                    '본 실행 파일에는 관리자 인증 서명과 함께 사내 표준 전원 스케줄이 암호화 봉투 형태로 임베딩되어 있습니다.',
-                    'This portable executable carries standard corporate power schedules sealed with an admin HMAC-SHA256 signature.'
+                    '아래 표준 3종 스케줄을 중복 없이 로컬 스케줄 저장소 및 실행 중인 제어 엔진에 등록·동기화합니다.',
+                    'Registers and syncs the 3 standard power schedules below without duplicates into your local rule store and active scheduler.'
                   )}
                 </div>
               </div>
 
-              {/* Embedded Schedule Preview */}
+              {/* Preset Schedule Preview */}
               <div className={`border p-3 rounded space-y-2 ${panelBg}`}>
-                <div className={`font-bold ${primaryText}`}>{L('주입 대상 스케줄 규칙 (미리보기)', 'Embedded Schedule Rules Preview')}</div>
+                <div className={`font-bold ${primaryText}`}>{L('주입 대상 스케줄 규칙 (미리보기)', 'Standard Schedule Rules Preview')}</div>
                 <div className={`border p-2.5 rounded text-[11px] font-mono tabular-nums space-y-1 ${cardBg} ${primaryText}`}>
                   <div>{L('1. 정시 퇴근 자동 종료 (18:30 월~금)', '1. Office EOD Shutdown (18:30 Mon-Fri)')}</div>
                   <div>{L('2. 야간 심야 자동 종료 (23:30 매일)', '2. Midnight Auto Shutdown (23:30 Daily)')}</div>
@@ -2543,11 +3245,13 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 </div>
               </div>
 
-              {/* Target Location Detection */}
+              {/* Target Location */}
               <div className={`border p-3 rounded space-y-1 text-[11px] ${panelBg}`}>
-                <div className={`font-bold ${primaryText}`}>{L('자동 탐지된 대상 경로', 'Auto-Detected Target Config Path')}</div>
+                <div className={`font-bold ${primaryText}`}>{L('저장 위치', 'Target Rule Storage')}</div>
                 <div className={`font-mono break-all ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
-                  %APPDATA%\PowerController\power_scheduler_rules.json
+                  {isCppWebView2Runtime()
+                    ? '%LOCALAPPDATA%\\PowerController\\power_scheduler_rules.json'
+                    : L('브라우저 로컬 스토리지 (power_desktop_schedule_rules)', 'Browser localStorage (power_desktop_schedule_rules)')}
                 </div>
               </div>
 
@@ -2560,22 +3264,27 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                     { id: 'shared-2', name: L('야간 심야 자동 종료 (공유)', 'Midnight Auto Shutdown (Shared)'), mode: 'shutdown', time: '23:30', days: [L('매일', 'Daily')], enabled: true, forceClose: true },
                     { id: 'shared-3', name: L('월요일 아침 정기 리부팅 (공유)', 'Monday Reboot (Shared)'), mode: 'restart', time: '08:30', days: [L('월', 'Mon')], enabled: true, forceClose: true },
                   ];
-                  setRules(prev => {
-                    const existingIds = new Set(prev.map(r => r.id));
-                    const fresh = injectedRules.filter(r => !existingIds.has(r.id));
-                    return fresh.length > 0 ? [...prev, ...fresh] : prev;
-                  });
+                  const existingIds = new Set(rules.map(r => r.id));
+                  const fresh = injectedRules.filter(r => !existingIds.has(r.id));
+                  if (fresh.length === 0) {
+                    playSoundEffect('buttonClick');
+                    showInAppToast(L('표준 스케줄 3건이 이미 등록되어 있습니다.', 'All 3 standard schedule rules are already registered.'));
+                    return;
+                  }
+                  const merged = [...rules, ...fresh];
+                  setRules(merged);
+                  persistScheduleRules(merged);
                   const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
                   setLogs(prev => [
-                    `[${ts}] [ApplySharedSchedules] ${L('표준 공유 스케줄 3건 주입 완료', 'Injected 3 shared schedule rules')}`,
+                    `[${ts}] [ApplySharedSchedules] ${L(`표준 공유 스케줄 ${fresh.length}건 등록 및 동기화 완료`, `Added & synced ${fresh.length} shared schedule rule(s)`)}`,
                     ...prev.slice(0, 49),
                   ]);
-                  setLabDevices(prev => prev.map(d => d.isSelf ? { ...d, rulesCount: d.rulesCount + 3, lastAck: 'Injected +3' } : d));
+                  setLabDevices(prev => prev.map(d => (d.isSelf ? { ...d, rulesCount: merged.length, lastAck: `Rules: ${merged.length}` } : d)));
                   playSoundEffect('actionSuccess');
                   showInAppToast(
                     L(
-                      '스케줄이 안전하게 주입 및 동기화되었습니다. (무결성 100% 검증)',
-                      'Schedules injected & synced safely (100% Integrity Verified).'
+                      `표준 스케줄 ${fresh.length}건이 등록 및 동기화되었습니다.`,
+                      `${fresh.length} standard schedule rule(s) registered & synced.`
                     )
                   );
                 }}
@@ -2622,7 +3331,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsWindowMaximized(!isWindowMaximized)}
+                  onClick={() => {
+                    setIsWindowMaximized(prev => !prev);
+                    if (isCppWebView2Runtime()) postCppHostRpc('window_action', { action: 'maximize' });
+                  }}
                   className={`p-1 rounded cursor-pointer ${subtleBtnBg}`}
                   title={L('최대화', 'Maximize')}
                 >
@@ -2662,12 +3374,12 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   <div className={`text-[11px] font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
                     {L('온라인', 'Online')}: {labDevices.filter(d => d.status === 'online').length} / {labDevices.length}
                   </div>
-                  <div className={`text-[10.5px] ${!networkReceive ? 'text-rose-500' : !hostAuthToken || schedulerAuthToken === hostAuthToken ? 'text-emerald-500' : 'text-amber-500'}`}>
+                  <div className={`text-[10.5px] ${!networkReceive ? 'text-rose-500' : secretStatus?.configured ? 'text-emerald-500' : 'text-amber-500'}`}>
                     {!networkReceive
                       ? L('Host 9988 차단', 'Host 9988 Locked')
-                      : !hostAuthToken || schedulerAuthToken === hostAuthToken
-                      ? 'Token: HMAC OK'
-                      : L('Token 불일치', 'Token Mismatch')}
+                      : secretStatus?.configured
+                      ? `HMAC: #${secretStatus.fingerprint.slice(0, 6)}`
+                      : L('HMAC 키 확인 중', 'Checking Key')}
                   </div>
                 </div>
               </div>
@@ -2805,7 +3517,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                           succeeded?: number;
                           results?: { ip: string; ok: boolean; message?: string }[];
                         }>('dispatch_fleet_batch', {
-                          targets_csv: `${pc.ip}:9988`,
+                          targets_csv: `${pc.ip}:${pc.port || 9988}`,
                           cmd: actionKey === 'restart' ? 'reboot' : actionKey,
                           kind: 'power',
                           rule_name: enTag,
@@ -3124,15 +3836,15 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <div className={`${panelBg} p-3 rounded space-y-2 border`}>
                 <span className={`font-bold block ${primaryText}`}>{L('1. 부팅 및 트레이 동작', '1. Boot & System Tray Behavior')}</span>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={autoStart} onChange={e => setAutoStart(e.target.checked)} />
+                  <input type="checkbox" checked={autoStart} onChange={e => handleAutoStartChange(e.target.checked)} />
                   <span>{L('Windows 시작 시 자동 실행 (레지스트리 Run 키)', 'Run automatically at Windows startup (Registry)')}</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={bootToTray} onChange={e => setBootToTray(e.target.checked)} />
+                  <input type="checkbox" checked={bootToTray} onChange={e => handleBootToTrayChange(e.target.checked)} />
                   <span>{L('부팅 시 화면 표시 없이 트레이로 바로 숨기기', 'Start silently minimized to system tray on boot')}</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={minimizeToTray} onChange={e => setMinimizeToTray(e.target.checked)} />
+                  <input type="checkbox" checked={minimizeToTray} onChange={e => handleMinimizeToTrayChange(e.target.checked)} />
                   <span>{L('최소화 버튼 클릭 시 작업표시줄 대신 트레이로 숨김', 'Hide to system tray instead of taskbar when minimized')}</span>
                 </label>
               </div>
@@ -3140,7 +3852,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <div className={`${panelBg} p-3 rounded space-y-2 border`}>
                 <span className={`font-bold block ${primaryText}`}>{L('2. 강제 닫기 플래그 (/f)', '2. Force Close Flag (/f)')}</span>
                 <label className={`flex items-center gap-2 cursor-pointer font-bold ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
-                  <input type="checkbox" checked={forceClose} onChange={e => setForceClose(e.target.checked)} />
+                  <input type="checkbox" checked={forceClose} onChange={e => handleForceCloseChange(e.target.checked)} />
                   <span>{L('전원 명령 시 저장되지 않은 프로그램 강제 종료 (/f) 기본 활성화', 'Force terminate unsaved applications (/f) by default')}</span>
                 </label>
                 <div className={`text-[11px] ${secondaryText}`}>
@@ -3152,18 +3864,29 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               </div>
 
               <div className={`${panelBg} p-3 rounded space-y-2 border`}>
-                <span className={`font-bold block ${primaryText}`}>{L('3. 네트워크 원격 보안', '3. Network Remote Security')}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`font-bold ${primaryText}`}>{L('3. 네트워크 원격 보안', '3. Network Remote Security')}</span>
+                  {secretStatus?.configured && (
+                    <span className={`text-[10.5px] font-mono ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                      FP #{secretStatus.fingerprint.slice(0, 6)} ({secretStatus.secretLength}B)
+                    </span>
+                  )}
+                </div>
                 <label className={`flex items-center gap-2 cursor-pointer font-bold ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
-                  <input type="checkbox" checked={networkReceive} onChange={e => setNetworkReceive(e.target.checked)} />
+                  <input type="checkbox" checked={networkReceive} onChange={e => handleNetworkReceiveToggle(e.target.checked)} />
                   <span>{L('TCP 9988 포트 원격 스케줄 수신 활성화', 'Enable TCP 9988 remote command listener')}</span>
                 </label>
                 <div className="flex items-center gap-2 pt-1">
-                  <span className={secondaryText}>{L('네트워크 보안 토큰:', 'Security Auth Token:')}</span>
+                  <span className={secondaryText}>{L('사이트 시크릿 변경:', 'Update Site Secret:')}</span>
                   <input
-                    type="text"
-                    value={hostAuthToken}
-                    onChange={(e) => setHostAuthToken(e.target.value)}
-                    placeholder={L('비워두면 토큰 없이 수신', 'Empty = Open Access')}
+                    type="password"
+                    value={settingsSecretDraft}
+                    onChange={(e) => setSettingsSecretDraft(e.target.value)}
+                    placeholder={
+                      secretStatus?.configured
+                        ? L('변경 시 새 8자+ 키 입력 (비워두면 유지)', 'Enter 8+ chars to rotate (leave blank to keep)')
+                        : L('공용 HMAC 사이트 시크릿 (8자+)', 'Shared HMAC Site Secret (8+ chars)')
+                    }
                     className={`border px-2 py-1 rounded font-mono flex-1 text-xs ${inputFieldBg}`}
                   />
                 </div>
@@ -3514,7 +4237,38 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             <div className={`border-t px-3.5 py-2.5 flex items-center justify-end gap-2 ${panelBg}`}>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  const candidate = settingsSecretDraft.trim();
+                  if (candidate.length > 0) {
+                    if (candidate.length < 8) {
+                      playSoundEffect('warningTick');
+                      showInAppToast(L('Site Secret은 최소 8자 이상이어야 합니다.', 'Site secret must be at least 8 characters.'));
+                      return;
+                    }
+                    try {
+                      if (isCppWebView2Runtime()) {
+                        const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('set_site_secret', {
+                          site_secret: candidate,
+                        });
+                        if (!resp?.ok) throw new Error(resp?.message || 'Failed to save site secret');
+                      } else {
+                        const res = await fetch('/api/fleet/security', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ siteSecret: candidate }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok || !data.ok) throw new Error(data.message || 'Failed to save site secret');
+                      }
+                      setHostAuthToken(candidate);
+                      setSettingsSecretDraft('');
+                      await refreshSecretStatus();
+                    } catch (err) {
+                      playSoundEffect('warningTick');
+                      showInAppToast(err instanceof Error ? err.message : String(err));
+                      return;
+                    }
+                  }
                   setShowSettingsModal(false);
                   showInAppToast(L('환경설정이 안전하게 저장되었습니다.', 'Preferences saved safely.'));
                 }}
@@ -3542,7 +4296,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <Lock className="w-7 h-7" />
             </div>
             <div className="text-3xl font-mono tabular-nums font-bold text-slate-100">
-              {new Date().toLocaleTimeString()}
+              {lockClockText}
             </div>
             <div className="px-3 py-1 bg-amber-500/20 border border-amber-500/40 rounded text-amber-300 text-xs font-bold">
               {L('데스크톱 세션 잠김 (Idle Auto-Lock)', 'Desktop Session Locked (Idle Auto-Lock)')}

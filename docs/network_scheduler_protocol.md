@@ -16,29 +16,32 @@
 
 | 컴포넌트 | 역할 (Role) | 바인딩/송신 포트 | 설명 |
 | :--- | :--- | :--- | :--- |
-| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon) | `EnvelopeV3` 복호화·서명·리플레이 검증 후 12대 네이티브 DLL 연동 실행, 30초 자동 닫힘 규칙 모달, `%LOCALAPPDATA%\PowerController\` 데이터 및 CSPRNG `site_secret.dat` 격리 저장 |
-| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Staggered WOL) | 최대 24스레드 병렬 배치 디스패처(`dispatchBatchV3`), `PCR3` 좌석 수(5/50/무제한) 사전 강제, LAN IPv4 SSRF 가드(`isAllowedLanIpv4`), TCP 실패 시 UDP `9985` 자동 폴백, 100~1000ms 순차 WOL |
-| **WebView2 Hybrid & Express Bridge** (`cppWebViewBridge.ts` · `Win32WebView2Host` · `server.ts`) | UI ↔ C++20 / Node API 양방향 브리지 | `window.chrome.webview.postMessage` / `/api/fleet/*` · `/api/license/*` | React UI와 네이티브/서버 엔진 간 라이선스 검증·발급, ReplayGuard 검증, 실제 원격 폴링/배치/WOL, CSPRNG 시크릿 동기화 수행 |
+| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**TCP `9989`** (Outbound Persistent Session)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon, Multi-NIC) | 동일 PC(`shared_local_secret.dat`) 자동 연동 또는 P-256 ECDH+SAS 승인 페어링 후 TCP `9989` 상시 양방향 세션을 유지하며, `EnvelopeV3` 검증 후 12대 네이티브 DLL 실행·원격 타이머/규칙 실시간 동기화 수행 |
+| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s & Pairing Listener)<br>**TCP `9989`** (Inbound `0.0.0.0` Persistent Session Hub)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Multi-NIC Staggered WOL) | 24스레드 병렬 디스패처(`dispatchBatchV3`), `PCR3` 좌석 쿼터, LAN 자동 탐지(`lan_discover`) 및 P-256 ECDH 페어링 허브, 오프라인 대기 명령 큐(`pending_queue_v3.json`) 자동 전달, 실시간 규칙 조회/동기화 및 원격 타이머 제어 |
+| **WebView2 Hybrid & Express Bridge** (`cppWebViewBridge.ts` · `Win32WebView2Host` · `server.ts`) | UI ↔ C++20 / Node API & WebSocket 브리지 | `window.chrome.webview.postMessage` + `postEventToWebView` / `/api/fleet/*` · `/ws/fleet` | React UI와 네이티브/서버 엔진 간 실시간 푸시(`subscribeCppHostEvents` · RFC 6455 `/ws/fleet`), 라이선스·페어링·대기 큐·원격 규칙/타이머 동기화 수행 |
 
 ### 1.1 통신 채널 우선순위 및 시퀀스 다이어그램
 
 ```text
 [PowerNetworkScheduler.exe (Admin PC)]              [PowerController.exe (Target PC)]
        |                                                    |
-       | <--- UDP 9986 (Every 2.0s: Signed EnvelopeV3) ---- |  1) 2.0s 서명/암호화 비콘 송출
-       |      (payload: type=beacon, hwid, tier, port)      |     (방화벽 SPI 상태 유지)
+       | ==== Auto-Link / Pairing Phase ==================  |
+       |   (Same PC) %LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat 자동 공유
+       |   (Remote)  UDP 9986 / TCP 9988 pairing_op=lan_discover ---> 에이전트 응답
+       |   ---- pairing_op=pair_request (P-256 pubkey, SAS) ---------> 사용자 설정창 승인/거절
+       |   <--- pairing_op=pair_confirm (client_pubkey, proof_hmac) -- ECDH 래핑키로 site_secret 복호화
        |                                                    |
-       | ==== Primary Path: Direct TCP 9988 ==============  |
-       | ---- TCP Connect (timeout 1.5s / IO 2.5s) -------> |  2) EnvelopeV3 수신 (최대 65,536B)
-       | ---- EnvelopeV3 UTF-8 JSON ----------------------> |     ReplayGuard 검증 & 언실
-       | <--- Signed EnvelopeV3 ACK JSON ------------------ |     응답 ACK도 v3.0 봉투로 서명
+       | ==== Primary Real-Time Path: TCP 9989 Session ===  |
+       | <--- Persistent TCP 9989 Connect & session_auth -- |  1) 페어링 완료/기동 시 상시 세션 체결
+       | <--- EnvelopeV3 Push (timer_state, rules_list) --- |  2) 실시간 타이머·규칙 변화 즉시 푸시
+       | ---- EnvelopeV3 Push (timer_control, rules_sync)-> |  3) 일시정지·재개·취소·규칙 반영
+       | ---- Flush Offline Pending Queue (on connect) ---> |  4) 부팅/재연결 시 대기 명령 자동 전달
        |                                                    |
-       | ==== Fallback Path: UDP 9985 Firewall Bypass ====  |  (TCP 연결 자체 실패 시에만)
-       | ---- EnvelopeV3 UDP Unicast (ip:9985) -----------> |  3) isLocalTargetMatch(target_ip)
-       | ---- EnvelopeV3 UDP Broadcast (255.255.255.255) -> |     ("auto": 호스트 인터페이스 IPv4 동적 매칭)
+       | <--- UDP 9986 (Every 2.0s: Multi-NIC Signed Beacon)|  5) 다중 NIC 브로드캐스트 + 큐 자동 전달 트리거
        |                                                    |
-       | ==== Wake-on-LAN Path: UDP 9 & UDP 7 ============  |
-       | ---- 102-byte Magic Packet (0xFF*6 + MAC*16) ----> |  4) NIC 하드웨어 기상 (Seat Quota 검증)
+       | ==== Direct RPC / Fallback Paths ================  |
+       | ---- TCP 9988 Direct EnvelopeV3 (per-request) ---> |  6) 즉시 배치/규칙 질의 (실패 시 UDP 9985 폴백)
+       | ---- Wake-on-LAN (UDP 9 & 7 Multi-NIC 102B) -----> |  7) 다중 어댑터 브로드캐스트 순차 기상
 ```
 
 ---
@@ -74,7 +77,25 @@
 ### 2.4 Channel D — UDP `9` / `7` (Wake-on-LAN)
 * **매직 패킷 포맷**: `0xFF × 6` + 6바이트 MAC 주소 × 16회 = **정확히 102바이트**.
 * **유효성 검증**: `inet_pton(AF_INET, broadcast_ip, ...)` 반환값이 `1`이 아니면 즉시 `false`를 반환하여 잘못된 브로드캐스트 주소를 거부합니다.
-* **순차 기상(Staggered WOL)**: `dispatch_wol_batch` 호출 시 먼저 `LicenseEngine::enforceSeatQuota(macs.size())`를 통과해야 하며, PC 간 `100ms ~ 1000ms` (기본 `200ms`) 간격으로 송출합니다.
+* **순차 기상(Staggered WOL) & 다중 NIC 전파**: `dispatch_wol_batch` 호출 시 `LicenseEngine::enforceSeatQuota(macs.size())` 검증 후 `100ms ~ 1000ms` 간격으로 `enumerateSubnetBroadcasts()` 전체 서브넷 브로드캐스트 주소로 송출합니다.
+
+### 2.5 Channel E — TCP `9989` (상시 양방향 실시간 세션)
+* **연결 수명주기**: `PowerController.exe`가 `startSessionClient()`로 `PowerNetworkScheduler.exe`(`startSessionServer(9989)`)에 장수명 TCP 소켓을 연결하고, 동일 PC 연동 또는 페어링이 완료되어 있는 동안 연결을 유지·자동 재접속(`3~15s` 백오프)합니다.
+* **와이어 프레이밍 (NDJSON `EnvelopeV3`)**: 개행(`\n`)으로 구분된 JSON 라인 프레임(`max 65,536B`)을 송수신하며, 모든 프레임은 `EnvelopeV3`로 서명·암호화되어 `ReplayGuard` 검증을 거칩니다.
+* **세션 핸드셰이크 및 이벤트**:
+  1. 클라이언트 연결 직후 `{"type":"session_auth","hwid":...,"hostname":...,"tcp_port":9988}` 송신 → 스케줄러 `session_auth_ack` 회신 및 오프라인 대기 명령 큐 자동 플러시(`flushPendingQueueForHost`).
+  2. 양방향 비동기 프레임: `timer_state`, `rules_list`, `timer_control`, `rules_sync`, `ping`/`pong`.
+
+### 2.6 Channel F — 동일 PC 자동 연동 · LAN 자동 탐지 & P-256 ECDH SAS 페어링
+* **동일 PC 자동 연동(`resolveSamePcSiteSecret`)**:
+  * 두 앱이 같은 Windows PC에서 실행될 때 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat` 앵커를 통해 CSPRNG `site_secret` 및 스케줄러 루프백 엔드포인트를 자동 공유하여 별도 키 입력 없이 즉시 연결(`same_pc_linked: true`)됩니다.
+* **원격 LAN 자동 탐지 및 P-256 ECDH + 4자리 SAS 페어링 (`pairing_op`)**:
+  * `NetV3Transport`는 페어링 미완료 상태의 평문 요청 중 **오직 화이트리스트 `pairing_op`**(`lan_discover`, `pair_request`, `pair_confirm`, `pair_status`)만 허용하며, `cipher_payload`나 일반 제어 필드(`cmd`)가 포함된 비봉인 패킷은 즉시 차단합니다.
+  * **절차**:
+    1. 스케줄러가 UDP `9986`/TCP `9988`로 `pairing_op="lan_discover"` 탐색 → 실행 중인 `PowerController` 응답(`hwid`, `hostname`, `mac`, `paired`, `same_pc_linked`).
+    2. 스케줄러가 임시 NIST P-256 공개키(`pubkey_hex`)와 `pair_request` 전송 → 클라이언트도 임시 P-256 키쌍 생성 및 `client_pubkey_hex` 응답. 양측은 동일 결정론적 **4자리 SAS 확인 코드**(`computePairingSasCode`)를 도출.
+    3. 일반 사용자가 `PowerController` 설정 탭의 연결 승인 카드에서 4자리 SAS를 대조 후 **[승인]** 클릭(`approve_pairing`) → ECDH 공유 비밀키(`computeEcdhP256SharedSecretHex`, 곡선 유효성·무한원점 검증 포함)로부터 파생된 래핑 키(`derivePairingWrapKey`)로 암호화된 `site_secret`과 `proof_hmac`을 수신·저장 후 `pair_confirm` 완료.
+    4. **[연결 해제]**(`disconnect_pairing`) 호출 시 클라이언트는 로컬 `site_secret`을 새 CSPRNG 값으로 즉시 회전(`rotateSiteSecret`)시켜 기존 스케줄러 신뢰를 폐기합니다.
 
 ---
 
@@ -148,7 +169,7 @@
   "grace_sec": 30
 }
 ```
-* 지원 `type`: `"command"` / `"power"` (즉시 실행), `"rule_alert"` (30초 자동 닫힘 알림창), `"add_rules"` / `"profile"` (규칙 동기화), `"clear_rules"` / `"clear"` (규칙 초기화), `"cancel_power"` (예약 취소), `"query_status"` / `"poll"` (상태 폴링).
+* 지원 `type`: `"command"` / `"power"` (즉시 실행), `"rule_alert"` (30초 자동 닫힘 알림창), `"add_rules"` / `"profile"` (규칙 동기화), `"rules_query"` (클라이언트 규칙 목록 조회), `"rules_sync"` (`op`: `replace`/`upsert`/`toggle`/`delete`), `"timer_control"` (`action`: `pause`/`resume`/`cancel`/`start`), `"clear_rules"` / `"clear"` (규칙 초기화), `"cancel_power"` (예약 취소), `"query_status"` / `"poll"` (상태 폴링).
 * 지원 `cmd`: `"shutdown"`, `"reboot"` / `"restart"`, `"sleep"`, `"screenoff"`, `"lock"`, `"logout"`, `"alarm"`.
 
 #### B. `PowerController.exe` → `PowerNetworkScheduler.exe` 상태 / ACK 응답
@@ -162,6 +183,7 @@
   "max_seats": 50,
   "receiver_enabled": true,
   "timer_running": false,
+  "timer_paused": false,
   "remaining_seconds": 0,
   "active_mode": "shutdown",
   "rules_count": 2,
@@ -171,24 +193,29 @@
 }
 ```
 
-### 4.2 WebView2 양방향 JSON-RPC 메서드 (`window.chrome.webview.postMessage`)
+#### C. 오프라인 대기 명령 큐 (`pending_queue_v3.json` · `fleet_pending_queue_v3.json`)
+* 전원 배치(`dispatch_fleet_batch` / `/api/fleet/dispatch`), 원격 규칙 동기화(`sync_device_rules` / `/api/fleet/rules/sync`), 타이머 제어(`control_device_timer` / `/api/fleet/timer-control`) 요청 시 대상 PC가 오프라인이면 TTL(`3600s` 또는 `1800s`) 기반 대기 큐에 영속 저장됩니다.
+* 대상 PC가 TCP `9989` 세션 재연결 또는 UDP `9986` 비콘으로 온라인 복귀 시 `flushPendingQueueForHost()`가 자동 실행되어 누락 명령을 즉시 재전달합니다.
 
-| 메서드 (`method`) | 요청 파라미터 | 응답 주요 필드 (`ok: true`) |
-| :--- | :--- | :--- |
-| `get_host_info` | 없음 | `proto_ver`, `role`, `tcp_port`, `udp_beacon_port`, `udp_bypass_port`, `native_dll_count`, `blocked_replays`, `blocked_invalid_hmac` |
-| `get_license_state` | 없음 | `hwid`, `tier`, `max_seats`, `expiry`, `valid`, `license_key`, `status` |
-| `activate_license` | `license_key` | 검증 후 `.lic` 파일 영구 저장 및 최신 `tier`/`max_seats` 반환 |
-| `reset_to_trial` | 없음 | `.lic` 파일 초기화 후 `tier: "TRIAL"`, `max_seats: 5` 복귀 |
-| `set_site_secret` | `site_secret` | 런타임 HMAC 공유 비밀키 실시간 교체 |
-| `execute_local_power` | `action`, `grace_sec`, `force` | `NativeHardwareSuite`를 통한 즉시 로컬 전원 제어 |
-| `cancel_local_power` | 없음 | 예약 전원 작업 취소 |
-| `send_v3_command` | `target_ip`, `port`, `action`, `kind`, `rule_name` | 단일 PC에 TCP 9988 `EnvelopeV3` 송신(실패 시 UDP 9985 폴백) |
-| `simulate_replay_test` | `scenario` (`replay` \| `downgrade_v2` \| `bad_hmac`) | C++ `ReplayGuard`에서 공격 패킷 실제 검증 후 차단 사유 및 누적 카운터 반환 |
-| `get_fleet_roster` | 없음 (`Scheduler`) | `fleet_roster_v3.json` 기반 등록/탐지 PC 배열 `hosts` 반환 |
-| `upsert_fleet_host` | `ip`, `port`, `mac`, `hostname` (`Scheduler`) | 로스터 추가/수정 및 파일 저장 |
-| `dispatch_fleet_batch` | `targets_csv`, `cmd`, `kind`, `rule_name` (`Scheduler`) | 라이선스 쿼터 검증 후 24스레드 병렬 `EnvelopeV3` 송출 |
-| `dispatch_wol_batch` | `macs_csv`, `step_ms` (`Scheduler`) | 라이선스 쿼터 검증 후 `step_ms` 간격 순차 102B WOL 송출 |
-| `query_host_status` / `sync_rules` / `clear_rules` / `set_receiver_enabled` | 역할별 (`ClientAgent`) | 에이전트 로컬 상태/규칙/TCP 수신 잠금 조회 및 변경 |
+### 4.2 WebView2 양방향 JSON-RPC & `/ws/fleet` WebSocket 규약
+
+| 메서드 (`method`) | 역할 | 요청 파라미터 | 응답 / 푸시 주요 필드 (`ok: true`) |
+| :--- | :--- | :--- | :--- |
+| `get_host_info` | 공용 | 없음 | `proto_ver`, `role`, `tcp_port`, `session_port`, `udp_beacon_port`, `udp_bypass_port`, `native_dll_count`, `blocked_replays`, `blocked_invalid_hmac` |
+| `get_license_state` / `activate_license` / `reset_to_trial` | 공용 | `license_key` (활성화 시) | `hwid`, `tier`, `max_seats`, `expiry`, `valid`, `license_key`, `status` |
+| `set_site_secret` / `get_site_secret_status` | 공용 | `site_secret` (변경 시) | `configured`, `secret_length`, SHA-256 `fingerprint` (평문 미노출) |
+| `execute_local_power` / `cancel_local_power` | ClientAgent | `action`, `grace_sec`, `force` | `NativeHardwareSuite` 즉시 제어 또는 취소 |
+| `get_pairing_state` / `approve_pairing` / `decline_pairing` / `disconnect_pairing` | ClientAgent | `req_id` (승인/거절 시) | `paired`, `same_pc_linked`, `session_connected`, `pending_request`, 4자리 `sas_code`, 연결 해제 시 시크릿 회전 |
+| `sync_timer_state` / `query_host_status` / `sync_rules` / `clear_rules` / `set_receiver_enabled` | ClientAgent | 타이머·규칙·수신 잠금 상태 | TCP `9989` 세션·UDP `9986` 비콘 텔레메트리 동기화 및 원격 상태 반영 |
+| `discover_lan_agents` / `send_pair_request` / `get_pairing_requests` | Scheduler | `timeout_ms` / `target_ip`, `port` | 발견 에이전트 목록(`agents`), P-256 `sas_code`, 페어링 세션 상태(`sessions`) |
+| `query_device_rules` / `sync_device_rules` / `control_device_timer` | Scheduler | `ip`, `rules`, `op` / `ips_csv`, `action` | 클라이언트 규칙 조회/편집 반영, 오프라인 시 자동 대기 큐 등록(`queued: true`) |
+| `get_pending_queue` / `cancel_pending_command` | Scheduler | `queue_id` (취소 시) | 오프라인 대기 큐 항목(`items`) 조회 및 취소 |
+| `get_fleet_roster` / `upsert_fleet_host` / `dispatch_fleet_batch` / `dispatch_wol_batch` | Scheduler | 대상 IP/MAC/배치 옵션 | `hosts`, 쿼터 검증 후 24스레드 병렬 배치 및 다중 NIC 순차 WOL |
+| `send_v3_command` / `simulate_replay_test` | 공용/검증 | `target_ip`, `action` / `scenario` | 단일 v3.0 명령 송신 및 `ReplayGuard` 방어 실증 |
+
+* **실시간 푸시 채널**:
+  * 네이티브 WebView2 호스트: `Win32WebView2Host::postEventToWebView()` → JS `subscribeCppHostEvents()` (`pairing_state`, `pairing_request`, `pairing_update`, `timer_control`, `rules_synced`, `pending_queue_update`, `fleet_update`, `device_rules`).
+  * Express 웹 서버: **`GET /ws/fleet` RFC 6455 WebSocket 업그레이드** (Origin/Host CSWSH 검증 적용) → 동일 실시간 이벤트 브로드캐스트.
 
 ---
 
@@ -222,7 +249,7 @@ if (!verified.ok) {
 ```
 
 ### 5.2 호환성 검증 체크리스트 (Compliance Test Checklist)
-외부 에이전트 또는 C++20/TypeScript 구현 변경 시 반드시 아래 8가지 게이트(`cpp/tests/cpp_v3_test.cpp`)를 모두 통과해야 합니다:
+외부 에이전트 또는 C++20/TypeScript 구현 변경 시 반드시 아래 9가지 게이트(`cpp/tests/cpp_v3_test.cpp`)를 모두 통과해야 합니다:
 
 1. **암호 벡터 일치**: NIST SHA-256(`"abc"`), RFC 4231 HMAC-SHA256(`"Jefe"`), `[16B Salt][32B HMAC][Ciphertext]` 봉투 암복호화 및 C++ ↔ TypeScript 크로스 검증 통과.
 2. **v2.9.x 다운그레이드 거부**: `proto_ver != "3.0"` 패킷 수신 시 `UnsupportedProtocolVersion`으로 즉시 거부.
@@ -231,4 +258,5 @@ if (!verified.ok) {
 5. **실시간 TCP `9988` 양방향 v3.0 ACK**: 요청과 응답 모두 `EnvelopeV3`로 서명·검증.
 6. **UDP `9985` 다중 호스트 격리 & `"auto"` 바인딩**: `"auto"` 모드에서 실제 NIC IPv4 및 루프백만 수락하고 타 PC 대상 패킷 폐기.
 7. **WOL 102B 매직 패킷 & IP 유효성**: 잘못된 브로드캐스트 IP 거부 및 정확히 `102 bytes` 전송.
-8. **UAC 안전 데이터 경로 격리**: `Program Files` 설치 환경에서도 `.lic`, `WebView2Cache`, `fleet_roster_v3.json`, `power_scheduler_rules.json`이 `%LOCALAPPDATA%\PowerController\`에 정상 저장되는지 확인.
+8. **UAC 안전 데이터 경로 격리**: `Program Files` 설치 환경에서도 `.lic`, `WebView2Cache`, `fleet_roster_v3.json`, `power_scheduler_rules.json`, `pending_queue_v3.json`이 `%LOCALAPPDATA%\PowerController\`에 정상 저장되는지 확인.
+9. **P-256 ECDH · SAS 페어링 & TCP `9989` 상시 양방향 세션**: 임시 NIST P-256 키 교환 및 비곡선 점 거부, 양측 4자리 SAS 일치, 래핑 키 암복호화, `pairing_op` 스코프 제한(비봉인 일반 `cmd` 패킷 차단), TCP `9989` 장수명 `EnvelopeV3` 세션 양방향 푸시 검증.

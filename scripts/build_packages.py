@@ -40,8 +40,8 @@ APP_VER = get_app_version()
 
 def build_web_assets():
     dist_index = os.path.join(ROOT_DIR, "dist", "index.html")
-    if os.path.exists(dist_index):
-        print("[*] 1. WebView2 frontend assets verified (dist/index.html exists)...")
+    if "--skip-web" in sys.argv and os.path.exists(dist_index):
+        print("[*] 1. WebView2 frontend assets verified (--skip-web active, dist/index.html exists)...")
         return True
     print("[*] 1. Compiling WebView2 frontend UI (npm run build)...")
     npm_cmd = "npm.cmd" if sys.platform == "win32" else "npm"
@@ -169,7 +169,7 @@ def build_cpp_binaries():
             inc_flags = ["-Icpp/include"]
             if os.path.exists(os.path.join(wv2_inc, "WebView2.h")):
                 inc_flags.append(f"-I{wv2_inc}")
-            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-lwinhttp", "-mwindows"]
+            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-lwinhttp", "-ladvapi32", "-mwindows"]
             for target_exe, app_src, stage_dir in (
                 ("PowerController.exe", "cpp/apps/power_controller_main.cpp", pc_stage),
                 ("PowerNetworkScheduler.exe", "cpp/apps/network_scheduler_main.cpp", sched_stage),

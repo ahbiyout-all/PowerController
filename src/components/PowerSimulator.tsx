@@ -21,66 +21,66 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
     switch (mode) {
       case 'alarm':
         return {
-          title: lang === 'en' ? 'Scheduler Alarm Triggered!' : '스케줄러 예약 알람 작동 중!',
+          title: lang === 'en' ? 'Alarm Notification Active' : '예약 알람 알림 작동 중',
           icon: Clock,
           color: 'text-pink-400',
-          finalDesc: lang === 'en' ? 'The scheduled alarm notification was completed successfully.' : '예약된 스케줄러 사운드 알람이 성공적으로 마무리되었습니다.',
-          lastStepTitle: lang === 'en' ? 'Alarm Chime Complete' : '알람 챠임 멜로디 연주 완료',
-          lastStepDesc: lang === 'en' ? 'Auditory warning buzzer pulse played and screen alerts safely dispatched.' : '경고 신호 멜로디 및 화면 시각 알림 기믹을 정상 분출 완료하였습니다.'
+          finalDesc: lang === 'en' ? 'Scheduled alarm notification completed cleanly.' : '예약된 알람 사운드 및 화면 알림이 완료되었습니다.',
+          lastStepTitle: lang === 'en' ? 'Alarm Chime Complete' : '알람 사운드 출력 완료',
+          lastStepDesc: lang === 'en' ? 'Audio chime and on-screen notification dispatched cleanly.' : '알람 사운드와 화면 시각 알림이 정상적으로 표시되었습니다.'
         };
       case 'shutdown':
         return {
-          title: lang === 'en' ? 'Virtual System Shutting Down...' : '가상 시스템 종료 중',
+          title: lang === 'en' ? 'Browser Preview: Shutdown Action' : '브라우저 미리보기: 시스템 종료 시퀀스',
           icon: Power,
           color: 'text-red-400',
-          finalDesc: lang === 'en' ? 'The computer has safely completed the virtual power shutdown process.' : '컴퓨터가 가상 전원 차단(Shutdown) 프로세스를 안전하게 마쳤습니다.',
-          lastStepTitle: lang === 'en' ? 'Virtual Power System Offline' : '가상 전원 계통 오프라인',
-          lastStepDesc: lang === 'en' ? 'Main kernel buzzer feedback received and ACPI complete shutdown pulse activated.' : '메인 커널 버저 피드백 수신 및 ACPI 완전 차단 펄스를 가동시켰습니다.'
+          finalDesc: lang === 'en' ? 'Web sandbox cannot power off your OS directly. Use the Windows app or CLI script for actual shutdown.' : '웹 브라우저 샌드박스는 OS 전원을 직접 끌 수 없습니다. 실제 종료에는 Windows 설치 앱이나 CLI 스크립트를 사용하세요.',
+          lastStepTitle: lang === 'en' ? 'Shutdown Sequence Previewed' : '종료 시퀀스 미리보기 완료',
+          lastStepDesc: lang === 'en' ? 'Browser timer lifecycle completed; ready to execute via desktop agent or terminal.' : '웹 타이머 만료 처리가 완료되었습니다. 실제 OS 종료는 데스크톱 앱 또는 터미널에서 실행됩니다.'
         };
       case 'restart':
         return {
-          title: lang === 'en' ? 'Virtual System Rebooting...' : '가상 시스템 다시 시작 중',
+          title: lang === 'en' ? 'Browser Preview: System Restart' : '브라우저 미리보기: 시스템 재시작 시퀀스',
           icon: RotateCw,
           color: 'text-blue-400',
-          finalDesc: lang === 'en' ? 'The computer has successfully executed the virtual hardware reboot cycle.' : '컴퓨터가 가상 하드웨어 재부팅(Reboot) 사이클을 성공적으로 도출했습니다.',
-          lastStepTitle: lang === 'en' ? 'Hardware Cold Reboot' : '하드웨어 콜드 리부트',
-          lastStepDesc: lang === 'en' ? 'CPU register reset pin triggered and virtual memory binding region wiped.' : 'CPU 레지스터 리셋 핀 트리거 및 가상 메모리 바인딩 영역 삭제 완료.'
+          finalDesc: lang === 'en' ? 'Browser timer preview completed. Native OS restart requires the desktop Windows agent.' : '웹 타이머 미리보기가 완료되었습니다. 실제 OS 재부팅은 Windows 데스크톱 앱에서 실행됩니다.',
+          lastStepTitle: lang === 'en' ? 'Restart Sequence Previewed' : '재시작 시퀀스 미리보기 완료',
+          lastStepDesc: lang === 'en' ? 'Timer state flushed cleanly for restart handoff.' : '재시작 예약 타이머 상태 정리가 완료되었습니다.'
         };
       case 'sleep':
         return {
-          title: lang === 'en' ? 'Entering Virtual Sleep Mode...' : '가상 절전 모드 전환 중',
+          title: lang === 'en' ? 'Browser Preview: Sleep Mode' : '브라우저 미리보기: 절전 모드 시퀀스',
           icon: Moon,
           color: 'text-purple-400',
-          finalDesc: lang === 'en' ? 'The computer has safely entered the standby/virtual sleep state.' : '컴퓨터가 대기 가습/가상 슬립 상태(Sleep / Suspend)에 무사히 진입했습니다.',
-          lastStepTitle: lang === 'en' ? 'Low Power Cache Preservation' : '저전력 보존 캐싱',
-          lastStepDesc: lang === 'en' ? 'Session pointers packed to RAM and active housing energy supply cut off.' : '세션 포인터를 RAM 영역에 압축 보관하고 대전 하우징 전력을 차단 중입니다.'
+          finalDesc: lang === 'en' ? 'Browser timer preview completed. Native OS sleep requires the Windows desktop agent.' : '웹 타이머 미리보기가 완료되었습니다. 실제 절전 진입은 Windows 데스크톱 앱에서 실행됩니다.',
+          lastStepTitle: lang === 'en' ? 'Sleep Handoff Ready' : '절전 진입 시퀀스 완료',
+          lastStepDesc: lang === 'en' ? 'Timer session prepared for suspend action.' : '절전 동작을 위한 타이머 정리 단계가 완료되었습니다.'
         };
       case 'screenoff':
         return {
-          title: lang === 'en' ? 'Turning Off Virtual Display...' : '가상 화면 끄기 동작 중',
+          title: lang === 'en' ? 'Browser Preview: Screen Off' : '브라우저 미리보기: 화면 끄기 시퀀스',
           icon: Laptop,
           color: 'text-amber-400',
-          finalDesc: lang === 'en' ? 'The computer monitor display output has been deactivated.' : '컴퓨터 모니터 디스플레이(Screen Off) 출력이 영구적으로 비활성화되었습니다.',
-          lastStepTitle: lang === 'en' ? 'Display Dev Blackout' : '화면 가독 장비 블랙아웃',
-          lastStepDesc: lang === 'en' ? 'Monitor LCD backlight driver signal interruption pulse injected.' : '모니터 LCD 백라이트 드라이버 가용 신호 중단 펄스를 주입하였습니다.'
+          finalDesc: lang === 'en' ? 'Browser timer preview completed. Hardware monitor cutoff requires the Windows desktop agent.' : '웹 타이머 미리보기가 완료되었습니다. 실제 모니터 소등은 Windows 데스크톱 앱에서 실행됩니다.',
+          lastStepTitle: lang === 'en' ? 'Display Off Previewed' : '화면 끄기 시퀀스 완료',
+          lastStepDesc: lang === 'en' ? 'Display standby trigger previewed cleanly in browser.' : '브라우저 미리보기에서 모니터 절전 타이밍 확인을 마쳤습니다.'
         };
       case 'logout':
         return {
-          title: lang === 'en' ? 'Logging Out Virtual Session...' : '가상 세션 로그아웃 중',
+          title: lang === 'en' ? 'Browser Preview: Session Sign Out' : '브라우저 미리보기: 로그아웃 시퀀스',
           icon: LogOut,
           color: 'text-emerald-400',
-          finalDesc: lang === 'en' ? 'The current user session profile has been safely closed and locks console active.' : '현재 사용자의 가상 암호 프로필 정보가 파괴되고 잠금 콘솔로 세션 전환되었습니다.',
-          lastStepTitle: lang === 'en' ? 'User Credentials Detachment' : '사용자 자격 증명 탈착',
-          lastStepDesc: lang === 'en' ? 'Tokens completely invalidated. Updating Desktop Window Manager login reflectors.' : '토큰 무효화 완료. 데스크톱 윈도우 관리자(DWM) 로그인 리플렉터를 갱신합니다.'
+          finalDesc: lang === 'en' ? 'Browser timer preview completed. OS user logoff requires the Windows desktop agent.' : '웹 타이머 미리보기가 완료되었습니다. 실제 사용자 로그아웃은 Windows 데스크톱 앱에서 실행됩니다.',
+          lastStepTitle: lang === 'en' ? 'Session Close Previewed' : '로그아웃 시퀀스 완료',
+          lastStepDesc: lang === 'en' ? 'Session logoff sequence preview finished cleanly.' : '세션 종료 타이밍 미리보기를 마쳤습니다.'
         };
       default:
         return {
-          title: lang === 'en' ? 'Restoring System Power...' : '가상 전원 복구 중',
+          title: lang === 'en' ? 'Browser Preview: Power Sequence' : '브라우저 미리보기: 전원 동작 확인',
           icon: Power,
           color: 'text-gray-400',
-          finalDesc: lang === 'en' ? 'Selected diagnostic simulation action finished normally.' : '지정한 동작 시뮬레이션이 모두 정상 마감되었습니다.',
-          lastStepTitle: lang === 'en' ? 'Sequence Wrap Up' : '시퀀스 마무리',
-          lastStepDesc: lang === 'en' ? 'System assets recursively collected and control panel indicators restored.' : '시스템 자원을 초기화 수렴 처리하고 제어판을 마킹 복구했습니다.'
+          finalDesc: lang === 'en' ? 'Browser power preview finished normally.' : '지정된 전원 동작 미리보기가 정상 종료되었습니다.',
+          lastStepTitle: lang === 'en' ? 'Sequence Complete' : '시퀀스 완료',
+          lastStepDesc: lang === 'en' ? 'Timer session restored to standby.' : '타이머 상태를 대기 상태로 안전하게 정리했습니다.'
         };
     }
   };
@@ -89,16 +89,16 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
 
   const steps = [
     { 
-      title: lang === 'en' ? 'Scanning Running Background Virtual Apps' : '실행 중인 백그라운드 가상 앱 검사', 
-      desc: lang === 'en' ? 'Terminating temporary background threads and locking active handles gracefully...' : '더미 메모리에서 구동 중인 임시 스레드와 핸들을 안전하게 취소하는 중...' 
+      title: lang === 'en' ? 'Validating Active Timer State' : '예약 타이머 상태 확인', 
+      desc: lang === 'en' ? 'Confirming selected power mode and force-close preference (/f)...' : '선택된 전원 동작 모드와 강제 종료 옵션(/f)을 확인하는 중...' 
     },
     { 
-      title: lang === 'en' ? 'Saving System Cache and Disk Syncing' : '시스템 캐시 및 I/O 동기화 세이빙', 
-      desc: lang === 'en' ? 'Issuing virtual buffer sync commands to prevent partition table write misses...' : '가상 버퍼 테이블 쓰기 누락 방지를 위해 I/O 디스크 플러시 명령 실행...' 
+      title: lang === 'en' ? 'Flushing Browser Preferences' : '로컬 설정 상태 동기화', 
+      desc: lang === 'en' ? 'Persisting active logs and schedule state safely to browser storage...' : '동작 기록과 예약 상태를 브라우저 저장소에 안전하게 기록하는 중...' 
     },
     { 
-      title: lang === 'en' ? 'Expiring Interactive Security Credentials' : '사용자 보안 토큰 만료 정지', 
-      desc: lang === 'en' ? 'De-authorizing web synapse tokens and isolating volatile cookies safely...' : '현재 연결된 웹 시냅스의 권한 프로필 및 임시 캐시 세션을 비휘발 분리...' 
+      title: lang === 'en' ? 'Checking Native Host Availability' : '네이티브 데스크톱 권한 확인', 
+      desc: lang === 'en' ? 'Web browser preview cannot execute OS shutdown directly; preparing CLI / EXE handoff...' : '브라우저 환경은 OS 전원을 직접 차단할 수 없어 미리보기 모드로 전환하는 중...' 
     },
     { 
       title: meta.lastStepTitle, 
@@ -158,7 +158,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
               <span>{meta.title}</span>
             </h2>
             <p className="text-gray-400 font-semibold text-[11px] mb-3 uppercase tracking-widest font-mono">
-              Virtual Device Power state: {mode}
+              {lang === 'en' ? `Browser Preview Power Mode: ${mode}` : `브라우저 미리보기 모드: ${mode}`}
             </p>
 
             {forceClose && (
@@ -195,9 +195,9 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
                 </div>
               ) : (
                 <div>
-                  <h4 className="text-sm font-semibold mb-0.5 text-gray-200">{lang === 'en' ? 'Awaiting Final Signal' : '최종 시그널 대기'}</h4>
+                  <h4 className="text-sm font-semibold mb-0.5 text-gray-200">{lang === 'en' ? 'Finalizing Preview' : '미리보기 정리 중'}</h4>
                   <p className="text-[11.5px] text-gray-400 leading-relaxed">
-                    {lang === 'en' ? 'Waiting for return of virtual hardware sync registers...' : '모든 가상 하드웨어 동기화 신호의 복귀를 대기 중...'}
+                    {lang === 'en' ? 'Completing browser preview sequence...' : '브라우저 미리보기 시퀀스를 마무리하는 중...'}
                   </p>
                 </div>
               )}
@@ -209,7 +209,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
               onClick={onClose}
               className="px-5 py-2.5 bg-white/10 hover:bg-white/15 active:scale-95 border border-white/10 hover:border-white/20 rounded-xl text-xs font-semibold tracking-wide transition-all cursor-pointer"
             >
-              {lang === 'en' ? 'Emergency Simulation Cancel (Safely Restore)' : '시뮬레이션 긴급 제동 (작업 공간 복구)'}
+              {lang === 'en' ? 'Close Preview & Return' : '미리보기 닫기 (작업 공간 복귀)'}
             </button>
           </motion.div>
         ) : (
@@ -223,7 +223,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
             </div>
 
             <h3 className="font-display font-bold text-xl mb-2 text-gray-100">
-              {lang === 'en' ? 'Simulation Completed' : '가상 제어 완료'}
+              {lang === 'en' ? 'Preview Completed' : '동작 미리보기 완료'}
             </h3>
             <p className="text-xs text-gray-400 leading-relaxed px-2 mb-2 font-sans">
               {meta.finalDesc}

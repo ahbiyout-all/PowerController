@@ -69,14 +69,63 @@ std::vector<std::string> splitByDash(const std::string& s) {
     return parts;
 }
 
+std::filesystem::path licenseSigningKeyPath() {
+    if (const char* override_dir = std::getenv("POWERCONTROLLER_SUITE_DATA_DIR")) {
+        if (override_dir[0] != '\0') {
+            return std::filesystem::path(override_dir) / "license_signing.key";
+        }
+    }
+#ifdef _WIN32
+    wchar_t local_app[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        return std::filesystem::path(local_app) / L"PowerControllerSuite" / L"license_signing.key";
+    }
+    return std::filesystem::path("license_signing.key");
+#else
+    const char* home = std::getenv("HOME");
+    if (home && home[0] != '\0') {
+        return std::filesystem::path(home) / ".config" / "PowerControllerSuite" / "license_signing.key";
+    }
+    std::error_code ec;
+    return std::filesystem::temp_directory_path(ec) / "PowerControllerSuite" / "license_signing.key";
+#endif
+}
+
 }  // namespace
 
 std::string LicenseEngine::defaultVendorSecret() {
     if (const char* env = std::getenv("POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET")) {
         if (env[0] != '\0') return std::string(env);
     }
-    static const std::string kEphemeralVendorKey = CryptoV3::generateNonceHex(32);
-    return kEphemeralVendorKey;
+    static const std::string kPersistedVendorKey = []() {
+        std::error_code ec;
+        std::filesystem::path p = licenseSigningKeyPath();
+        {
+            std::ifstream in(p);
+            if (in) {
+                std::string existing;
+                std::getline(in, existing);
+                while (!existing.empty() &&
+                       (existing.back() == '\r' || existing.back() == '\n' || existing.back() == ' ')) {
+                    existing.pop_back();
+                }
+                if (existing.size() >= 32) {
+                    return existing;
+                }
+            }
+        }
+        std::string fresh = CryptoV3::generateNonceHex(32);
+        if (p.has_parent_path()) {
+            std::filesystem::create_directories(p.parent_path(), ec);
+        }
+        std::ofstream out(p, std::ios::trunc);
+        if (out) {
+            out << fresh << "\n";
+        }
+        return fresh;
+    }();
+    return kPersistedVendorKey;
 }
 
 int64_t LicenseEngine::currentUtcYyyyMmDd() {
@@ -357,7 +406,13 @@ std::filesystem::path utf8FsPath(const std::string& path) {
 }  // namespace
 
 bool LicenseEngine::saveToFile(const std::string& path) const {
-    std::ofstream out(utf8FsPath(path), std::ios::trunc);
+    std::filesystem::path p = utf8FsPath(path);
+    if (p.empty()) return false;
+    std::error_code ec;
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path(), ec);
+    }
+    std::ofstream out(p, std::ios::trunc);
     if (!out) return false;
     out << "{\"license_key\": \"" << jsonEscape(active_license_.license_key) << "\", "
         << "\"hwid\": \"" << jsonEscape(local_hwid_) << "\"}\n";

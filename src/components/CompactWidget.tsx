@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Play, Pause, RotateCcw, Power, Clock, Maximize2, 
@@ -6,6 +6,7 @@ import {
   ChevronDown, ChevronUp, Sparkles, Terminal, Activity, Layers
 } from 'lucide-react';
 import { PowerMode, TimerState } from '../types';
+import { PowerControllerLogo } from './PowerControllerLogo';
 
 export type CompactWidgetDesign = 'standard' | 'cyber_hud' | 'minimal_bar' | 'retro_led' | 'clean_card';
 
@@ -93,7 +94,14 @@ export default function CompactWidget({
   batteryLevel
 }: CompactWidgetProps) {
   const [showConfigDrawer, setShowConfigDrawer] = useState<boolean>(false);
-  const [logoFailed, setLogoFailed] = useState<boolean>(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!showCurrentTimeCompact) return;
+    setNowTick(Date.now());
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [showCurrentTimeCompact]);
 
   const isLightTheme =
     Boolean(currentThemeConfig?.text?.includes('#0f172a')) ||
@@ -102,7 +110,7 @@ export default function CompactWidget({
   // When power saving mode is active (battery <= 20%), automatically reduce opacity and dim background/animations
   const effectiveOpacity = isPowerSavingActive ? Math.min(widgetOpacity * 0.65, 45) : widgetOpacity;
 
-  const currentTimeFormatted = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', {
+  const currentTimeFormatted = new Date(nowTick).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', {
     hour12: false,
     hour: '2-digit',
     minute: '2-digit',
@@ -399,21 +407,7 @@ export default function CompactWidget({
             : 'bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-800'
         }`}>
           <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded-md overflow-hidden ring-1 ring-cyan-400/40 shadow-sm flex-shrink-0 bg-slate-950 flex items-center justify-center">
-              {!logoFailed ? (
-                <img
-                  src="./PowerController.png"
-                  alt="Icon"
-                  onError={() => setLogoFailed(true)}
-                  onLoad={e => {
-                    if (e.currentTarget.naturalWidth === 0) setLogoFailed(true);
-                  }}
-                  className="w-full h-full object-cover scale-105"
-                />
-              ) : (
-                <Power className="w-3 h-3 text-white" />
-              )}
-            </div>
+            <PowerControllerLogo className="w-5 h-5 shrink-0" />
             <span className="font-bold tracking-tight">{isWarningActive ? (lang === 'en' ? '< 1m Remaining' : '1분 미만 임박') : (lang === 'en' ? 'Compact Power Widget' : '컴팩트 전원 위젯')}</span>
             {isPowerSavingActive && (
               <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono font-bold flex items-center gap-0.5">

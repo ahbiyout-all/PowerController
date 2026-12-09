@@ -222,6 +222,342 @@ std::vector<uint8_t> CryptoV3::generateRandomBytes(size_t count) {
     return out;
 }
 
+namespace {
+
+using U256 = std::array<uint32_t, 8>;  // little-endian limbs: [0]=LSB .. [7]=MSB
+
+constexpr U256 P256_P = {
+    0xffffffffU, 0xffffffffU, 0xffffffffU, 0x00000000U,
+    0x00000000U, 0x00000000U, 0x00000001U, 0xffffffffU
+};
+constexpr U256 P256_N = {
+    0xfc632551U, 0xf3b9cac2U, 0xa7179e84U, 0xbce6faadU,
+    0xffffffffU, 0xffffffffU, 0x00000000U, 0xffffffffU
+};
+constexpr U256 P256_B = {
+    0x27d2604bU, 0x3bce3c3eU, 0xcc53b0f6U, 0x651d06b0U,
+    0x769886bcU, 0xb3ebbd55U, 0xaa3a93e7U, 0x5ac635d8U
+};
+constexpr U256 P256_GX = {
+    0xd898c296U, 0xf4a13945U, 0x2deb33a0U, 0x77037d81U,
+    0x63a440f2U, 0xf8bce6e5U, 0xe12c4247U, 0x6b17d1f2U
+};
+constexpr U256 P256_GY = {
+    0x37bf51f5U, 0xcbb64068U, 0x6b315eceU, 0x2bce3357U,
+    0x7c0f9e16U, 0x8ee7eb4aU, 0xfe1a7f9bU, 0x4fe342e2U
+};
+
+bool u256IsZero(const U256& a) {
+    for (uint32_t w : a) {
+        if (w != 0) return false;
+    }
+    return true;
+}
+
+int u256Cmp(const U256& a, const U256& b) {
+    for (int i = 7; i >= 0; --i) {
+        if (a[i] < b[i]) return -1;
+        if (a[i] > b[i]) return 1;
+    }
+    return 0;
+}
+
+bool u256GetBit(const U256& a, int bit) {
+    return ((a[bit >> 5] >> (bit & 31)) & 1U) != 0;
+}
+
+U256 u256SubRaw(const U256& a, const U256& b, uint32_t* borrow_out = nullptr) {
+    U256 r{};
+    uint64_t borrow = 0;
+    for (int i = 0; i < 8; ++i) {
+        uint64_t diff = static_cast<uint64_t>(a[i]) - static_cast<uint64_t>(b[i]) - borrow;
+        r[i] = static_cast<uint32_t>(diff & 0xFFFFFFFFULL);
+        borrow = (diff >> 63) & 1ULL;
+    }
+    if (borrow_out) *borrow_out = static_cast<uint32_t>(borrow);
+    return r;
+}
+
+U256 feAdd(const U256& a, const U256& b, const U256& mod = P256_P) {
+    U256 r{};
+    uint64_t carry = 0;
+    for (int i = 0; i < 8; ++i) {
+        uint64_t sum = static_cast<uint64_t>(a[i]) + static_cast<uint64_t>(b[i]) + carry;
+        r[i] = static_cast<uint32_t>(sum & 0xFFFFFFFFULL);
+        carry = sum >> 32;
+    }
+    if (carry || u256Cmp(r, mod) >= 0) {
+        r = u256SubRaw(r, mod);
+    }
+    return r;
+}
+
+U256 feSub(const U256& a, const U256& b, const U256& mod = P256_P) {
+    uint32_t borrow = 0;
+    U256 r = u256SubRaw(a, b, &borrow);
+    if (borrow) {
+        uint64_t carry = 0;
+        for (int i = 0; i < 8; ++i) {
+            uint64_t sum = static_cast<uint64_t>(r[i]) + static_cast<uint64_t>(mod[i]) + carry;
+            r[i] = static_cast<uint32_t>(sum & 0xFFFFFFFFULL);
+            carry = sum >> 32;
+        }
+    }
+    return r;
+}
+
+U256 feMul(const U256& a, const U256& b, const U256& mod = P256_P) {
+    U256 res{};
+    for (int i = 255; i >= 0; --i) {
+        res = feAdd(res, res, mod);
+        if (u256GetBit(b, i)) {
+            res = feAdd(res, a, mod);
+        }
+    }
+    return res;
+}
+
+U256 feSqr(const U256& a) {
+    return feMul(a, a, P256_P);
+}
+
+// Compute a^(P256_P - 2) mod P256_P
+U256 feInv(const U256& a) {
+    U256 two{2, 0, 0, 0, 0, 0, 0, 0};
+    U256 exp = u256SubRaw(P256_P, two);
+    U256 res{1, 0, 0, 0, 0, 0, 0, 0};
+    U256 base = a;
+    for (int i = 0; i < 256; ++i) {
+        if (u256GetBit(exp, i)) {
+            res = feMul(res, base, P256_P);
+        }
+        base = feSqr(base);
+    }
+    return res;
+}
+
+struct JacPoint {
+    U256 x{};
+    U256 y{};
+    U256 z{};
+    bool isInfinity() const { return u256IsZero(z); }
+};
+
+JacPoint jacInfinity() {
+    return JacPoint{{1, 0, 0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0, 0, 0}, {0}};
+}
+
+JacPoint jacDouble(const JacPoint& p) {
+    if (p.isInfinity() || u256IsZero(p.y)) return jacInfinity();
+    U256 y2 = feSqr(p.y);
+    U256 xy2 = feMul(p.x, y2);
+    U256 s = feAdd(xy2, xy2);
+    s = feAdd(s, s);  // 4*X*Y^2
+
+    U256 z2 = feSqr(p.z);
+    U256 xp = feAdd(p.x, z2);
+    U256 xm = feSub(p.x, z2);
+    U256 xp_xm = feMul(xp, xm);
+    U256 m = feAdd(feAdd(xp_xm, xp_xm), xp_xm);  // 3*(X - Z^2)*(X + Z^2)
+
+    U256 m2 = feSqr(m);
+    U256 s2 = feAdd(s, s);
+    U256 x3 = feSub(m2, s2);
+
+    U256 y4 = feSqr(y2);
+    U256 y4_2 = feAdd(y4, y4);
+    U256 y4_4 = feAdd(y4_2, y4_2);
+    U256 y4_8 = feAdd(y4_4, y4_4);
+    U256 y3 = feSub(feMul(m, feSub(s, x3)), y4_8);
+
+    U256 yz = feMul(p.y, p.z);
+    U256 z3 = feAdd(yz, yz);
+    return JacPoint{x3, y3, z3};
+}
+
+JacPoint jacAdd(const JacPoint& p, const JacPoint& q) {
+    if (p.isInfinity()) return q;
+    if (q.isInfinity()) return p;
+
+    U256 z1_2 = feSqr(p.z);
+    U256 z2_2 = feSqr(q.z);
+    U256 u1 = feMul(p.x, z2_2);
+    U256 u2 = feMul(q.x, z1_2);
+
+    U256 z1_3 = feMul(z1_2, p.z);
+    U256 z2_3 = feMul(z2_2, q.z);
+    U256 s1 = feMul(p.y, z2_3);
+    U256 s2 = feMul(q.y, z1_3);
+
+    if (u256Cmp(u1, u2) == 0) {
+        if (u256Cmp(s1, s2) != 0) return jacInfinity();
+        return jacDouble(p);
+    }
+
+    U256 h = feSub(u2, u1);
+    U256 r = feSub(s2, s1);
+    U256 h2 = feSqr(h);
+    U256 h3 = feMul(h, h2);
+    U256 v = feMul(u1, h2);
+
+    U256 r2 = feSqr(r);
+    U256 v2 = feAdd(v, v);
+    U256 x3 = feSub(feSub(r2, h3), v2);
+    U256 y3 = feSub(feMul(r, feSub(v, x3)), feMul(s1, h3));
+    U256 z3 = feMul(feMul(h, p.z), q.z);
+    return JacPoint{x3, y3, z3};
+}
+
+bool jacScalarMult(const U256& scalar, const U256& px, const U256& py, U256& out_x, U256& out_y) {
+    JacPoint r0 = jacInfinity();
+    JacPoint r1{px, py, {1, 0, 0, 0, 0, 0, 0, 0}};
+    for (int i = 255; i >= 0; --i) {
+        if (u256GetBit(scalar, i)) {
+            r0 = jacAdd(r0, r1);
+            r1 = jacDouble(r1);
+        } else {
+            r1 = jacAdd(r0, r1);
+            r0 = jacDouble(r0);
+        }
+    }
+    if (r0.isInfinity()) return false;
+    U256 zinv = feInv(r0.z);
+    U256 zinv2 = feSqr(zinv);
+    U256 zinv3 = feMul(zinv2, zinv);
+    out_x = feMul(r0.x, zinv2);
+    out_y = feMul(r0.y, zinv3);
+    return true;
+}
+
+bool isOnP256Curve(const U256& x, const U256& y) {
+    if (u256Cmp(x, P256_P) >= 0 || u256Cmp(y, P256_P) >= 0) return false;
+    U256 y2 = feSqr(y);
+    U256 x2 = feSqr(x);
+    U256 x3 = feMul(x2, x);
+    U256 three_x = feAdd(feAdd(x, x), x);
+    U256 rhs = feAdd(feSub(x3, three_x), P256_B);
+    return u256Cmp(y2, rhs) == 0;
+}
+
+std::string u256ToHexBE(const U256& a) {
+    std::array<uint8_t, 32> bytes{};
+    for (int i = 0; i < 8; ++i) {
+        uint32_t w = a[7 - i];
+        bytes[i * 4 + 0] = static_cast<uint8_t>((w >> 24) & 0xFF);
+        bytes[i * 4 + 1] = static_cast<uint8_t>((w >> 16) & 0xFF);
+        bytes[i * 4 + 2] = static_cast<uint8_t>((w >> 8) & 0xFF);
+        bytes[i * 4 + 3] = static_cast<uint8_t>(w & 0xFF);
+    }
+    return CryptoV3::bytesToHex(bytes.data(), bytes.size());
+}
+
+std::optional<U256> hexBEToU256(const std::string& hex) {
+    if (hex.size() != 64) return std::nullopt;
+    std::array<uint8_t, 32> bytes{};
+    auto hexVal = [](unsigned char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (size_t i = 0; i < 32; ++i) {
+        int hi = hexVal(static_cast<unsigned char>(hex[i * 2]));
+        int lo = hexVal(static_cast<unsigned char>(hex[i * 2 + 1]));
+        if (hi < 0 || lo < 0) return std::nullopt;
+        bytes[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    U256 a{};
+    for (int i = 0; i < 8; ++i) {
+        a[7 - i] = (uint32_t(bytes[i * 4 + 0]) << 24) |
+                   (uint32_t(bytes[i * 4 + 1]) << 16) |
+                   (uint32_t(bytes[i * 4 + 2]) << 8) |
+                   uint32_t(bytes[i * 4 + 3]);
+    }
+    return a;
+}
+
+std::string toLowerCopy(std::string s) {
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+}  // namespace
+
+EcdhKeyPair CryptoV3::generateEcdhP256KeyPair() {
+    U256 priv{};
+    while (true) {
+        auto rnd = generateRandomBytes(32);
+        for (int i = 0; i < 8; ++i) {
+            priv[7 - i] = (uint32_t(rnd[i * 4 + 0]) << 24) |
+                          (uint32_t(rnd[i * 4 + 1]) << 16) |
+                          (uint32_t(rnd[i * 4 + 2]) << 8) |
+                          uint32_t(rnd[i * 4 + 3]);
+        }
+        if (!u256IsZero(priv) && u256Cmp(priv, P256_N) < 0) {
+            U256 px{}, py{};
+            if (jacScalarMult(priv, P256_GX, P256_GY, px, py)) {
+                EcdhKeyPair kp;
+                kp.private_key_hex = u256ToHexBE(priv);
+                kp.public_key_hex = "04" + u256ToHexBE(px) + u256ToHexBE(py);
+                return kp;
+            }
+        }
+    }
+}
+
+std::optional<std::string> CryptoV3::computeEcdhP256SharedSecretHex(
+    const std::string& private_key_hex,
+    const std::string& peer_public_key_hex
+) {
+    auto priv_opt = hexBEToU256(private_key_hex);
+    if (!priv_opt || u256IsZero(*priv_opt) || u256Cmp(*priv_opt, P256_N) >= 0) {
+        return std::nullopt;
+    }
+    if (peer_public_key_hex.size() != 130 ||
+        peer_public_key_hex[0] != '0' || peer_public_key_hex[1] != '4') {
+        return std::nullopt;
+    }
+    auto px_opt = hexBEToU256(peer_public_key_hex.substr(2, 64));
+    auto py_opt = hexBEToU256(peer_public_key_hex.substr(66, 64));
+    if (!px_opt || !py_opt || !isOnP256Curve(*px_opt, *py_opt)) {
+        return std::nullopt;
+    }
+    U256 sx{}, sy{};
+    if (!jacScalarMult(*priv_opt, *px_opt, *py_opt, sx, sy)) {
+        return std::nullopt;
+    }
+    return u256ToHexBE(sx);
+}
+
+std::string CryptoV3::computePairingSasCode(
+    const std::string& pub_a_hex,
+    const std::string& pub_b_hex,
+    const std::string& scheduler_hwid,
+    const std::string& client_hwid
+) {
+    std::string a = toLowerCopy(pub_a_hex);
+    std::string b = toLowerCopy(pub_b_hex);
+    if (b < a) std::swap(a, b);
+    std::string material = "PC_V3_SAS:" + a + ":" + b + ":" +
+                           toLowerCopy(scheduler_hwid) + ":" + toLowerCopy(client_hwid);
+    auto digest = sha256(reinterpret_cast<const uint8_t*>(material.data()), material.size());
+    uint32_t num = ((uint32_t(digest[0]) << 8) | uint32_t(digest[1])) % 10000U;
+    char buf[8];
+    std::snprintf(buf, sizeof(buf), "%04u", num);
+    return std::string(buf);
+}
+
+std::string CryptoV3::derivePairingWrapKey(
+    const std::string& shared_x_hex,
+    const std::string& scheduler_hwid,
+    const std::string& client_hwid
+) {
+    return sha256Hex(
+        "PC_V3_PAIR_WRAP:" + toLowerCopy(shared_x_hex) + ":" +
+        toLowerCopy(scheduler_hwid) + ":" + toLowerCopy(client_hwid)
+    );
+}
+
 std::string CryptoV3::bytesToHex(const uint8_t* data, size_t len) {
     static constexpr char HEX[] = "0123456789abcdef";
     std::string out;
@@ -675,6 +1011,35 @@ std::optional<bool> jsonExtractBool(const std::string& json, const std::string& 
     if (json.compare(p, 5, "false") == 0 &&
         (p + 5 >= json.size() || !isIdentChar(static_cast<unsigned char>(json[p + 5])))) {
         return false;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> jsonExtractArrayRaw(const std::string& json, const std::string& key) {
+    auto pos_opt = findJsonKeyValuePos(json, key);
+    if (!pos_opt.has_value()) return std::nullopt;
+    size_t p = *pos_opt;
+    if (p >= json.size() || json[p] != '[') return std::nullopt;
+    int depth = 0;
+    bool in_str = false;
+    for (size_t i = p; i < json.size(); ++i) {
+        char c = json[i];
+        if (c == '\\' && in_str) {
+            ++i;
+            continue;
+        }
+        if (c == '\"') {
+            in_str = !in_str;
+            continue;
+        }
+        if (in_str) continue;
+        if (c == '[') ++depth;
+        else if (c == ']') {
+            --depth;
+            if (depth == 0) {
+                return json.substr(p, i - p + 1);
+            }
+        }
     }
     return std::nullopt;
 }

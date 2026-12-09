@@ -232,7 +232,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                         ? 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
                         : theme === 'beige'
                         ? 'bg-[#ebe2d4] border-[#dfd5c6] text-[#4a3e2b]'
-                        : 'bg-white dark:bg-gray-900 border-gray-200/60 dark:border-gray-850/60 text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
+                        : 'bg-white dark:bg-gray-900 border-gray-200/60 dark:border-gray-800/60 text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
                     }`}
                   >
                     <Icon className="w-4 h-4 animate-pulse" />
@@ -413,7 +413,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   <button
                     id={`btn-edit-fav-${fav.id}`}
                     onClick={(e) => handleStartEdit(fav, e)}
-                    className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-955 text-gray-400 hover:text-amber-500 transition-colors"
+                    className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-amber-500 transition-colors"
                     title={lang === 'en' ? 'Edit Favorite' : '즐겨찾기 수정'}
                   >
                     <Edit2 className="w-3.5 h-3.5" />
@@ -422,7 +422,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   <button
                     id={`btn-delete-fav-${fav.id}`}
                     onClick={(e) => handleDelete(fav.id, e)}
-                    className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-955 text-gray-400 hover:text-rose-500 transition-colors"
+                    className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-rose-500 transition-colors"
                     title={lang === 'en' ? 'Delete Favorite' : '즐겨찾기 삭제'}
                   >
                     <Trash2 className="w-3.5 h-3.5" />

@@ -124,7 +124,7 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
                 <span>{lang === 'en' ? '50-PC Network Control Tower Setup (.exe)' : '50대 통합 관제 전용 설치 마법사 (.exe)'}</span>
               </div>
               <p className="text-gray-500 dark:text-gray-400 text-[10px]">
-                {lang === 'en' ? 'Independent C++20 network scheduler installer for 50-PC LAN scan, TCP 9988 control & staggered WOL' : 'C++20 기반 50대 LAN 실시간 스캔, TCP 9988 제어 및 순차 WOL 전용 독립 패키지'}
+                {lang === 'en' ? 'Independent C++20 network scheduler installer for 50-PC LAN scan, TCP 9988/9989 control & staggered WOL' : 'C++20 기반 50대 LAN 실시간 스캔, TCP 9988/9989 제어 및 순차 WOL 전용 독립 패키지'}
               </p>
               <div className="font-mono text-[10px] text-blue-500 font-semibold tabular-nums">
                 PowerNetworkScheduler_Setup_v{APP_VERSION}.exe

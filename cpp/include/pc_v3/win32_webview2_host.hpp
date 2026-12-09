@@ -25,9 +25,12 @@ struct WebHostConfig {
     std::string virtual_host;
     std::string installer_prefix;
     uint16_t tcp_port = 9988;
+    uint16_t session_port = 9989;
     uint16_t udp_beacon_port = 9986;
     uint16_t udp_bypass_port = 9985;
     bool start_minimized_to_tray = false;
+    bool minimize_to_tray = true;
+    bool always_on_top = false;
     int initial_width = 860;
     int initial_height = 630;
     int min_width = 760;
@@ -75,6 +78,10 @@ public:
     ~Win32WebView2Host();
 
     void setCustomRpcHandler(CustomRpcCallback cb);
+    void setMinimizeToTray(bool enabled);
+    void setAlwaysOnTop(bool enabled);
+    bool isAlwaysOnTop() const { return config_.always_on_top; }
+    bool isMinimizeToTray() const { return config_.minimize_to_tray; }
 
     // Role-scoped identity helpers (ClientAgent vs NetworkScheduler)
     static std::string defaultDataDirForRole(AppRole role);
@@ -98,15 +105,29 @@ public:
         const std::string& app_folder = "PowerController"
     );
 
+    // Shared same-PC Suite anchor path (%LOCALAPPDATA%\PowerControllerSuite\<filename> or ~/.config/PowerControllerSuite)
+    static std::string sharedSuiteDataPath(const std::string& filename);
+
     // Resolves/persists per-install CSPRNG site secret in %LOCALAPPDATA%\<app_folder>\site_secret.dat
     static std::string loadOrCreateSiteSecret(
         const std::string& app_folder = "PowerController",
         const std::string& preferred_secret = ""
     );
+    // Same-PC auto-linking resolver: links Client & Scheduler on same PC cleanly unless remotely paired/detached
+    static std::string resolveSamePcSiteSecret(
+        const std::string& app_folder,
+        const std::string& preferred_secret,
+        bool allow_same_pc_anchor,
+        bool* out_same_pc_linked = nullptr
+    );
     static bool saveSiteSecret(
         const std::string& app_folder,
         const std::string& secret
     );
+
+    // Real Windows/Linux Startup (HKCU Run) registration helpers
+    static bool getAutoStartEnabled(const std::string& reg_value_name);
+    static bool setAutoStartEnabled(const std::string& reg_value_name, bool enabled, bool start_in_tray = true);
 
     // Resolves local dist/index.html path to a file:/// URI or keeps http(s):// URLs intact
     static std::string resolveUiTargetUri(
@@ -116,6 +137,9 @@ public:
 
     // JSON-RPC bridge handler shared between WebView2 postMessage and unit tests
     std::string handleWebRpcMessage(const std::string& rpc_json);
+
+    // Thread-safe unsolicited push event from native background threads to WebView2 UI
+    void postEventToWebView(const std::string& event_json);
 
     // True once perform_self_update launched the setup binary and requested clean exit
     bool updateExitRequested() const { return update_exit_requested_; }

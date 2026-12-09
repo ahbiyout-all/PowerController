@@ -40,6 +40,11 @@ struct VerifyResult {
     std::string plaintext_json;
 };
 
+struct EcdhKeyPair {
+    std::string public_key_hex;   // 130-char uncompressed P-256 point: 04 || X(32B) || Y(32B)
+    std::string private_key_hex;  // 64-char scalar d in [1, n-1]
+};
+
 class CryptoV3 {
 public:
     static constexpr const char* PROTO_VERSION = "3.0";
@@ -65,6 +70,24 @@ public:
 
     static std::string base64Encode(const uint8_t* data, size_t len);
     static std::optional<std::vector<uint8_t>> base64Decode(const std::string& encoded);
+
+    // Ephemeral NIST P-256 ECDH + 4-digit SAS + Pairing Wrap Key derivation
+    static EcdhKeyPair generateEcdhP256KeyPair();
+    static std::optional<std::string> computeEcdhP256SharedSecretHex(
+        const std::string& private_key_hex,
+        const std::string& peer_public_key_hex
+    );
+    static std::string computePairingSasCode(
+        const std::string& pub_a_hex,
+        const std::string& pub_b_hex,
+        const std::string& scheduler_hwid,
+        const std::string& client_hwid
+    );
+    static std::string derivePairingWrapKey(
+        const std::string& shared_x_hex,
+        const std::string& scheduler_hwid,
+        const std::string& client_hwid
+    );
 
     // [16B random salt] + [32B HMAC-SHA256(key, plaintext)] + [XOR keystream]
     static std::string sealPayload(const std::string& plaintext, const std::string& site_secret);
@@ -126,5 +149,6 @@ std::string jsonEscape(const std::string& s);
 std::optional<std::string> jsonExtractString(const std::string& json, const std::string& key);
 std::optional<int64_t> jsonExtractInt64(const std::string& json, const std::string& key);
 std::optional<bool> jsonExtractBool(const std::string& json, const std::string& key);
+std::optional<std::string> jsonExtractArrayRaw(const std::string& json, const std::string& key);
 
 }  // namespace pc_v3

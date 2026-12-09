@@ -48,6 +48,16 @@
   - `server.ts`(`/api/fleet/poll`, `/api/fleet/dispatch`) 및 C++20 `NetV3Transport`에 LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`: RFC-1918 사설망·루프백만 허용, `169.254.x.x` 메타데이터/공인 IP 차단) 적용.
   - WebView2 RPC에서 호스트 시크릿 무단 덮어쓰기 파라미터를 차단하고 Win32 폴백 UI 출력에 `htmlEscapeText()` 적용, `vite@^6.4.6`·`express@^4.22.3`·`@tailwindcss/vite@^4.3.5` 보안 패치 업그레이드 및 전체 공식 채널(`AhBiYout` · `(주)청운정보시스템`)·SSOT `v3.0.0` 문서 일괄 갱신.
 
+### ⚙️ 6. 5차 전수 감사 · 가짜/모의 데이터 전면 제거 및 실측 OS·네트워크 연동 완결 (2026-12-08)
+- **로고 깨짐 및 가짜 `88%` 배터리 배지·차트 완전 제거**: 모든 UI 헤더/위젯에 `<PowerControllerLogo />` 인라인 SVG를 적용하고, 배터리 하드웨어가 없는 데스크톱 PC에서는 가짜 배터리 잔량이나 합성 이력 데이터를 생성하지 않도록 `server.ts`·`BatteryHistoryChart.tsx`·`win32_webview2_host.cpp` 개선.
+- **`PowerController` Windows 레지스트리·파일 영속화 & 실전원 실행 연동**: 가짜 기본 4종 규칙/로그를 제거하고 `get_rules`/`save_rules`/`get_agent_prefs`/`save_agent_prefs`/`sync_timer_state`/`set_auto_start`/`set_always_on_top`/`lock_workstation`/`native_power_action`/`window_action` C++20 JSON-RPC 전수 연결.
+- **`PowerNetworkScheduler` 실측 보안·비콘·프로필 직렬 전송**: 평문 시크릿 반환 차단 및 SHA-256 지문(`get_site_secret_status`)·실시간 `127.0.0.1:9988` HMAC 검증 적용, UDP 9986 비콘 상태(`beacon_active`) 실측 보고 및 교시 프로필 `rules` 배열 TCP 9988 직렬 배포 구현.
+
+### 🔗 7. 동일 PC 자동 연동 · LAN 자동 탐지(P-256 ECDH + SAS) · TCP `9989` 상시 세션 & 실시간 원격 동기화 (2026-12-09)
+- **동일 PC 자동 연동 & 원격 P-256 ECDH + 4자리 SAS 승인 페어링**: 동일 Windows 호스트에서는 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 통해 자동 연동되며, 원격 PC는 관제 타워의 **[LAN 자동 탐지]** 후 클라이언트 **[환경 설정]** 탭에서 4자리 SAS 확인 코드 승인만으로 안전하게 키를 교환(`disconnect_pairing` 시 시크릿 즉시 회전)합니다.
+- **상시 양방향 TCP `9989` 세션 & `/ws/fleet` 실시간 이벤트 허브**: C++20 `startSessionServer`/`startSessionClient`(TCP `9989`), `subscribeCppHostEvents`, Express RFC 6455 `/ws/fleet` WebSocket(CSWSH 가드 포함)을 통합해 실시간 상태·타이머·규칙·대기 큐 변경을 즉시 반영합니다.
+- **오프라인 대기 명령 큐, 원격 규칙 조회·동기화 & 실시간 타이머 제어**: 오프라인 PC로 보낸 제어/규칙/타이머 명령은 TTL 큐에 보존되었다가 부팅·재접속 시 자동 전달되며, 관제 타워에서 클라이언트 PC의 스케줄 규칙 조회·편집 동기화 및 실행 중인 타이머의 원격 일시정지/재개/취소를 실시간 수행할 수 있습니다.
+
 ---
 
 ## [v2.9.2] - 2026-10-17 (개별 디바이스 제어판, 자동 언어 감지, 4대 테마 고대비 및 전수 감사 픽스)

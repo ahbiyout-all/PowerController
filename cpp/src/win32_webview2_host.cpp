@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <winreg.h>
 #if __has_include(<WebView2.h>)
 #include <WebView2.h>
 #define PC_HAS_WEBVIEW2_HEADER 1
@@ -33,6 +34,9 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "advapi32.lib")
+#else
+#include <sys/statvfs.h>
 #endif
 
 namespace pc_v3 {
@@ -189,6 +193,7 @@ constexpr UINT WM_TRAY_CALLBACK = WM_APP + 101;
 constexpr UINT WM_WEBVIEW2_FALLBACK = WM_APP + 102;
 constexpr UINT WM_SELF_UPDATE_EXIT = WM_APP + 103;
 constexpr UINT WM_FALLBACK_UPDATE_PROMPT = WM_APP + 104;
+constexpr UINT WM_POST_WEB_EVENT = WM_APP + 105;
 constexpr UINT IDM_TRAY_OPEN = 6001;
 constexpr UINT IDM_TRAY_EXIT = 6002;
 constexpr UINT ID_RULE_MODAL_TIMER = 5001;
@@ -428,6 +433,7 @@ struct MainWindowContext {
     std::string target_uri;
     int min_width = 760;
     int min_height = 560;
+    bool minimize_to_tray = true;
     HWND fallback_label = nullptr;
     bool exit_requested = false;
 #if PC_HAS_WEBVIEW2_HEADER
@@ -649,6 +655,44 @@ std::string htmlEscapeText(const std::string& input) {
 }
 }  // namespace
 
+std::string Win32WebView2Host::sharedSuiteDataPath(const std::string& filename) {
+    if (const char* override_dir = std::getenv("POWERCONTROLLER_SUITE_DATA_DIR")) {
+        if (override_dir[0] != '\0') {
+            std::error_code ec;
+#ifdef _WIN32
+            std::filesystem::path base = fsPathFromUtf8(override_dir);
+            std::filesystem::create_directories(base, ec);
+            return fsPathToUtf8(base / fsPathFromUtf8(filename));
+#else
+            std::filesystem::path base(override_dir);
+            std::filesystem::create_directories(base, ec);
+            return (base / filename).string();
+#endif
+        }
+    }
+#ifdef _WIN32
+    std::error_code ec;
+    wchar_t local_app[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
+    std::filesystem::path base;
+    if (len > 0 && len < MAX_PATH) {
+        base = std::filesystem::path(local_app) / L"PowerControllerSuite";
+    } else {
+        base = std::filesystem::current_path(ec) / L"PowerControllerSuite";
+    }
+    std::filesystem::create_directories(base, ec);
+    return fsPathToUtf8(base / fsPathFromUtf8(filename));
+#else
+    std::error_code ec;
+    const char* home = std::getenv("HOME");
+    std::filesystem::path base = (home && home[0] != '\0')
+        ? (std::filesystem::path(home) / ".config" / "PowerControllerSuite")
+        : (std::filesystem::temp_directory_path(ec) / "PowerControllerSuite");
+    std::filesystem::create_directories(base, ec);
+    return (base / filename).string();
+#endif
+}
+
 std::string Win32WebView2Host::loadOrCreateSiteSecret(
     const std::string& app_folder,
     const std::string& preferred_secret
@@ -688,6 +732,61 @@ std::string Win32WebView2Host::loadOrCreateSiteSecret(
 #endif
 }
 
+std::string Win32WebView2Host::resolveSamePcSiteSecret(
+    const std::string& app_folder,
+    const std::string& preferred_secret,
+    bool allow_same_pc_anchor,
+    bool* out_same_pc_linked
+) {
+    if (out_same_pc_linked) *out_same_pc_linked = false;
+    if (!preferred_secret.empty()) {
+        return preferred_secret;
+    }
+    if (const char* env_sec = std::getenv("POWERCONTROLLER_SITE_SECRET")) {
+        if (env_sec[0] != '\0') {
+            return std::string(env_sec);
+        }
+    }
+
+    auto readTrimmedSecret = [](const std::string& path) -> std::string {
+#ifdef _WIN32
+        std::ifstream in(fsPathFromUtf8(path));
+#else
+        std::ifstream in(path);
+#endif
+        if (!in) return "";
+        std::string line;
+        std::getline(in, line);
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        return line.size() >= 8 ? line : "";
+    };
+
+    if (!allow_same_pc_anchor) {
+        return loadOrCreateSiteSecret(app_folder, "");
+    }
+
+    std::string anchor_path = sharedSuiteDataPath("shared_local_secret.dat");
+    std::string anchor_sec = readTrimmedSecret(anchor_path);
+    if (anchor_sec.empty()) {
+        // Adopt existing app secret if available, else mint fresh CSPRNG shared anchor
+        std::string existing_app = readTrimmedSecret(writableDataPath("site_secret.dat", app_folder));
+        anchor_sec = existing_app.empty() ? CryptoV3::generateNonceHex(24) : existing_app;
+#ifdef _WIN32
+        std::ofstream aout(fsPathFromUtf8(anchor_path), std::ios::trunc);
+#else
+        std::ofstream aout(anchor_path, std::ios::trunc);
+#endif
+        if (aout) {
+            aout << anchor_sec << "\n";
+        }
+    }
+    saveSiteSecret(app_folder, anchor_sec);
+    if (out_same_pc_linked) *out_same_pc_linked = true;
+    return anchor_sec;
+}
+
 bool Win32WebView2Host::saveSiteSecret(
     const std::string& app_folder,
     const std::string& secret
@@ -700,7 +799,10 @@ bool Win32WebView2Host::saveSiteSecret(
     out << secret << "\n";
     return true;
 #else
-    (void)app_folder;
+    std::string secret_path = writableDataPath("site_secret.dat", app_folder);
+    std::ofstream out(secret_path, std::ios::trunc);
+    if (!out) return false;
+    out << secret << "\n";
     return true;
 #endif
 }
@@ -837,6 +939,313 @@ void Win32WebView2Host::setCustomRpcHandler(CustomRpcCallback cb) {
     custom_rpc_cb_ = std::move(cb);
 }
 
+void Win32WebView2Host::setMinimizeToTray(bool enabled) {
+    config_.minimize_to_tray = enabled;
+}
+
+void Win32WebView2Host::setAlwaysOnTop(bool enabled) {
+    config_.always_on_top = enabled;
+#ifdef _WIN32
+    if (active_hwnd_) {
+        HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+        SetWindowPos(
+            hwnd,
+            enabled ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+        );
+    }
+#endif
+}
+
+bool Win32WebView2Host::getAutoStartEnabled(const std::string& reg_value_name) {
+#ifdef _WIN32
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    std::wstring wname = toWide(reg_value_name.empty() ? "PowerController" : reg_value_name);
+    DWORD type = 0;
+    DWORD cbData = 0;
+    LONG rc = RegQueryValueExW(hKey, wname.c_str(), nullptr, &type, nullptr, &cbData);
+    RegCloseKey(hKey);
+    return (rc == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && cbData > sizeof(wchar_t));
+#else
+    (void)reg_value_name;
+    return false;
+#endif
+}
+
+bool Win32WebView2Host::setAutoStartEnabled(const std::string& reg_value_name, bool enabled, bool start_in_tray) {
+#ifdef _WIN32
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            0,
+            KEY_SET_VALUE | KEY_READ,
+            &hKey) != ERROR_SUCCESS) {
+        return false;
+    }
+    std::wstring wname = toWide(reg_value_name.empty() ? "PowerController" : reg_value_name);
+    if (!enabled) {
+        LONG rc = RegDeleteValueW(hKey, wname.c_str());
+        RegCloseKey(hKey);
+        return (rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND);
+    }
+    wchar_t exeBuf[MAX_PATH]{};
+    DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) {
+        RegCloseKey(hKey);
+        return false;
+    }
+    std::wstring cmd = L"\"";
+    cmd += exeBuf;
+    cmd += L"\" --startup";
+    if (start_in_tray) {
+        cmd += L" --tray";
+    }
+    DWORD bytes = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+    LONG rc = RegSetValueExW(hKey, wname.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()), bytes);
+    RegCloseKey(hKey);
+    return rc == ERROR_SUCCESS;
+#else
+    (void)reg_value_name;
+    (void)enabled;
+    (void)start_in_tray;
+    return false;
+#endif
+}
+
+namespace {
+
+struct SystemTelemetrySnapshot {
+    int cpu_pct = 0;
+    uint64_t mem_total = 0;
+    uint64_t mem_free = 0;
+    uint64_t mem_used = 0;
+    int mem_pct = 0;
+    uint64_t disk_total = 0;
+    uint64_t disk_free = 0;
+    uint64_t disk_used = 0;
+    int disk_pct = 0;
+    uint64_t uptime_sec = 0;
+    bool network_online = false;
+    bool has_battery = false;
+    int battery_level = -1;
+    bool battery_charging = false;
+    std::string battery_status = "AC Power (No Battery)";
+    std::string platform =
+#ifdef _WIN32
+        "win32";
+#else
+        "linux";
+#endif
+};
+
+SystemTelemetrySnapshot collectSystemTelemetry() {
+    SystemTelemetrySnapshot snap;
+    auto nic = NetV3Transport::detectPrimaryInterface();
+    snap.network_online = (!nic.ip.empty() && nic.ip != "127.0.0.1");
+
+#ifdef _WIN32
+    static std::mutex cpu_mtx;
+    static bool cpu_primed = false;
+    static uint64_t prev_idle = 0, prev_kernel = 0, prev_user = 0;
+
+    auto readWinCpu = [](uint64_t& idle, uint64_t& kernel, uint64_t& user) -> bool {
+        FILETIME ft_idle{}, ft_kernel{}, ft_user{};
+        if (!GetSystemTimes(&ft_idle, &ft_kernel, &ft_user)) return false;
+        auto toU64 = [](const FILETIME& ft) -> uint64_t {
+            return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
+        };
+        idle = toU64(ft_idle);
+        kernel = toU64(ft_kernel);
+        user = toU64(ft_user);
+        return true;
+    };
+
+    {
+        std::lock_guard<std::mutex> lk(cpu_mtx);
+        uint64_t idle = 0, kernel = 0, user = 0;
+        if (!cpu_primed) {
+            if (readWinCpu(prev_idle, prev_kernel, prev_user)) {
+                cpu_primed = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            }
+        }
+        if (cpu_primed && readWinCpu(idle, kernel, user)) {
+            uint64_t didle = (idle >= prev_idle) ? (idle - prev_idle) : 0;
+            uint64_t dkernel = (kernel >= prev_kernel) ? (kernel - prev_kernel) : 0;
+            uint64_t duser = (user >= prev_user) ? (user - prev_user) : 0;
+            uint64_t dtotal = dkernel + duser;
+            if (dtotal > 0 && dtotal >= didle) {
+                double busy = static_cast<double>(dtotal - didle);
+                snap.cpu_pct = std::clamp(static_cast<int>((busy * 100.0 / static_cast<double>(dtotal)) + 0.5), 0, 100);
+            }
+            prev_idle = idle;
+            prev_kernel = kernel;
+            prev_user = user;
+        }
+    }
+
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (GlobalMemoryStatusEx(&ms)) {
+        snap.mem_total = ms.ullTotalPhys;
+        snap.mem_free = ms.ullAvailPhys;
+        snap.mem_used = (snap.mem_total >= snap.mem_free) ? (snap.mem_total - snap.mem_free) : 0;
+        snap.mem_pct = std::clamp(static_cast<int>(ms.dwMemoryLoad), 0, 100);
+    }
+
+    std::wstring disk_root = L"C:\\";
+    std::string exe_dir = Win32WebView2Host::executableDirectory();
+    if (exe_dir.size() >= 2 && exe_dir[1] == ':') {
+        std::wstring wdrive = toWide(exe_dir.substr(0, 2) + "\\");
+        if (!wdrive.empty()) disk_root = wdrive;
+    }
+    ULARGE_INTEGER avail_bytes{}, total_bytes{}, free_bytes{};
+    if (GetDiskFreeSpaceExW(disk_root.c_str(), &avail_bytes, &total_bytes, &free_bytes)) {
+        snap.disk_total = total_bytes.QuadPart;
+        snap.disk_free = avail_bytes.QuadPart;
+        snap.disk_used = (snap.disk_total >= snap.disk_free) ? (snap.disk_total - snap.disk_free) : 0;
+        if (snap.disk_total > 0) {
+            double pct = static_cast<double>(snap.disk_used) * 100.0 / static_cast<double>(snap.disk_total);
+            snap.disk_pct = std::clamp(static_cast<int>(pct + 0.5), 0, 100);
+        }
+    }
+
+    snap.uptime_sec = GetTickCount64() / 1000ULL;
+
+    SYSTEM_POWER_STATUS sps{};
+    if (GetSystemPowerStatus(&sps)) {
+        bool no_system_battery = ((sps.BatteryFlag & 128) != 0) || (sps.BatteryFlag == 255);
+        if (!no_system_battery && sps.BatteryLifePercent <= 100) {
+            snap.has_battery = true;
+            snap.battery_level = static_cast<int>(sps.BatteryLifePercent);
+            snap.battery_charging = (sps.ACLineStatus == 1) || ((sps.BatteryFlag & 8) != 0);
+            if ((sps.BatteryFlag & 8) != 0) {
+                snap.battery_status = "Charging";
+            } else if (sps.ACLineStatus == 1) {
+                snap.battery_status = "AC Connected";
+            } else {
+                snap.battery_status = "Discharging";
+            }
+        } else {
+            snap.has_battery = false;
+            snap.battery_level = -1;
+            snap.battery_charging = false;
+            snap.battery_status = (sps.ACLineStatus == 1) ? "AC Power (No Battery)" : "No Battery";
+        }
+    }
+#else
+    static std::mutex cpu_mtx;
+    static bool cpu_primed = false;
+    static uint64_t prev_idle = 0, prev_total = 0;
+
+    auto readLinuxCpu = [](uint64_t& idle_out, uint64_t& total_out) -> bool {
+        std::ifstream f("/proc/stat");
+        if (!f) return false;
+        std::string label;
+        uint64_t user = 0, nice = 0, sys = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0;
+        if (!(f >> label >> user >> nice >> sys >> idle >> iowait >> irq >> softirq >> steal)) return false;
+        if (label != "cpu") return false;
+        idle_out = idle + iowait;
+        total_out = user + nice + sys + idle + iowait + irq + softirq + steal;
+        return true;
+    };
+
+    {
+        std::lock_guard<std::mutex> lk(cpu_mtx);
+        uint64_t idle = 0, total = 0;
+        if (!cpu_primed) {
+            if (readLinuxCpu(prev_idle, prev_total)) {
+                cpu_primed = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            }
+        }
+        if (cpu_primed && readLinuxCpu(idle, total)) {
+            uint64_t didle = (idle >= prev_idle) ? (idle - prev_idle) : 0;
+            uint64_t dtotal = (total >= prev_total) ? (total - prev_total) : 0;
+            if (dtotal > 0 && dtotal >= didle) {
+                double busy = static_cast<double>(dtotal - didle);
+                snap.cpu_pct = std::clamp(static_cast<int>((busy * 100.0 / static_cast<double>(dtotal)) + 0.5), 0, 100);
+            }
+            prev_idle = idle;
+            prev_total = total;
+        }
+    }
+
+    {
+        std::ifstream memf("/proc/meminfo");
+        std::string key;
+        uint64_t val_kb = 0;
+        std::string unit;
+        uint64_t mem_total_kb = 0, mem_avail_kb = 0, mem_free_kb = 0;
+        while (memf >> key >> val_kb) {
+            std::getline(memf, unit);
+            if (key == "MemTotal:") mem_total_kb = val_kb;
+            else if (key == "MemAvailable:") mem_avail_kb = val_kb;
+            else if (key == "MemFree:") mem_free_kb = val_kb;
+        }
+        uint64_t avail_kb = (mem_avail_kb > 0) ? mem_avail_kb : mem_free_kb;
+        snap.mem_total = mem_total_kb * 1024ULL;
+        snap.mem_free = avail_kb * 1024ULL;
+        snap.mem_used = (snap.mem_total >= snap.mem_free) ? (snap.mem_total - snap.mem_free) : 0;
+        if (snap.mem_total > 0) {
+            snap.mem_pct = std::clamp(static_cast<int>((static_cast<double>(snap.mem_used) * 100.0 / static_cast<double>(snap.mem_total)) + 0.5), 0, 100);
+        }
+    }
+
+    {
+        struct statvfs st{};
+        if (statvfs("/", &st) == 0 && st.f_blocks > 0) {
+            uint64_t bsize = st.f_frsize > 0 ? static_cast<uint64_t>(st.f_frsize) : static_cast<uint64_t>(st.f_bsize);
+            snap.disk_total = static_cast<uint64_t>(st.f_blocks) * bsize;
+            snap.disk_free = static_cast<uint64_t>(st.f_bavail) * bsize;
+            snap.disk_used = (snap.disk_total >= snap.disk_free) ? (snap.disk_total - snap.disk_free) : 0;
+            if (snap.disk_total > 0) {
+                snap.disk_pct = std::clamp(static_cast<int>((static_cast<double>(snap.disk_used) * 100.0 / static_cast<double>(snap.disk_total)) + 0.5), 0, 100);
+            }
+        }
+    }
+
+    {
+        std::ifstream upf("/proc/uptime");
+        double up_s = 0.0;
+        if (upf >> up_s && up_s >= 0.0) {
+            snap.uptime_sec = static_cast<uint64_t>(up_s);
+        }
+    }
+
+    for (const char* bat_name : {"BAT0", "BAT1", "BATT", "BATC"}) {
+        std::string cap_path = std::string("/sys/class/power_supply/") + bat_name + "/capacity";
+        std::ifstream capf(cap_path);
+        int cap = -1;
+        if (capf >> cap && cap >= 0 && cap <= 100) {
+            snap.has_battery = true;
+            snap.battery_level = cap;
+            std::string st_path = std::string("/sys/class/power_supply/") + bat_name + "/status";
+            std::ifstream stf(st_path);
+            std::string st_str;
+            if (stf) std::getline(stf, st_str);
+            while (!st_str.empty() && (st_str.back() == '\r' || st_str.back() == '\n' || st_str.back() == ' ')) {
+                st_str.pop_back();
+            }
+            if (st_str.empty()) st_str = "Present";
+            snap.battery_status = st_str;
+            std::string low = st_str;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            snap.battery_charging = (low == "charging" || low == "full");
+            break;
+        }
+    }
+#endif
+    return snap;
+}
+
+}  // namespace
+
 std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) {
     std::string id = jsonExtractString(rpc_json, "id").value_or("0");
     std::string method = jsonExtractString(rpc_json, "method").value_or("");
@@ -859,6 +1268,7 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
             << "\"relaunch_exe\": \"" << jsonEscape(relaunchExeName()) << "\", "
             << "\"proto_ver\": \"3.0\", "
             << "\"tcp_port\": " << transport_.activeTcpPort() << ", "
+            << "\"session_port\": " << transport_.activeSessionPort() << ", "
             << "\"udp_beacon_port\": " << transport_.activeUdpBeaconPort() << ", "
             << "\"udp_bypass_port\": " << transport_.activeUdpBypassPort() << ", "
             << "\"native_dlls\": " << hardware_.loadedDllCount() << ", "
@@ -972,6 +1382,40 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return oss.str();
     }
 
+    if (method == "get_system_telemetry") {
+        auto s = collectSystemTelemetry();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"cpu_pct\": " << s.cpu_pct << ", "
+            << "\"mem_total\": " << s.mem_total << ", "
+            << "\"mem_free\": " << s.mem_free << ", "
+            << "\"mem_used\": " << s.mem_used << ", "
+            << "\"mem_pct\": " << s.mem_pct << ", "
+            << "\"disk_total\": " << s.disk_total << ", "
+            << "\"disk_free\": " << s.disk_free << ", "
+            << "\"disk_used\": " << s.disk_used << ", "
+            << "\"disk_pct\": " << s.disk_pct << ", "
+            << "\"uptime_sec\": " << s.uptime_sec << ", "
+            << "\"network_online\": " << (s.network_online ? "true" : "false") << ", "
+            << "\"has_battery\": " << (s.has_battery ? "true" : "false") << ", "
+            << "\"battery_level\": " << s.battery_level << ", "
+            << "\"battery_charging\": " << (s.battery_charging ? "true" : "false") << ", "
+            << "\"battery_status\": \"" << jsonEscape(s.battery_status) << "\", "
+            << "\"platform\": \"" << jsonEscape(s.platform) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_site_secret_status") {
+        std::string sec = transport_.siteSecret();
+        std::string fp = CryptoV3::sha256Hex("fp:" + sec).substr(0, 12);
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"configured\": " << (sec.size() >= 8 ? "true" : "false") << ", "
+            << "\"secret_length\": " << sec.size() << ", "
+            << "\"fingerprint\": \"" << jsonEscape(fp) << "\"}";
+        return oss.str();
+    }
+
     if (method == "set_site_secret") {
         std::string next_secret = jsonExtractString(rpc_json, "site_secret").value_or("");
         if (next_secret.size() < 8) {
@@ -979,7 +1423,66 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         }
         transport_.setSiteSecret(next_secret);
         saveSiteSecret(dataDirName(), next_secret);
-        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"message\": \"Site secret updated\"}";
+        std::string fp = CryptoV3::sha256Hex("fp:" + next_secret).substr(0, 12);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"fingerprint\": \"" + jsonEscape(fp) + "\", \"message\": \"Site secret updated\"}";
+    }
+
+    if (method == "set_always_on_top") {
+        bool enabled = jsonExtractBool(rpc_json, "enabled").value_or(false);
+        setAlwaysOnTop(enabled);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"always_on_top\": " +
+               std::string(enabled ? "true" : "false") + "}";
+    }
+
+    if (method == "get_auto_start") {
+        bool enabled = getAutoStartEnabled(dataDirName());
+#ifdef _WIN32
+        bool supported = true;
+#else
+        bool supported = false;
+#endif
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"enabled\": " +
+               std::string(enabled ? "true" : "false") + ", \"supported\": " +
+               std::string(supported ? "true" : "false") + "}";
+    }
+
+    if (method == "set_auto_start") {
+        bool req_enabled = jsonExtractBool(rpc_json, "enabled").value_or(false);
+        bool tray = jsonExtractBool(rpc_json, "start_in_tray").value_or(true);
+        bool ok = setAutoStartEnabled(dataDirName(), req_enabled, tray);
+        bool actual = getAutoStartEnabled(dataDirName());
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"enabled\": " + std::string(actual ? "true" : "false") + "}";
+    }
+
+    if (method == "lock_workstation") {
+        bool ok = hardware_.lockWorkstation();
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") + "}";
+    }
+
+    if (method == "window_action") {
+        std::string action = jsonExtractString(rpc_json, "action").value_or("show");
+#ifdef _WIN32
+        if (active_hwnd_) {
+            HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+            if (action == "minimize") {
+                ShowWindow(hwnd, config_.minimize_to_tray ? SW_HIDE : SW_MINIMIZE);
+            } else if (action == "hide_to_tray") {
+                ShowWindow(hwnd, SW_HIDE);
+            } else if (action == "maximize" || action == "toggle_maximize") {
+                ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+            } else if (action == "restore") {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+        }
+#else
+        (void)action;
+#endif
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
     }
 
     if (method == "send_v3_command") {
@@ -1019,9 +1522,10 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
     if (method == "native_power_action") {
         std::string action = jsonExtractString(rpc_json, "action").value_or("alarm");
         int grace = static_cast<int>(jsonExtractInt64(rpc_json, "grace_sec").value_or(0));
+        bool force_close = jsonExtractBool(rpc_json, "force_close").value_or(true);
         bool ok = (action == "cancel")
             ? hardware_.cancelScheduledPower()
-            : hardware_.executePowerAction(action, grace, true);
+            : hardware_.executePowerAction(action, grace, force_close);
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") + "}";
     }
 
@@ -1094,6 +1598,21 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
            jsonEscape(method) + "\"}";
 }
 
+void Win32WebView2Host::postEventToWebView(const std::string& event_json) {
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    if (!hwnd || !IsWindow(hwnd) || event_json.empty()) {
+        return;
+    }
+    auto* heap_payload = new std::string(event_json);
+    if (!PostMessageW(hwnd, WM_POST_WEB_EVENT, 0, reinterpret_cast<LPARAM>(heap_payload))) {
+        delete heap_payload;
+    }
+#else
+    (void)event_json;
+#endif
+}
+
 int Win32WebView2Host::runDesktopAppLoop() {
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -1111,6 +1630,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     ctx.min_height = config_.min_height > 0
         ? config_.min_height
         : (config_.role == AppRole::NetworkScheduler ? 680 : 560);
+    ctx.minimize_to_tray = config_.minimize_to_tray;
 
     HICON app_icon = nullptr;
     {
@@ -1146,6 +1666,12 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(c));
                 return 0;
             }
+            case WM_SYSCOMMAND:
+                if ((wp & 0xFFF0) == SC_MINIMIZE && c && c->host && c->host->isMinimizeToTray()) {
+                    ShowWindow(hwnd, SW_HIDE);
+                    return 0;
+                }
+                break;
             case WM_GETMINMAXINFO:
                 if (c) {
                     auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
@@ -1188,6 +1714,19 @@ int Win32WebView2Host::runDesktopAppLoop() {
                     DestroyWindow(hwnd);
                 }
                 return 0;
+            case WM_POST_WEB_EVENT: {
+                auto* payload_ptr = reinterpret_cast<std::string*>(lp);
+                std::unique_ptr<std::string> payload(payload_ptr);
+#if PC_HAS_WEBVIEW2_HEADER
+                if (payload && c && !c->wv_state.window_destroyed.load() && c->wv_state.webview) {
+                    std::wstring wjson = toWide(*payload);
+                    c->wv_state.webview->PostWebMessageAsJson(wjson.c_str());
+                }
+#else
+                (void)payload;
+#endif
+                return 0;
+            }
             case WM_FALLBACK_UPDATE_PROMPT: {
                 auto* rel_ptr = reinterpret_cast<ReleaseManifest*>(lp);
                 if (rel_ptr && c && c->host) {
@@ -1296,7 +1835,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
 
     std::wstring wTitle = toWide(config_.app_title);
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, wTitle.c_str(),
+        config_.always_on_top ? WS_EX_TOPMOST : 0, wc.lpszClassName, wTitle.c_str(),
         WS_OVERLAPPEDWINDOW,
         init_x, init_y, init_w, init_h,
         nullptr, nullptr, hInst, &ctx

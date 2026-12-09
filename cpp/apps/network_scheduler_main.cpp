@@ -5,6 +5,7 @@
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -58,18 +59,59 @@ struct FleetHostRecord {
     int rules_count = 0;
     double latency_ms = 0.0;
     bool timer_running = false;
+    bool timer_paused = false;
     int remaining_seconds = 0;
     std::string active_mode;
+    bool paired = false;
+    bool same_pc_linked = false;
+    bool session_connected = false;
+    int queued_count = 0;
     int64_t last_seen_utc = 0;
     std::string status = "offline";
     std::string last_ack = "Saved";
     std::string last_error;
 };
 
+struct PendingCommandEntry {
+    std::string queue_id;
+    std::string target_ip;
+    uint16_t target_port = 9988;
+    std::string target_hwid;
+    std::string kind = "power";   // power | rules_sync | profile | clear | timer_control
+    std::string cmd;
+    std::string summary_label;
+    std::string payload_json;
+    int64_t created_utc = 0;
+    int64_t expires_utc = 0;      // 0 means never expires
+    int attempts = 0;
+    std::string status = "queued"; // queued | sending | delivered | expired | cancelled
+    std::string last_error;
+};
+
+struct OutgoingPairingSession {
+    std::string req_id;
+    std::string target_ip;
+    uint16_t target_port = 9988;
+    std::string client_hwid;
+    std::string client_hostname;
+    std::string sas_code;
+    std::string status = "awaiting_approval"; // awaiting_approval | completed | declined | error
+    std::string message;
+    pc_v3::EcdhKeyPair kp;
+    int64_t created_utc = 0;
+    int64_t expires_utc = 0;
+};
+
 struct FleetControlState {
     std::mutex roster_mtx;
+    std::mutex queue_mtx;
+    std::mutex pairing_mtx;
     std::string roster_file = "fleet_roster_v3.json";
+    std::string queue_file = "pending_queue_v3.json";
     std::unordered_map<std::string, FleetHostRecord> hosts;
+    std::unordered_map<std::string, std::string> cached_rules_by_ip;
+    std::vector<PendingCommandEntry> queue;
+    std::unordered_map<std::string, OutgoingPairingSession> pairing_sessions;
 };
 
 std::string serializeHostJson(const FleetHostRecord& h) {
@@ -87,14 +129,37 @@ std::string serializeHostJson(const FleetHostRecord& h) {
         << "\", \"is_self\": " << (h.is_self ? "true" : "false")
         << ", \"tier\": \"" << pc_v3::jsonEscape(h.tier)
         << "\", \"rules_count\": " << h.rules_count
-        << ", \"latency_ms\": " << (h.status == "online" ? std::max(1, static_cast<int>(h.latency_ms + 0.5)) : 0)
+        << ", \"latency_ms\": " << (h.status == "online" && h.latency_ms > 0.0 ? std::max(1, static_cast<int>(h.latency_ms + 0.5)) : 0)
         << ", \"timer_running\": " << (h.timer_running ? "true" : "false")
+        << ", \"timer_paused\": " << (h.timer_paused ? "true" : "false")
         << ", \"remaining_seconds\": " << h.remaining_seconds
         << ", \"active_mode\": \"" << pc_v3::jsonEscape(h.active_mode)
-        << "\", \"last_seen_utc\": " << h.last_seen_utc
+        << "\", \"paired\": " << (h.paired ? "true" : "false")
+        << ", \"same_pc_linked\": " << (h.same_pc_linked ? "true" : "false")
+        << ", \"session_connected\": " << (h.session_connected ? "true" : "false")
+        << ", \"queued_count\": " << h.queued_count
+        << ", \"last_seen_utc\": " << h.last_seen_utc
         << ", \"status\": \"" << pc_v3::jsonEscape(h.status)
         << "\", \"last_ack\": \"" << pc_v3::jsonEscape(h.last_ack)
         << "\", \"last_error\": \"" << pc_v3::jsonEscape(h.last_error) << "\"}";
+    return oss.str();
+}
+
+std::string serializeQueueEntryJson(const PendingCommandEntry& q) {
+    std::ostringstream oss;
+    oss << "{\"queue_id\": \"" << pc_v3::jsonEscape(q.queue_id)
+        << "\", \"target_ip\": \"" << pc_v3::jsonEscape(q.target_ip)
+        << "\", \"target_port\": " << q.target_port
+        << ", \"target_hwid\": \"" << pc_v3::jsonEscape(q.target_hwid)
+        << "\", \"kind\": \"" << pc_v3::jsonEscape(q.kind)
+        << "\", \"cmd\": \"" << pc_v3::jsonEscape(q.cmd)
+        << "\", \"summary_label\": \"" << pc_v3::jsonEscape(q.summary_label)
+        << "\", \"payload_json\": \"" << pc_v3::jsonEscape(q.payload_json)
+        << "\", \"created_utc\": " << q.created_utc
+        << ", \"expires_utc\": " << q.expires_utc
+        << ", \"attempts\": " << q.attempts
+        << ", \"status\": \"" << pc_v3::jsonEscape(q.status)
+        << "\", \"last_error\": \"" << pc_v3::jsonEscape(q.last_error) << "\"}";
     return oss.str();
 }
 
@@ -137,13 +202,78 @@ void loadFleetRoster(FleetControlState& state) {
         rec.rules_count = static_cast<int>(pc_v3::jsonExtractInt64(line, "rules_count").value_or(0));
         rec.latency_ms = static_cast<double>(pc_v3::jsonExtractInt64(line, "latency_ms").value_or(0));
         rec.timer_running = pc_v3::jsonExtractBool(line, "timer_running").value_or(false);
+        rec.timer_paused = pc_v3::jsonExtractBool(line, "timer_paused").value_or(false);
         rec.remaining_seconds = static_cast<int>(pc_v3::jsonExtractInt64(line, "remaining_seconds").value_or(0));
         rec.active_mode = pc_v3::jsonExtractString(line, "active_mode").value_or("");
+        rec.paired = pc_v3::jsonExtractBool(line, "paired").value_or(false);
+        rec.same_pc_linked = pc_v3::jsonExtractBool(line, "same_pc_linked").value_or(false);
+        rec.session_connected = false;
+        rec.queued_count = static_cast<int>(pc_v3::jsonExtractInt64(line, "queued_count").value_or(0));
         rec.last_seen_utc = pc_v3::jsonExtractInt64(line, "last_seen_utc").value_or(0);
         rec.status = pc_v3::jsonExtractString(line, "status").value_or("offline");
         rec.last_ack = pc_v3::jsonExtractString(line, "last_ack").value_or("Saved");
         rec.last_error = pc_v3::jsonExtractString(line, "last_error").value_or("");
         state.hosts[rec.ip] = std::move(rec);
+    }
+}
+
+void savePendingQueue(const FleetControlState& state) {
+    std::ofstream out(utf8RosterPath(state.queue_file), std::ios::trunc);
+    if (!out) return;
+    out << "[\n";
+    for (size_t i = 0; i < state.queue.size(); ++i) {
+        out << "  " << serializeQueueEntryJson(state.queue[i]);
+        if (i + 1 < state.queue.size()) out << ",";
+        out << "\n";
+    }
+    out << "]\n";
+}
+
+void loadPendingQueue(FleetControlState& state) {
+    std::ifstream in(utf8RosterPath(state.queue_file));
+    if (!in) return;
+    std::string line;
+    while (std::getline(in, line)) {
+        auto qid = pc_v3::jsonExtractString(line, "queue_id");
+        if (!qid.has_value() || qid->empty()) continue;
+        PendingCommandEntry e;
+        e.queue_id = *qid;
+        e.target_ip = pc_v3::jsonExtractString(line, "target_ip").value_or("");
+        e.target_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(line, "target_port").value_or(9988));
+        e.target_hwid = pc_v3::jsonExtractString(line, "target_hwid").value_or("");
+        e.kind = pc_v3::jsonExtractString(line, "kind").value_or("power");
+        e.cmd = pc_v3::jsonExtractString(line, "cmd").value_or("");
+        e.summary_label = pc_v3::jsonExtractString(line, "summary_label").value_or("");
+        e.payload_json = pc_v3::jsonExtractString(line, "payload_json").value_or("");
+        e.created_utc = pc_v3::jsonExtractInt64(line, "created_utc").value_or(0);
+        e.expires_utc = pc_v3::jsonExtractInt64(line, "expires_utc").value_or(0);
+        e.attempts = static_cast<int>(pc_v3::jsonExtractInt64(line, "attempts").value_or(0));
+        e.status = pc_v3::jsonExtractString(line, "status").value_or("queued");
+        e.last_error = pc_v3::jsonExtractString(line, "last_error").value_or("");
+        if (!e.target_ip.empty() && !e.payload_json.empty()) {
+            state.queue.push_back(std::move(e));
+        }
+    }
+}
+
+void refreshQueuedCounts(FleetControlState& state) {
+    std::unordered_map<std::string, int> counts;
+    {
+        std::lock_guard<std::mutex> qlk(state.queue_mtx);
+        int64_t now = pc_v3::CryptoV3::currentUtcSeconds();
+        for (auto& q : state.queue) {
+            if (q.status == "queued" && q.expires_utc > 0 && now > q.expires_utc) {
+                q.status = "expired";
+            }
+            if (q.status == "queued") {
+                counts[q.target_ip] += 1;
+            }
+        }
+    }
+    std::lock_guard<std::mutex> rlk(state.roster_mtx);
+    for (auto& [ip, rec] : state.hosts) {
+        auto it = counts.find(ip);
+        rec.queued_count = (it != counts.end()) ? it->second : 0;
     }
 }
 
@@ -183,6 +313,26 @@ std::vector<pc_v3::DispatchTarget> parseTargetsCsv(const std::string& csv, uint1
     return targets;
 }
 
+int countJsonArrayObjects(const std::string& arr_json) {
+    int count = 0;
+    int depth = 0;
+    bool in_str = false;
+    bool esc = false;
+    for (char c : arr_json) {
+        if (esc) { esc = false; continue; }
+        if (c == '\\' && in_str) { esc = true; continue; }
+        if (c == '"') { in_str = !in_str; continue; }
+        if (in_str) continue;
+        if (c == '[' || c == '{') {
+            if (c == '{' && depth == 1) ++count;
+            ++depth;
+        } else if (c == ']' || c == '}') {
+            if (depth > 0) --depth;
+        }
+    }
+    return count;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -200,8 +350,6 @@ int main(int argc, char** argv) {
         else if (arg == "--check-update") check_update = true;
         else if (arg == "--secret" && i + 1 < argc) cli_secret = argv[++i];
     }
-
-    std::string site_secret = Win32WebView2Host::loadOrCreateSiteSecret("PowerNetworkScheduler", cli_secret);
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
@@ -237,6 +385,11 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // Same-PC shared anchor auto-linking
+    std::string site_secret = Win32WebView2Host::resolveSamePcSiteSecret(
+        "PowerNetworkScheduler", cli_secret, true, nullptr
+    );
+
     const std::string lic_path = Win32WebView2Host::writableDataPath("scheduler_v3.lic", "PowerNetworkScheduler");
     LicenseEngine license;
     license.loadFromFile(lic_path);
@@ -247,47 +400,399 @@ int main(int argc, char** argv) {
 
     FleetControlState fleet;
     fleet.roster_file = Win32WebView2Host::writableDataPath("fleet_roster_v3.json", "PowerNetworkScheduler");
+    fleet.queue_file = Win32WebView2Host::writableDataPath("pending_queue_v3.json", "PowerNetworkScheduler");
     loadFleetRoster(fleet);
+    loadPendingQueue(fleet);
+    refreshQueuedCounts(fleet);
 
     TransportConfig cfg;
     cfg.tcp_port = 9988;
+    cfg.session_port = 9989;
     cfg.udp_bypass_port = 9985;
     cfg.udp_beacon_port = 9986;
 
     NetV3Transport transport(license, site_secret, cfg);
+
+    std::mutex host_ptr_mtx;
+    Win32WebView2Host* active_host_ptr = nullptr;
+    auto pushWebEvent = [&](const std::string& json_ev) {
+        std::lock_guard<std::mutex> lk(host_ptr_mtx);
+        if (active_host_ptr) {
+            active_host_ptr->postEventToWebView(json_ev);
+        }
+    };
+
+    auto buildQueueEventJson = [&]() -> std::string {
+        std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+        std::ostringstream oss;
+        oss << "{\"event\":\"pending_queue_update\",\"items\":[";
+        for (size_t i = 0; i < fleet.queue.size(); ++i) {
+            oss << serializeQueueEntryJson(fleet.queue[i]);
+            if (i + 1 < fleet.queue.size()) oss << ",";
+        }
+        oss << "]}";
+        return oss.str();
+    };
+
+    auto enqueueCommand = [&](
+        const std::string& target_ip,
+        uint16_t target_port,
+        const std::string& target_hwid,
+        const std::string& kind,
+        const std::string& cmd,
+        const std::string& summary_label,
+        const std::string& payload_json,
+        int64_t override_ttl_sec = -1
+    ) -> std::string {
+        int64_t now = CryptoV3::currentUtcSeconds();
+        int64_t ttl = override_ttl_sec;
+        if (ttl < 0) {
+            ttl = (kind == "power") ? 1800 : 604800; // 30m default for immediate power; 7d for rules/sync
+        }
+        PendingCommandEntry e;
+        e.queue_id = "q-" + CryptoV3::generateNonceHex(6);
+        e.target_ip = target_ip;
+        e.target_port = target_port > 0 ? target_port : cfg.tcp_port;
+        e.target_hwid = target_hwid;
+        e.kind = kind;
+        e.cmd = cmd;
+        e.summary_label = summary_label;
+        e.payload_json = payload_json;
+        e.created_utc = now;
+        e.expires_utc = (ttl > 0) ? (now + ttl) : 0;
+        e.status = "queued";
+
+        {
+            std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+            fleet.queue.push_back(e);
+            if (fleet.queue.size() > 500) {
+                fleet.queue.erase(fleet.queue.begin());
+            }
+            savePendingQueue(fleet);
+        }
+        refreshQueuedCounts(fleet);
+        pushWebEvent(buildQueueEventJson());
+        return e.queue_id;
+    };
+
+    std::atomic<bool> shutting_down{false};
+    std::atomic<int> active_bg_workers{0};
+    struct BgWorkerGuard {
+        std::atomic<int>& cnt;
+        explicit BgWorkerGuard(std::atomic<int>& c, bool pre_incremented = false) : cnt(c) {
+            if (!pre_incremented) cnt.fetch_add(1);
+        }
+        ~BgWorkerGuard() { cnt.fetch_sub(1); }
+    };
+
+    std::atomic<bool> flush_busy{false};
+    auto flushPendingQueueForHost = [&](const std::string& target_ip, const std::string& target_hwid) {
+        if (shutting_down.load() || flush_busy.exchange(true)) {
+            return;
+        }
+        BgWorkerGuard worker_guard(active_bg_workers);
+        std::vector<PendingCommandEntry> candidates;
+        int64_t now = CryptoV3::currentUtcSeconds();
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+            for (auto& q : fleet.queue) {
+                if (q.status != "queued") continue;
+                bool match = (!target_ip.empty() && q.target_ip == target_ip) ||
+                             (!target_hwid.empty() && !q.target_hwid.empty() && q.target_hwid == target_hwid);
+                if (!match) continue;
+                if (q.expires_utc > 0 && now > q.expires_utc) {
+                    q.status = "expired";
+                    changed = true;
+                    continue;
+                }
+                q.status = "sending";
+                candidates.push_back(q);
+            }
+            if (changed) savePendingQueue(fleet);
+        }
+
+        for (const auto& item : candidates) {
+            bool delivered = false;
+            std::string err_msg;
+            if (!item.target_hwid.empty() && transport.sendSessionFrame(item.target_hwid, item.payload_json)) {
+                delivered = true;
+            } else if (transport.sendSessionFrame(item.target_ip, item.payload_json)) {
+                delivered = true;
+            } else {
+                auto tcp_res = transport.sendTcpCommandV3(item.target_ip, item.target_port, item.payload_json);
+                delivered = tcp_res.ok;
+                err_msg = tcp_res.message;
+            }
+
+            std::string flushed_label;
+            {
+                std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+                for (auto& q : fleet.queue) {
+                    if (q.queue_id == item.queue_id) {
+                        q.attempts += 1;
+                        flushed_label = q.summary_label;
+                        if (delivered) {
+                            q.status = "delivered";
+                            q.last_error.clear();
+                        } else {
+                            q.status = "queued";
+                            q.last_error = err_msg;
+                        }
+                        break;
+                    }
+                }
+                savePendingQueue(fleet);
+            }
+            {
+                std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                auto it = fleet.hosts.find(item.target_ip);
+                if (it != fleet.hosts.end()) {
+                    if (delivered) {
+                        it->second.status = "online";
+                        it->second.last_ack = "Queued Sent (" + flushed_label + ")";
+                        it->second.last_error.clear();
+                        it->second.last_seen_utc = CryptoV3::currentUtcSeconds();
+                    } else if (!err_msg.empty()) {
+                        it->second.last_error = err_msg;
+                    }
+                    saveFleetRoster(fleet);
+                }
+            }
+            changed = true;
+        }
+
+        if (changed) {
+            refreshQueuedCounts(fleet);
+            pushWebEvent(buildQueueEventJson());
+            pushWebEvent("{\"event\":\"fleet_update\"}");
+        }
+        flush_busy.store(false);
+    };
+
+    // Scheduler pairing confirmation handler on TCP 9988
+    transport.setPairingHandler([&](const std::string& raw_json, const std::string& peer_ip) -> std::string {
+        std::string op = jsonExtractString(raw_json, "pairing_op").value_or("");
+        if (op != "pair_confirm") {
+            return "{\"ok\": false, \"message\": \"Unsupported scheduler pairing_op\"}";
+        }
+        std::string req_id = jsonExtractString(raw_json, "req_id").value_or("");
+        bool approved = jsonExtractBool(raw_json, "approved").value_or(false);
+        std::string client_hwid = jsonExtractString(raw_json, "client_hwid").value_or("");
+        std::string client_pub = jsonExtractString(raw_json, "client_pubkey_hex").value_or("");
+        std::string proof_hmac = jsonExtractString(raw_json, "proof_hmac").value_or("");
+
+        OutgoingPairingSession sess_copy;
+        {
+            std::lock_guard<std::mutex> plk(fleet.pairing_mtx);
+            auto it = fleet.pairing_sessions.find(req_id);
+            if (it == fleet.pairing_sessions.end()) {
+                return "{\"ok\": false, \"message\": \"Unknown pairing request ID\"}";
+            }
+            if (!approved) {
+                it->second.status = "declined";
+                it->second.message = "Client declined pairing";
+                std::string ev = "{\"event\":\"pairing_update\",\"req_id\":\"" + jsonEscape(req_id) +
+                    "\",\"target_ip\":\"" + jsonEscape(it->second.target_ip) +
+                    "\",\"status\":\"declined\"}";
+                pushWebEvent(ev);
+                return "{\"ok\": true, \"status\": \"declined\"}";
+            }
+            sess_copy = it->second;
+        }
+
+        auto shared_x = CryptoV3::computeEcdhP256SharedSecretHex(sess_copy.kp.private_key_hex, client_pub);
+        if (!shared_x.has_value()) {
+            return "{\"ok\": false, \"message\": \"ECDH shared secret derivation failed\"}";
+        }
+        std::string wrap_key = CryptoV3::derivePairingWrapKey(*shared_x, license.deviceHwid(), client_hwid);
+        std::string expected_proof = CryptoV3::hmacSha256Hex(wrap_key, "APPROVE:" + req_id);
+        if (!CryptoV3::constantTimeEquals(proof_hmac, expected_proof)) {
+            return "{\"ok\": false, \"message\": \"Invalid pairing proof HMAC\"}";
+        }
+
+        std::string sealed_secret = CryptoV3::sealPayload(transport.siteSecret(), wrap_key);
+        {
+            std::lock_guard<std::mutex> plk(fleet.pairing_mtx);
+            auto it = fleet.pairing_sessions.find(req_id);
+            if (it != fleet.pairing_sessions.end()) {
+                it->second.status = "completed";
+                it->second.message = "Paired securely via ECDH P-256";
+                it->second.client_hwid = client_hwid;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+            auto& rec = fleet.hosts[sess_copy.target_ip.empty() ? peer_ip : sess_copy.target_ip];
+            if (rec.ip.empty()) rec.ip = sess_copy.target_ip.empty() ? peer_ip : sess_copy.target_ip;
+            rec.port = sess_copy.target_port;
+            rec.hwid = client_hwid;
+            if (!sess_copy.client_hostname.empty()) rec.hostname = sess_copy.client_hostname;
+            rec.paired = true;
+            rec.status = "online";
+            rec.last_ack = "Paired v3.0";
+            rec.last_seen_utc = CryptoV3::currentUtcSeconds();
+            saveFleetRoster(fleet);
+        }
+        pushWebEvent("{\"event\":\"pairing_update\",\"req_id\":\"" + jsonEscape(req_id) +
+                     "\",\"target_ip\":\"" + jsonEscape(sess_copy.target_ip) +
+                     "\",\"status\":\"completed\"}");
+        pushWebEvent("{\"event\":\"fleet_update\"}");
+
+        std::ostringstream oss;
+        oss << "{\"ok\": true, \"status\": \"completed\", "
+            << "\"scheduler_hwid\": \"" << jsonEscape(license.deviceHwid()) << "\", "
+            << "\"scheduler_session_port\": " << transport.activeSessionPort() << ", "
+            << "\"sealed_secret\": \"" << jsonEscape(sealed_secret) << "\"}";
+        return oss.str();
+    });
+
+    // Persistent Bidirectional TCP 9989 Session Hub
+    transport.startSessionServer(
+        [&](const std::string& session_id, const std::string& peer_ip, const std::string& peer_hwid, const std::string& pt_json) {
+            (void)session_id;
+            std::string ftype = jsonExtractString(pt_json, "type").value_or("heartbeat");
+            if (ftype == "rules_list") {
+                std::string rules_raw = jsonExtractArrayRaw(pt_json, "rules").value_or("[]");
+                int rules_cnt = countJsonArrayObjects(rules_raw);
+                {
+                    std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                    fleet.cached_rules_by_ip[peer_ip] = rules_raw;
+                    auto it = fleet.hosts.find(peer_ip);
+                    if (it != fleet.hosts.end()) {
+                        it->second.rules_count = rules_cnt;
+                        it->second.session_connected = true;
+                        it->second.last_seen_utc = CryptoV3::currentUtcSeconds();
+                        saveFleetRoster(fleet);
+                    }
+                }
+                pushWebEvent("{\"event\":\"device_rules\",\"ip\":\"" + jsonEscape(peer_ip) +
+                             "\",\"rules\":" + rules_raw + "}");
+                pushWebEvent("{\"event\":\"fleet_update\"}");
+                return;
+            }
+
+            {
+                std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
+                auto& rec = fleet.hosts[peer_ip];
+                rec.ip = peer_ip;
+                if (!peer_hwid.empty()) rec.hwid = peer_hwid;
+                if (auto hn = jsonExtractString(pt_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
+                else if (rec.hostname.empty()) rec.hostname = peer_ip;
+                if (auto mc = jsonExtractString(pt_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
+                if (auto tp = jsonExtractInt64(pt_json, "tcp_port")) rec.port = static_cast<uint16_t>(*tp);
+                if (auto tr = jsonExtractString(pt_json, "tier")) rec.tier = *tr;
+                if (auto rc = jsonExtractInt64(pt_json, "rules_count")) rec.rules_count = static_cast<int>(*rc);
+                if (auto run = jsonExtractBool(pt_json, "timer_running")) rec.timer_running = *run;
+                if (auto pau = jsonExtractBool(pt_json, "timer_paused")) rec.timer_paused = *pau;
+                if (auto rem = jsonExtractInt64(pt_json, "remaining_seconds")) rec.remaining_seconds = static_cast<int>(*rem);
+                if (auto am = jsonExtractString(pt_json, "active_mode")) rec.active_mode = *am;
+                if (auto pr = jsonExtractBool(pt_json, "paired")) rec.paired = *pr;
+                if (auto sp = jsonExtractBool(pt_json, "same_pc_linked")) rec.same_pc_linked = *sp;
+                rec.session_connected = true;
+                rec.status = "online";
+                rec.last_seen_utc = CryptoV3::currentUtcSeconds();
+                rec.last_ack = (ftype == "session_auth") ? "Session Active" : "Session Telemetry";
+                rec.last_error.clear();
+                if (rec.seat_no.empty()) rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
+                if (is_new) saveFleetRoster(fleet);
+            }
+            pushWebEvent("{\"event\":\"fleet_update\"}");
+            if (ftype == "session_auth" && !shutting_down.load()) {
+                active_bg_workers.fetch_add(1);
+                std::thread([&, peer_ip, peer_hwid]() {
+                    BgWorkerGuard g(active_bg_workers, true);
+                    flushPendingQueueForHost(peer_ip, peer_hwid);
+                }).detach();
+            }
+        },
+        [&](const std::string&, const std::string& peer_ip, const std::string& peer_hwid, bool connected) {
+            {
+                std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                auto it = fleet.hosts.find(peer_ip);
+                if (it != fleet.hosts.end()) {
+                    it->second.session_connected = connected;
+                    if (!connected && it->second.last_ack.rfind("Session", 0) == 0) {
+                        it->second.last_ack = "Session Closed";
+                    }
+                }
+            }
+            pushWebEvent("{\"event\":\"fleet_update\"}");
+            if (connected && !shutting_down.load()) {
+                active_bg_workers.fetch_add(1);
+                std::thread([&, peer_ip, peer_hwid]() {
+                    BgWorkerGuard g(active_bg_workers, true);
+                    flushPendingQueueForHost(peer_ip, peer_hwid);
+                }).detach();
+            }
+        },
+        cfg.session_port
+    );
+
+    transport.startTcpServer([&](const std::string& pt, const EnvelopeV3&, const std::string&) {
+        return "{\"ok\": true, \"role\": \"scheduler\", \"message\": \"" +
+               jsonEscape("ACK " + jsonExtractString(pt, "type").value_or("ping")) + "\"}";
+    }, cfg.tcp_port);
 
     transport.startUdpBeaconListener([&](const std::string& telemetry_json, const EnvelopeV3& env, const std::string& peer_ip) {
         std::string resolved_mac = jsonExtractString(telemetry_json, "mac").value_or("");
         if (resolved_mac.empty()) {
             resolved_mac = NetV3Transport::lookupArpMac(peer_ip);
         }
-        std::lock_guard<std::mutex> lk(fleet.roster_mtx);
-        bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
-        auto& rec = fleet.hosts[peer_ip];
-        rec.ip = peer_ip;
-        rec.port = static_cast<uint16_t>(jsonExtractInt64(telemetry_json, "port").value_or(9988));
-        rec.hwid = jsonExtractString(telemetry_json, "hwid").value_or(env.sender_hwid);
-        rec.tier = jsonExtractString(telemetry_json, "tier").value_or("TRIAL");
-        if (!resolved_mac.empty()) rec.mac = resolved_mac;
-        auto hn = jsonExtractString(telemetry_json, "hostname");
-        if (hn.has_value() && !hn->empty()) {
-            rec.hostname = *hn;
-        } else if (rec.hostname.empty()) {
-            rec.hostname = peer_ip;
+        std::string peer_hwid;
+        {
+            std::lock_guard<std::mutex> lk(fleet.roster_mtx);
+            bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
+            auto& rec = fleet.hosts[peer_ip];
+            rec.ip = peer_ip;
+            rec.port = static_cast<uint16_t>(jsonExtractInt64(telemetry_json, "port").value_or(9988));
+            rec.hwid = jsonExtractString(telemetry_json, "hwid").value_or(env.sender_hwid);
+            peer_hwid = rec.hwid;
+            rec.tier = jsonExtractString(telemetry_json, "tier").value_or("TRIAL");
+            if (!resolved_mac.empty()) rec.mac = resolved_mac;
+            auto hn = jsonExtractString(telemetry_json, "hostname");
+            if (hn.has_value() && !hn->empty()) {
+                rec.hostname = *hn;
+            } else if (rec.hostname.empty()) {
+                rec.hostname = peer_ip;
+            }
+            if (rec.seat_no.empty()) {
+                rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
+            }
+            rec.rules_count = static_cast<int>(jsonExtractInt64(telemetry_json, "rules_count").value_or(rec.rules_count));
+            rec.timer_running = jsonExtractBool(telemetry_json, "timer_running").value_or(rec.timer_running);
+            rec.timer_paused = jsonExtractBool(telemetry_json, "timer_paused").value_or(rec.timer_paused);
+            rec.remaining_seconds = static_cast<int>(jsonExtractInt64(telemetry_json, "remaining_seconds").value_or(rec.remaining_seconds));
+            rec.active_mode = jsonExtractString(telemetry_json, "active_mode").value_or(rec.active_mode);
+            rec.paired = jsonExtractBool(telemetry_json, "paired").value_or(rec.paired);
+            rec.same_pc_linked = jsonExtractBool(telemetry_json, "same_pc_linked").value_or(rec.same_pc_linked);
+            rec.session_connected = jsonExtractBool(telemetry_json, "session_connected").value_or(rec.session_connected);
+            rec.last_seen_utc = CryptoV3::currentUtcSeconds();
+            rec.status = "online";
+            rec.last_ack = "Beacon v3.0";
+            rec.last_error.clear();
+            if (is_new) {
+                saveFleetRoster(fleet);
+            }
         }
-        if (rec.seat_no.empty()) {
-            rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
+        // Flush any queued offline commands for this freshly seen PC
+        bool has_q = false;
+        {
+            std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+            for (const auto& q : fleet.queue) {
+                if (q.status == "queued" && q.target_ip == peer_ip) {
+                    has_q = true;
+                    break;
+                }
+            }
         }
-        rec.rules_count = static_cast<int>(jsonExtractInt64(telemetry_json, "rules_count").value_or(rec.rules_count));
-        rec.timer_running = jsonExtractBool(telemetry_json, "timer_running").value_or(rec.timer_running);
-        rec.remaining_seconds = static_cast<int>(jsonExtractInt64(telemetry_json, "remaining_seconds").value_or(rec.remaining_seconds));
-        rec.active_mode = jsonExtractString(telemetry_json, "active_mode").value_or(rec.active_mode);
-        rec.last_seen_utc = CryptoV3::currentUtcSeconds();
-        rec.status = "online";
-        rec.last_ack = "Beacon v3.0";
-        rec.last_error.clear();
-        if (is_new) {
-            saveFleetRoster(fleet);
+        if (has_q && !shutting_down.load()) {
+            active_bg_workers.fetch_add(1);
+            std::thread([&, peer_ip, peer_hwid]() {
+                BgWorkerGuard g(active_bg_workers, true);
+                flushPendingQueueForHost(peer_ip, peer_hwid);
+            }).detach();
         }
     }, cfg.udp_beacon_port);
 
@@ -309,13 +814,22 @@ int main(int argc, char** argv) {
     int exit_code = 0;
     if (!headless) {
         Win32WebView2Host host(host_cfg, license, transport, hardware);
+        {
+            std::lock_guard<std::mutex> lk(host_ptr_mtx);
+            active_host_ptr = &host;
+        }
         host.setCustomRpcHandler([&](const std::string& method, const std::string& id, const std::string& rpc_json) -> std::optional<std::string> {
             if (method == "get_fleet_roster") {
                 auto nic = NetV3Transport::detectPrimaryInterface();
+                bool beacon_up = (transport.activeUdpBeaconPort() > 0);
+                refreshQueuedCounts(fleet);
                 std::lock_guard<std::mutex> lk(fleet.roster_mtx);
                 std::ostringstream oss;
                 oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
                     << "\"count\": " << fleet.hosts.size() << ", "
+                    << "\"session_count\": " << transport.connectedSessionCount() << ", "
+                    << "\"session_port\": " << transport.activeSessionPort() << ", "
+                    << "\"beacon_active\": " << (beacon_up ? "true" : "false") << ", "
                     << "\"local_interface\": {\"ip\": \"" << jsonEscape(nic.ip)
                     << "\", \"mac\": \"" << jsonEscape(nic.mac)
                     << "\", \"hostname\": \"" << jsonEscape(nic.hostname) << "\"}, "
@@ -330,52 +844,430 @@ int main(int argc, char** argv) {
                 return oss.str();
             }
 
+            if (method == "discover_lan_agents") {
+                auto subnets = NetV3Transport::enumerateSubnetBroadcasts();
+                auto nic = NetV3Transport::detectPrimaryInterface();
+                std::string probe_json = "{\"proto_ver\":\"3.0\",\"pairing_op\":\"lan_discover\",\"scheduler_ip\":\"" +
+                    jsonEscape(nic.ip) + "\",\"scheduler_hwid\":\"" + jsonEscape(license.deviceHwid()) + "\"}";
+
+                // Broadcast UDP discovery across active subnets + probe TCP 9988 on active /24 subnet or known hosts
+                for (const auto& sn : subnets) {
+                    NetV3Transport::sendUdpRaw(sn.broadcast_ip, cfg.udp_beacon_port, probe_json);
+                }
+
+                std::vector<std::string> candidate_ips;
+                auto addCandidate = [&](const std::string& ip) {
+                    if (!NetV3Transport::isAllowedLanIpv4(ip, false)) return;
+                    if (std::find(candidate_ips.begin(), candidate_ips.end(), ip) == candidate_ips.end()) {
+                        candidate_ips.push_back(ip);
+                    }
+                };
+                addCandidate("127.0.0.1");
+                if (!nic.ip.empty() && nic.ip != "127.0.0.1") {
+                    size_t last_dot = nic.ip.rfind('.');
+                    if (last_dot != std::string::npos) {
+                        std::string prefix = nic.ip.substr(0, last_dot + 1);
+                        auto range = NetV3Transport::expandIpv4Range(prefix + "1", prefix + "254", 254);
+                        for (const auto& ip : range) addCandidate(ip);
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lk(fleet.roster_mtx);
+                    for (const auto& [ip, h] : fleet.hosts) addCandidate(ip);
+                }
+
+                std::mutex disc_mtx;
+                std::vector<std::string> discovered_json;
+                std::atomic<size_t> next_i{0};
+                size_t workers_n = std::min<size_t>(32, std::max<size_t>(1, candidate_ips.size()));
+                std::vector<std::thread> ths;
+                for (size_t w = 0; w < workers_n; ++w) {
+                    ths.emplace_back([&]() {
+                        while (true) {
+                            size_t i = next_i.fetch_add(1);
+                            if (i >= candidate_ips.size()) break;
+                            const std::string& ip = candidate_ips[i];
+                            auto pr = NetV3Transport::probeTcpHost(ip, cfg.tcp_port, 280);
+                            if (!pr.reachable) continue;
+                            auto dres = NetV3Transport::sendRawTcpJson(ip, cfg.tcp_port, probe_json, 450, 900);
+                            if (dres.ok && jsonExtractString(dres.ack_plain_json, "pairing_op").value_or("") == "lan_discover_ack") {
+                                std::string hwid = jsonExtractString(dres.ack_plain_json, "hwid").value_or("");
+                                // Skip our own Control Tower listening socket
+                                if (hwid == license.deviceHwid() && ip != "127.0.0.1") continue;
+                                std::string hname = jsonExtractString(dres.ack_plain_json, "hostname").value_or(ip);
+                                std::string mac = jsonExtractString(dres.ack_plain_json, "mac").value_or(pr.mac);
+                                bool paired = jsonExtractBool(dres.ack_plain_json, "paired").value_or(false);
+                                bool same_pc = jsonExtractBool(dres.ack_plain_json, "same_pc_linked").value_or(false);
+                                int64_t tport = jsonExtractInt64(dres.ack_plain_json, "tcp_port").value_or(cfg.tcp_port);
+
+                                std::ostringstream item;
+                                item << "{\"ip\": \"" << jsonEscape(ip) << "\", "
+                                     << "\"port\": " << tport << ", "
+                                     << "\"hwid\": \"" << jsonEscape(hwid) << "\", "
+                                     << "\"hostname\": \"" << jsonEscape(hname) << "\", "
+                                     << "\"mac\": \"" << jsonEscape(mac) << "\", "
+                                     << "\"paired\": " << (paired ? "true" : "false") << ", "
+                                     << "\"same_pc_linked\": " << (same_pc ? "true" : "false") << ", "
+                                     << "\"latency_ms\": " << static_cast<int>(pr.latency_ms + 0.5) << "}";
+                                std::lock_guard<std::mutex> dlk(disc_mtx);
+                                discovered_json.push_back(item.str());
+                            }
+                        }
+                    });
+                }
+                for (auto& t : ths) t.join();
+
+                std::ostringstream oss;
+                oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"agents\": [";
+                for (size_t i = 0; i < discovered_json.size(); ++i) {
+                    oss << discovered_json[i];
+                    if (i + 1 < discovered_json.size()) oss << ",";
+                }
+                oss << "]}";
+                return oss.str();
+            }
+
+            if (method == "send_pair_request") {
+                std::string target_ip = jsonExtractString(rpc_json, "target_ip")
+                    .value_or(jsonExtractString(rpc_json, "ip").value_or(""));
+                uint16_t port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(cfg.tcp_port), 1, 65535));
+                if (!NetV3Transport::isAllowedLanIpv4(target_ip, false)) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Invalid or non-LAN IPv4 target\"}";
+                }
+                auto nic = NetV3Transport::detectPrimaryInterface();
+                std::string adv_ip = (target_ip == "127.0.0.1") ? "127.0.0.1" : nic.ip;
+                auto kp = CryptoV3::generateEcdhP256KeyPair();
+                std::string req_id = "pair-" + CryptoV3::generateNonceHex(8);
+
+                std::ostringstream req_ss;
+                req_ss << "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_request\","
+                       << "\"req_id\":\"" << jsonEscape(req_id) << "\","
+                       << "\"scheduler_ip\":\"" << jsonEscape(adv_ip) << "\","
+                       << "\"scheduler_port\":" << transport.activeTcpPort() << ","
+                       << "\"scheduler_session_port\":" << transport.activeSessionPort() << ","
+                       << "\"scheduler_hwid\":\"" << jsonEscape(license.deviceHwid()) << "\","
+                       << "\"scheduler_hostname\":\"" << jsonEscape(nic.hostname) << "\","
+                       << "\"pubkey_hex\":\"" << jsonEscape(kp.public_key_hex) << "\"}";
+
+                auto r = NetV3Transport::sendRawTcpJson(target_ip, port, req_ss.str(), 1200, 3000);
+                if (!r.ok) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"" +
+                           jsonEscape(r.message) + "\"}";
+                }
+                std::string client_pub = jsonExtractString(r.ack_plain_json, "client_pubkey_hex").value_or("");
+                std::string client_hwid = jsonExtractString(r.ack_plain_json, "client_hwid").value_or("");
+                std::string client_host = jsonExtractString(r.ack_plain_json, "client_hostname").value_or(target_ip);
+                auto shared_x = CryptoV3::computeEcdhP256SharedSecretHex(kp.private_key_hex, client_pub);
+                if (!shared_x.has_value() || client_hwid.empty()) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Invalid client ECDH challenge response\"}";
+                }
+                std::string sas = CryptoV3::computePairingSasCode(
+                    kp.public_key_hex, client_pub, license.deviceHwid(), client_hwid
+                );
+
+                {
+                    std::lock_guard<std::mutex> plk(fleet.pairing_mtx);
+                    OutgoingPairingSession sess;
+                    sess.req_id = req_id;
+                    sess.target_ip = target_ip;
+                    sess.target_port = port;
+                    sess.client_hwid = client_hwid;
+                    sess.client_hostname = client_host;
+                    sess.sas_code = sas;
+                    sess.status = "awaiting_approval";
+                    sess.kp = kp;
+                    sess.created_utc = CryptoV3::currentUtcSeconds();
+                    sess.expires_utc = sess.created_utc + 180;
+                    fleet.pairing_sessions[req_id] = std::move(sess);
+                }
+
+                std::ostringstream oss;
+                oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+                    << "\"req_id\": \"" << jsonEscape(req_id) << "\", "
+                    << "\"target_ip\": \"" << jsonEscape(target_ip) << "\", "
+                    << "\"client_hwid\": \"" << jsonEscape(client_hwid) << "\", "
+                    << "\"client_hostname\": \"" << jsonEscape(client_host) << "\", "
+                    << "\"sas_code\": \"" << jsonEscape(sas) << "\", "
+                    << "\"status\": \"awaiting_approval\"}";
+                return oss.str();
+            }
+
+            if (method == "get_pairing_requests") {
+                std::lock_guard<std::mutex> plk(fleet.pairing_mtx);
+                int64_t now = CryptoV3::currentUtcSeconds();
+                std::ostringstream oss;
+                oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"sessions\": [";
+                bool first = true;
+                for (const auto& [rid, s] : fleet.pairing_sessions) {
+                    (void)rid;
+                    if (s.status == "awaiting_approval" && now > s.expires_utc) continue;
+                    if (!first) oss << ",";
+                    first = false;
+                    oss << "{\"req_id\": \"" << jsonEscape(s.req_id) << "\", "
+                        << "\"target_ip\": \"" << jsonEscape(s.target_ip) << "\", "
+                        << "\"client_hwid\": \"" << jsonEscape(s.client_hwid) << "\", "
+                        << "\"client_hostname\": \"" << jsonEscape(s.client_hostname) << "\", "
+                        << "\"sas_code\": \"" << jsonEscape(s.sas_code) << "\", "
+                        << "\"status\": \"" << jsonEscape(s.status) << "\"}";
+                }
+                oss << "]}";
+                return oss.str();
+            }
+
+            if (method == "query_device_rules") {
+                std::string ip = jsonExtractString(rpc_json, "ip").value_or("");
+                uint16_t port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(cfg.tcp_port), 1, 65535));
+                if (!NetV3Transport::isAllowedLanIpv4(ip, false)) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Invalid LAN IPv4\"}";
+                }
+                auto qres = transport.sendTcpCommandV3(ip, port, "{\"type\":\"rules_query\"}");
+                if (qres.ok && !qres.ack_plain_json.empty()) {
+                    std::string rules_arr = jsonExtractArrayRaw(qres.ack_plain_json, "rules").value_or("[]");
+                    {
+                        std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                        fleet.cached_rules_by_ip[ip] = rules_arr;
+                    }
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"ip\": \"" +
+                           jsonEscape(ip) + "\", \"via\": \"tcp\", \"rules\": " + rules_arr + "}";
+                }
+                std::string cached = "[]";
+                {
+                    std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                    auto it = fleet.cached_rules_by_ip.find(ip);
+                    if (it != fleet.cached_rules_by_ip.end()) cached = it->second;
+                }
+                if (transport.sendSessionFrame(ip, "{\"type\":\"rules_query\"}")) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"ip\": \"" +
+                           jsonEscape(ip) + "\", \"via\": \"session\", \"pending_refresh\": true, \"rules\": " + cached + "}";
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"offline\": true, \"ip\": \"" +
+                       jsonEscape(ip) + "\", \"rules\": " + cached + ", \"message\": \"" +
+                       jsonEscape(qres.message) + "\"}";
+            }
+
+            if (method == "sync_device_rules") {
+                std::string ip = jsonExtractString(rpc_json, "ip").value_or("");
+                uint16_t port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(cfg.tcp_port), 1, 65535));
+                std::string op = jsonExtractString(rpc_json, "op").value_or("replace");
+                std::string rule_id = jsonExtractString(rpc_json, "rule_id").value_or("");
+                bool enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
+                bool queue_if_offline = jsonExtractBool(rpc_json, "queue_if_offline").value_or(true);
+                auto rules_arr = jsonExtractArrayRaw(rpc_json, "rules");
+
+                if (!NetV3Transport::isAllowedLanIpv4(ip, false)) {
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Invalid LAN IPv4\"}";
+                }
+
+                std::ostringstream payload;
+                payload << "{\"type\":\"rules_sync\",\"op\":\"" << jsonEscape(op) << "\"";
+                if (!rule_id.empty()) payload << ",\"rule_id\":\"" << jsonEscape(rule_id) << "\"";
+                payload << ",\"enabled\":" << (enabled ? "true" : "false");
+                if (rules_arr.has_value()) payload << ",\"rules\":" << *rules_arr;
+                if (auto rn = jsonExtractString(rpc_json, "rule_name")) payload << ",\"rule_name\":\"" << jsonEscape(*rn) << "\"";
+                if (auto cm = jsonExtractString(rpc_json, "cmd")) payload << ",\"cmd\":\"" << jsonEscape(*cm) << "\"";
+                if (auto tm = jsonExtractString(rpc_json, "time")) payload << ",\"time\":\"" << jsonEscape(*tm) << "\"";
+                payload << "}";
+
+                std::string p_str = payload.str();
+                bool sent_session = transport.sendSessionFrame(ip, p_str);
+                if (sent_session) {
+                    if (op == "replace" && rules_arr.has_value()) {
+                        {
+                            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                            fleet.cached_rules_by_ip[ip] = *rules_arr;
+                            auto it = fleet.hosts.find(ip);
+                            if (it != fleet.hosts.end()) {
+                                it->second.rules_count = countJsonArrayObjects(*rules_arr);
+                                it->second.last_ack = "Rules Synced (Session)";
+                                saveFleetRoster(fleet);
+                            }
+                        }
+                        pushWebEvent("{\"event\":\"fleet_update\"}");
+                    }
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"queued\": false, \"via\": \"session\"}";
+                }
+                auto r = transport.sendTcpCommandV3(ip, port, p_str);
+                if (r.ok) {
+                    std::string out_rules = jsonExtractArrayRaw(r.ack_plain_json, "rules").value_or("[]");
+                    {
+                        std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                        if (!out_rules.empty() && out_rules != "[]") {
+                            fleet.cached_rules_by_ip[ip] = out_rules;
+                        } else if (op == "replace" && rules_arr.has_value()) {
+                            fleet.cached_rules_by_ip[ip] = *rules_arr;
+                        }
+                        auto it = fleet.hosts.find(ip);
+                        if (it != fleet.hosts.end()) {
+                            if (auto rc = jsonExtractInt64(r.ack_plain_json, "rules_count")) {
+                                it->second.rules_count = static_cast<int>(*rc);
+                            }
+                            it->second.last_ack = "Rules Synced";
+                        }
+                    }
+                    pushWebEvent("{\"event\":\"fleet_update\"}");
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"queued\": false, \"via\": \"tcp\", \"rules\": " + out_rules + "}";
+                }
+                if (queue_if_offline) {
+                    std::string hwid;
+                    {
+                        std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                        auto it = fleet.hosts.find(ip);
+                        if (it != fleet.hosts.end()) hwid = it->second.hwid;
+                    }
+                    std::string qid = enqueueCommand(ip, port, hwid, "rules_sync", op, "규칙 동기화 (" + op + ")", p_str);
+                    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"queued\": true, \"queue_id\": \"" +
+                           jsonEscape(qid) + "\", \"message\": \"오프라인 대기열에 규칙 동기화가 예약되었습니다.\"}";
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"" + jsonEscape(r.message) + "\"}";
+            }
+
+            if (method == "control_device_timer") {
+                std::string ips_csv = jsonExtractString(rpc_json, "ips_csv")
+                    .value_or(jsonExtractString(rpc_json, "ip").value_or(""));
+                std::string action = jsonExtractString(rpc_json, "action").value_or("pause");
+                int64_t minutes = jsonExtractInt64(rpc_json, "minutes").value_or(0);
+                std::string cmd = jsonExtractString(rpc_json, "cmd").value_or("shutdown");
+                bool queue_if_offline = jsonExtractBool(rpc_json, "queue_if_offline").value_or(false);
+
+                auto targets = parseTargetsCsv(ips_csv, cfg.tcp_port);
+                std::ostringstream payload;
+                payload << "{\"type\":\"timer_control\",\"action\":\"" << jsonEscape(action) << "\"";
+                if (minutes > 0) payload << ",\"minutes\":" << minutes;
+                if (!cmd.empty()) payload << ",\"cmd\":\"" << jsonEscape(cmd) << "\"";
+                payload << "}";
+                std::string p_str = payload.str();
+
+                size_t delivered = 0;
+                size_t queued = 0;
+                for (const auto& t : targets) {
+                    bool ok_deliv = transport.sendSessionFrame(t.ip, p_str);
+                    if (!ok_deliv) {
+                        auto r = transport.sendTcpCommandV3(t.ip, t.port, p_str);
+                        ok_deliv = r.ok;
+                    }
+                    if (ok_deliv) {
+                        ++delivered;
+                        std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                        auto it = fleet.hosts.find(t.ip);
+                        if (it != fleet.hosts.end()) {
+                            if (action == "pause") {
+                                it->second.timer_paused = true;
+                            } else if (action == "resume") {
+                                it->second.timer_paused = false;
+                            } else if (action == "cancel") {
+                                it->second.timer_running = false;
+                                it->second.timer_paused = false;
+                                it->second.remaining_seconds = 0;
+                            } else if (action == "start" && minutes > 0) {
+                                it->second.timer_running = true;
+                                it->second.timer_paused = false;
+                                it->second.remaining_seconds = static_cast<int>(minutes * 60);
+                                it->second.active_mode = cmd;
+                            }
+                            it->second.last_ack = "Timer " + action;
+                        }
+                    } else if (queue_if_offline) {
+                        std::string thwid;
+                        {
+                            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                            auto it = fleet.hosts.find(t.ip);
+                            if (it != fleet.hosts.end()) thwid = it->second.hwid;
+                        }
+                        enqueueCommand(t.ip, t.port, thwid, "timer_control", action, "타이머 제어 (" + action + ")", p_str, 1800);
+                        ++queued;
+                    }
+                }
+                if (delivered > 0 || queued > 0) {
+                    pushWebEvent("{\"event\":\"fleet_update\"}");
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"delivered\": " +
+                       std::to_string(delivered) + ", \"queued\": " + std::to_string(queued) + "}";
+            }
+
+            if (method == "get_pending_queue") {
+                refreshQueuedCounts(fleet);
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"items\": " +
+                       jsonExtractArrayRaw(buildQueueEventJson(), "items").value_or("[]") + "}";
+            }
+
+            if (method == "cancel_pending_command") {
+                std::string qid = jsonExtractString(rpc_json, "queue_id").value_or("");
+                bool removed = false;
+                {
+                    std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+                    size_t before = fleet.queue.size();
+                    fleet.queue.erase(
+                        std::remove_if(fleet.queue.begin(), fleet.queue.end(),
+                                       [&](const PendingCommandEntry& e) { return e.queue_id == qid; }),
+                        fleet.queue.end()
+                    );
+                    removed = fleet.queue.size() != before;
+                    if (removed) savePendingQueue(fleet);
+                }
+                refreshQueuedCounts(fleet);
+                pushWebEvent(buildQueueEventJson());
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(removed ? "true" : "false") + "}";
+            }
+
             if (method == "upsert_fleet_host") {
                 std::string ip = jsonExtractString(rpc_json, "ip").value_or("");
                 if (ip.empty() || !NetV3Transport::isValidIpv4(ip)) {
                     return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Invalid or missing IPv4 address\"}";
                 }
-                std::lock_guard<std::mutex> lk(fleet.roster_mtx);
-                auto& rec = fleet.hosts[ip];
-                rec.ip = ip;
-                rec.port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(9988), 1, 65535));
-                std::string req_mac = jsonExtractString(rpc_json, "mac").value_or("");
-                if (!req_mac.empty()) rec.mac = req_mac;
-                else if (rec.mac.empty()) rec.mac = NetV3Transport::lookupArpMac(ip);
-                std::string req_host = jsonExtractString(rpc_json, "hostname").value_or("");
-                if (!req_host.empty()) rec.hostname = req_host;
-                else if (rec.hostname.empty()) rec.hostname = ip;
-                std::string req_seat = jsonExtractString(rpc_json, "seat_no").value_or("");
-                if (!req_seat.empty()) rec.seat_no = req_seat;
-                else if (rec.seat_no.empty()) rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
-                std::string req_group = jsonExtractString(rpc_json, "group").value_or("");
-                if (!req_group.empty()) rec.group = req_group;
-                rec.row = static_cast<int>(jsonExtractInt64(rpc_json, "row").value_or(rec.row > 0 ? rec.row : 1));
-                rec.col = static_cast<int>(jsonExtractInt64(rpc_json, "col").value_or(rec.col > 0 ? rec.col : static_cast<int>(fleet.hosts.size())));
-                if (auto m = jsonExtractString(rpc_json, "memo")) rec.memo = *m;
-                if (auto s = jsonExtractBool(rpc_json, "is_self")) rec.is_self = *s;
-                saveFleetRoster(fleet);
-                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"count\": " + std::to_string(fleet.hosts.size()) + "}";
+                size_t total_hosts = 0;
+                {
+                    std::lock_guard<std::mutex> lk(fleet.roster_mtx);
+                    auto& rec = fleet.hosts[ip];
+                    rec.ip = ip;
+                    rec.port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(9988), 1, 65535));
+                    std::string req_mac = jsonExtractString(rpc_json, "mac").value_or("");
+                    if (!req_mac.empty()) rec.mac = req_mac;
+                    else if (rec.mac.empty()) rec.mac = NetV3Transport::lookupArpMac(ip);
+                    std::string req_host = jsonExtractString(rpc_json, "hostname").value_or("");
+                    if (!req_host.empty()) rec.hostname = req_host;
+                    else if (rec.hostname.empty()) rec.hostname = ip;
+                    std::string req_seat = jsonExtractString(rpc_json, "seat_no").value_or("");
+                    if (!req_seat.empty()) rec.seat_no = req_seat;
+                    else if (rec.seat_no.empty()) rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
+                    std::string req_group = jsonExtractString(rpc_json, "group").value_or("");
+                    if (!req_group.empty()) rec.group = req_group;
+                    rec.row = static_cast<int>(jsonExtractInt64(rpc_json, "row").value_or(rec.row > 0 ? rec.row : 1));
+                    rec.col = static_cast<int>(jsonExtractInt64(rpc_json, "col").value_or(rec.col > 0 ? rec.col : static_cast<int>(fleet.hosts.size())));
+                    if (auto m = jsonExtractString(rpc_json, "memo")) rec.memo = *m;
+                    if (auto s = jsonExtractBool(rpc_json, "is_self")) rec.is_self = *s;
+                    saveFleetRoster(fleet);
+                    total_hosts = fleet.hosts.size();
+                }
+                pushWebEvent("{\"event\":\"fleet_update\"}");
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"count\": " + std::to_string(total_hosts) + "}";
             }
 
             if (method == "remove_fleet_host") {
                 std::string ips_csv = jsonExtractString(rpc_json, "ips_csv")
                                           .value_or(jsonExtractString(rpc_json, "ip").value_or(""));
                 auto tokens = splitCsv(ips_csv);
-                std::lock_guard<std::mutex> lk(fleet.roster_mtx);
                 size_t removed = 0;
-                for (const auto& ip : tokens) {
-                    removed += fleet.hosts.erase(ip);
+                size_t total_hosts = 0;
+                {
+                    std::lock_guard<std::mutex> lk(fleet.roster_mtx);
+                    for (const auto& ip : tokens) {
+                        removed += fleet.hosts.erase(ip);
+                    }
+                    saveFleetRoster(fleet);
+                    total_hosts = fleet.hosts.size();
                 }
-                saveFleetRoster(fleet);
+                pushWebEvent("{\"event\":\"fleet_update\"}");
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"removed\": " +
-                       std::to_string(removed) + ", \"count\": " + std::to_string(fleet.hosts.size()) + "}";
+                       std::to_string(removed) + ", \"count\": " + std::to_string(total_hosts) + "}";
             }
 
             if (method == "clear_fleet_roster") {
-                std::lock_guard<std::mutex> lk(fleet.roster_mtx);
-                fleet.hosts.clear();
-                saveFleetRoster(fleet);
+                {
+                    std::lock_guard<std::mutex> lk(fleet.roster_mtx);
+                    fleet.hosts.clear();
+                    saveFleetRoster(fleet);
+                }
+                pushWebEvent("{\"event\":\"fleet_update\"}");
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"count\": 0}";
             }
 
@@ -433,8 +1325,12 @@ int main(int argc, char** argv) {
                             if (auto mc = jsonExtractString(qres.ack_plain_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
                             rec.rules_count = static_cast<int>(jsonExtractInt64(qres.ack_plain_json, "rules_count").value_or(0));
                             rec.timer_running = jsonExtractBool(qres.ack_plain_json, "timer_running").value_or(false);
+                            rec.timer_paused = jsonExtractBool(qres.ack_plain_json, "timer_paused").value_or(false);
                             rec.remaining_seconds = static_cast<int>(jsonExtractInt64(qres.ack_plain_json, "remaining_seconds").value_or(0));
                             rec.active_mode = jsonExtractString(qres.ack_plain_json, "active_mode").value_or("");
+                            rec.paired = jsonExtractBool(qres.ack_plain_json, "paired").value_or(false);
+                            rec.same_pc_linked = jsonExtractBool(qres.ack_plain_json, "same_pc_linked").value_or(false);
+                            rec.session_connected = jsonExtractBool(qres.ack_plain_json, "session_connected").value_or(false);
                             rec.last_ack = "Agent v3.0 Ready";
                         }
                     } else {
@@ -454,7 +1350,21 @@ int main(int argc, char** argv) {
                         auto it = fleet.hosts.find(rec.ip);
                         if (it != fleet.hosts.end()) {
                             auto merged = rec;
+                            if (!it->second.seat_no.empty()) merged.seat_no = it->second.seat_no;
+                            if (!it->second.group.empty() && it->second.group != "Default") merged.group = it->second.group;
+                            if (it->second.row > 0) merged.row = it->second.row;
+                            if (it->second.col > 0) merged.col = it->second.col;
+                            if (!it->second.memo.empty()) merged.memo = it->second.memo;
+                            merged.is_self = it->second.is_self;
+                            if (!it->second.paired && rec.paired) merged.paired = true;
+                            else merged.paired = merged.paired || it->second.paired;
+                            merged.same_pc_linked = merged.same_pc_linked || it->second.same_pc_linked;
+                            merged.queued_count = it->second.queued_count;
                             if (merged.mac.empty()) merged.mac = it->second.mac;
+                            if (merged.hwid.empty()) merged.hwid = it->second.hwid;
+                            if (merged.rules_count == 0 && it->second.rules_count > 0 && rec.status != "online") {
+                                merged.rules_count = it->second.rules_count;
+                            }
                             if (merged.hostname == merged.ip && !it->second.hostname.empty()) merged.hostname = it->second.hostname;
                             fleet.hosts[rec.ip] = std::move(merged);
                         } else {
@@ -463,6 +1373,7 @@ int main(int argc, char** argv) {
                     }
                     saveFleetRoster(fleet);
                 }
+                pushWebEvent("{\"event\":\"fleet_update\"}");
 
                 std::ostringstream oss;
                 oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
@@ -484,19 +1395,64 @@ int main(int argc, char** argv) {
                 std::string kind = jsonExtractString(rpc_json, "kind").value_or("power");
                 std::string rule_name = jsonExtractString(rpc_json, "rule_name").value_or("Fleet Command");
                 int rules_added = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "rules_added").value_or(1), 1, 20));
+                bool queue_if_offline = jsonExtractBool(rpc_json, "queue_if_offline").value_or(kind != "poll");
+                int64_t ttl_sec = jsonExtractInt64(rpc_json, "ttl_sec").value_or(-1);
 
                 std::string wire_type = "command";
                 if (kind == "poll") wire_type = "query_status";
                 else if (kind == "profile") wire_type = "add_rules";
                 else if (kind == "clear") wire_type = "clear_rules";
+                else if (kind == "timer_control") wire_type = "timer_control";
 
                 auto targets = parseTargetsCsv(targets_csv, cfg.tcp_port);
+                auto rules_arr = jsonExtractArrayRaw(rpc_json, "rules");
                 std::ostringstream payload_ss;
                 payload_ss << "{\"type\": \"" << jsonEscape(wire_type) << "\", "
                            << "\"cmd\": \"" << jsonEscape(cmd) << "\", "
+                           << "\"action\": \"" << jsonEscape(cmd) << "\", "
                            << "\"rule_name\": \"" << jsonEscape(rule_name) << "\", "
-                           << "\"rules_added\": " << rules_added << "}";
-                auto summary = transport.dispatchBatchV3(targets, payload_ss.str());
+                           << "\"rules_added\": " << rules_added;
+                if (rules_arr.has_value()) {
+                    payload_ss << ", \"rules\": " << *rules_arr;
+                }
+                payload_ss << "}";
+                std::string payload_str = payload_ss.str();
+
+                auto summary = transport.dispatchBatchV3(targets, payload_str);
+                if (summary.quota_allowed) {
+                    for (auto& item : summary.items) {
+                        if (!item.ok && transport.sendSessionFrame(item.ip, payload_str)) {
+                            item.ok = true;
+                            item.message = "Delivered via Session v3.0";
+                            summary.succeeded += 1;
+                            if (summary.failed > 0) summary.failed -= 1;
+                        }
+                    }
+                }
+
+                size_t queued_count = 0;
+                std::unordered_map<std::string, bool> queued_ips;
+
+                // Queue failed/offline non-poll targets when requested
+                if (queue_if_offline && summary.quota_allowed && kind != "poll") {
+                    for (const auto& item : summary.items) {
+                        if (!item.ok) {
+                            uint16_t tport = cfg.tcp_port;
+                            std::string thwid;
+                            for (const auto& t : targets) {
+                                if (t.ip == item.ip) { tport = t.port; break; }
+                            }
+                            {
+                                std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                                auto it = fleet.hosts.find(item.ip);
+                                if (it != fleet.hosts.end()) thwid = it->second.hwid;
+                            }
+                            enqueueCommand(item.ip, tport, thwid, kind, cmd, rule_name + " (" + cmd + ")", payload_str, ttl_sec);
+                            queued_ips[item.ip] = true;
+                            ++queued_count;
+                        }
+                    }
+                }
 
                 {
                     std::lock_guard<std::mutex> lk(fleet.roster_mtx);
@@ -504,7 +1460,7 @@ int main(int argc, char** argv) {
                         auto& rec = fleet.hosts[item.ip];
                         rec.ip = item.ip;
                         if (item.ok) {
-                            bool powers_off = (kind == "power" && (cmd == "shutdown" || cmd == "sleep"));
+                            bool powers_off = (kind == "power" && (cmd == "shutdown" || cmd == "sleep" || cmd == "hibernate"));
                             rec.status = powers_off ? "offline" : "online";
                             rec.latency_ms = powers_off ? 0.0 : item.elapsed_ms;
                             rec.last_error.clear();
@@ -513,16 +1469,29 @@ int main(int argc, char** argv) {
                             if (!item.ack_plain_json.empty()) {
                                 if (auto rc = jsonExtractInt64(item.ack_plain_json, "rules_count")) rec.rules_count = static_cast<int>(*rc);
                                 if (auto tr = jsonExtractBool(item.ack_plain_json, "timer_running")) rec.timer_running = *tr;
+                                if (auto tp = jsonExtractBool(item.ack_plain_json, "timer_paused")) rec.timer_paused = *tp;
                                 if (auto rem = jsonExtractInt64(item.ack_plain_json, "remaining_seconds")) rec.remaining_seconds = static_cast<int>(*rem);
                                 if (auto am = jsonExtractString(item.ack_plain_json, "active_mode")) rec.active_mode = *am;
                                 if (auto hn = jsonExtractString(item.ack_plain_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
                                 if (auto mc = jsonExtractString(item.ack_plain_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
                                 if (auto hw = jsonExtractString(item.ack_plain_json, "hwid"); hw && !hw->empty()) rec.hwid = *hw;
+                            } else if (kind == "clear") {
+                                rec.rules_count = 0;
+                                fleet.cached_rules_by_ip[item.ip] = "[]";
+                            } else if (kind == "profile") {
+                                int added_n = rules_arr.has_value() ? std::max(rules_added, countJsonArrayObjects(*rules_arr)) : rules_added;
+                                rec.rules_count += added_n;
                             }
                             if (powers_off) {
                                 rec.timer_running = false;
+                                rec.timer_paused = false;
                                 rec.remaining_seconds = 0;
                             }
+                        } else if (queued_ips[item.ip]) {
+                            rec.latency_ms = 0.0;
+                            rec.status = "offline";
+                            rec.last_ack = "Queued";
+                            rec.last_error = "Offline (Queued for boot auto-delivery)";
                         } else {
                             rec.latency_ms = 0.0;
                             rec.last_error = item.message;
@@ -537,20 +1506,24 @@ int main(int argc, char** argv) {
                     }
                     saveFleetRoster(fleet);
                 }
+                pushWebEvent("{\"event\":\"fleet_update\"}");
 
                 std::ostringstream res_csv;
                 std::ostringstream res_arr;
                 res_arr << "[";
                 for (size_t i = 0; i < summary.items.size(); ++i) {
                     const auto& it = summary.items[i];
-                    res_csv << it.ip << "=" << (it.ok ? "OK" : "ERR");
+                    bool was_q = queued_ips[it.ip];
+                    res_csv << it.ip << "=" << (it.ok ? "OK" : (was_q ? "QUEUED" : "ERR"));
                     res_arr << "{\"ip\": \"" << jsonEscape(it.ip) << "\", "
                             << "\"ok\": " << (it.ok ? "true" : "false") << ", "
+                            << "\"queued\": " << (was_q ? "true" : "false") << ", "
                             << "\"latency_ms\": " << static_cast<int>(it.elapsed_ms + 0.5) << ", "
-                            << "\"message\": \"" << jsonEscape(it.message) << "\"";
+                            << "\"message\": \"" << jsonEscape(was_q ? "Offline queued for auto-flush" : it.message) << "\"";
                     if (!it.ack_plain_json.empty()) {
                         if (auto rc = jsonExtractInt64(it.ack_plain_json, "rules_count")) res_arr << ", \"rules_count\": " << *rc;
                         if (auto tr = jsonExtractBool(it.ack_plain_json, "timer_running")) res_arr << ", \"timer_running\": " << (*tr ? "true" : "false");
+                        if (auto tp = jsonExtractBool(it.ack_plain_json, "timer_paused")) res_arr << ", \"timer_paused\": " << (*tp ? "true" : "false");
                         if (auto rem = jsonExtractInt64(it.ack_plain_json, "remaining_seconds")) res_arr << ", \"remaining_seconds\": " << *rem;
                         if (auto am = jsonExtractString(it.ack_plain_json, "active_mode")) res_arr << ", \"active_mode\": \"" << jsonEscape(*am) << "\"";
                         if (auto hn = jsonExtractString(it.ack_plain_json, "hostname"); hn && !hn->empty()) res_arr << ", \"hostname\": \"" << jsonEscape(*hn) << "\"";
@@ -572,6 +1545,7 @@ int main(int argc, char** argv) {
                     << "\"total\": " << summary.total_targets << ", "
                     << "\"succeeded\": " << summary.succeeded << ", "
                     << "\"failed\": " << summary.failed << ", "
+                    << "\"queued\": " << queued_count << ", "
                     << "\"results_csv\": \"" << jsonEscape(res_csv.str()) << "\", "
                     << "\"results\": " << res_arr.str() << "}";
                 return oss.str();
@@ -586,11 +1560,17 @@ int main(int argc, char** argv) {
                     return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"quota_allowed\": false, \"message\": \"" +
                            jsonEscape(quota.reason) + "\"}";
                 }
+                auto subnets = NetV3Transport::enumerateSubnetBroadcasts();
                 size_t sent = 0;
                 std::ostringstream per_mac;
                 per_mac << "[";
                 for (size_t i = 0; i < macs.size(); ++i) {
-                    bool ok_wol = NetV3Transport::sendWolMagicPacket(macs[i]);
+                    bool ok_wol = false;
+                    for (const auto& sn : subnets) {
+                        if (NetV3Transport::sendWolMagicPacket(macs[i], sn.broadcast_ip, 9)) {
+                            ok_wol = true;
+                        }
+                    }
                     if (ok_wol) ++sent;
                     per_mac << "{\"mac\": \"" << jsonEscape(macs[i]) << "\", \"ok\": " << (ok_wol ? "true" : "false") << "}";
                     if (i + 1 < macs.size()) {
@@ -609,9 +1589,19 @@ int main(int argc, char** argv) {
             return std::nullopt;
         });
         exit_code = host.runDesktopAppLoop();
+        {
+            std::lock_guard<std::mutex> lk(host_ptr_mtx);
+            active_host_ptr = nullptr;
+        }
     }
 
+    shutting_down.store(true);
     transport.stopAll();
+    auto wait_start = std::chrono::steady_clock::now();
+    while (active_bg_workers.load() > 0 &&
+           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wait_start).count() < 2500) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
     Win32WebView2Host::releaseSingleInstanceMutex();
     return exit_code;
 }

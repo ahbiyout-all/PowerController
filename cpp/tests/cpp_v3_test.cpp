@@ -118,7 +118,16 @@ static void testHwidLicensingAndQuotas() {
     auto ent_info = eng.activateLicenseKey(ent_key, 20261201);
     assert(ent_info.valid && ent_info.tier == LicenseTier::Enterprise && eng.enforceSeatQuota(500).allowed);
 
-    std::cout << "[PASS] HWID-bound License Engine (Trial 5 / Pro 50 / Enterprise Unlimited / Tamper & Expiry)\n";
+    // Persisted signing key survives LicenseEngine restart (save -> reload in fresh instance)
+    std::filesystem::path tmp_lic = std::filesystem::temp_directory_path() / "pc_v3_lic_persist_test.lic";
+    assert(eng.saveToFile(tmp_lic.string()));
+    LicenseEngine restarted_eng;
+    assert(restarted_eng.loadFromFile(tmp_lic.string()));
+    assert(restarted_eng.currentLicense().valid && restarted_eng.currentLicense().tier == LicenseTier::Enterprise);
+    std::error_code ec;
+    std::filesystem::remove(tmp_lic, ec);
+
+    std::cout << "[PASS] HWID-bound License Engine (Trial 5 / Pro 50 / Enterprise Unlimited / Restart Persistence)\n";
 }
 
 static void testLoopbackTcpUdpTransportAndRpc() {
@@ -239,6 +248,26 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     assert(reset_rpc.find("\"tier\": \"TRIAL\"") != std::string::npos);
     assert(client_lic.currentLicense().tier == LicenseTier::Trial);
 
+    std::string tel_rpc = host.handleWebRpcMessage("{\"id\":\"7\",\"method\":\"get_system_telemetry\"}");
+    assert(tel_rpc.find("\"ok\": true") != std::string::npos);
+    assert(tel_rpc.find("\"cpu_pct\"") != std::string::npos);
+    assert(tel_rpc.find("\"mem_total\"") != std::string::npos);
+    assert(tel_rpc.find("\"has_battery\"") != std::string::npos);
+
+    std::string sec_status = host.handleWebRpcMessage("{\"id\":\"8\",\"method\":\"get_site_secret_status\"}");
+    assert(sec_status.find("\"ok\": true") != std::string::npos);
+    assert(sec_status.find("\"configured\": true") != std::string::npos);
+    assert(sec_status.find(secret) == std::string::npos);  // Must not leak plaintext site secret
+
+    std::string pin_rpc = host.handleWebRpcMessage("{\"id\":\"9\",\"method\":\"set_always_on_top\",\"enabled\":true}");
+    assert(pin_rpc.find("\"ok\": true") != std::string::npos && host.isAlwaysOnTop());
+
+    std::string astart_rpc = host.handleWebRpcMessage("{\"id\":\"10\",\"method\":\"get_auto_start\"}");
+    assert(astart_rpc.find("\"ok\": true") != std::string::npos && astart_rpc.find("\"enabled\"") != std::string::npos);
+
+    std::string pwr_rpc = host.handleWebRpcMessage("{\"id\":\"11\",\"method\":\"native_power_action\",\"action\":\"alarm\",\"force_close\":false}");
+    assert(pwr_rpc.find("\"ok\": true") != std::string::npos);
+
     std::string uri = Win32WebView2Host::resolveUiTargetUri("http://127.0.0.1:3000");
     assert(uri == "http://127.0.0.1:3000");
     std::string file_uri = Win32WebView2Host::resolveUiTargetUri("dist/index.html");
@@ -246,7 +275,7 @@ static void testLoopbackTcpUdpTransportAndRpc() {
 
     server.stopAll();
     client.stopAll();
-    std::cout << "[PASS] Live Loopback TCP/UDP v3.0 Socket Dispatch, WOL 102B & WebView2 JSON-RPC\n";
+    std::cout << "[PASS] Live Loopback TCP/UDP v3.0 Socket Dispatch, Telemetry RPC & WebView2 JSON-RPC\n";
 }
 
 static void testSelfUpdaterAndUserConfirmation() {
@@ -400,12 +429,129 @@ static void testSelfUpdaterAndUserConfirmation() {
     std::cout << "[PASS] Self-Updater & Dual-App Role Isolation (SemVer, Asset Filter, User Gate, PE/SHA-256)\n";
 }
 
+static void testEcdhPairingAndPersistentSession() {
+    // 1. NIST P-256 ECDH key exchange symmetry + invalid/off-curve rejection + SAS + Secret Wrap
+    auto alice = CryptoV3::generateEcdhP256KeyPair();
+    auto bob = CryptoV3::generateEcdhP256KeyPair();
+    assert(alice.public_key_hex.size() == 130 && alice.private_key_hex.size() == 64);
+    assert(bob.public_key_hex.size() == 130 && bob.private_key_hex.size() == 64);
+
+    auto shared_ab = CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, bob.public_key_hex);
+    auto shared_ba = CryptoV3::computeEcdhP256SharedSecretHex(bob.private_key_hex, alice.public_key_hex);
+    assert(shared_ab.has_value() && shared_ba.has_value() && *shared_ab == *shared_ba);
+
+    // Reject invalid / off-curve public point and malformed hex
+    std::string off_curve = "04" + std::string(128, '1');
+    assert(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, off_curve).has_value());
+    assert(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, "deadbeef").has_value());
+
+    std::string sas_a = CryptoV3::computePairingSasCode(alice.public_key_hex, bob.public_key_hex, "PC30-SCHED", "PC30-CLIENT");
+    std::string sas_b = CryptoV3::computePairingSasCode(alice.public_key_hex, bob.public_key_hex, "PC30-SCHED", "PC30-CLIENT");
+    assert(sas_a.size() == 4 && sas_a == sas_b);
+
+    std::string wrap_a = CryptoV3::derivePairingWrapKey(*shared_ab, "PC30-SCHED", "PC30-CLIENT");
+    std::string wrap_b = CryptoV3::derivePairingWrapKey(*shared_ba, "PC30-SCHED", "PC30-CLIENT");
+    assert(wrap_a == wrap_b && wrap_a.size() == 64);
+
+    std::string secret_to_share = "SiteSecretSharedOverP256_9989";
+    std::string wrapped_secret = CryptoV3::sealPayload("{\"site_secret\":\"" + secret_to_share + "\"}", wrap_a);
+    auto unwrapped = CryptoV3::unsealPayload(wrapped_secret, wrap_b);
+    assert(unwrapped.has_value() && unwrapped->find(secret_to_share) != std::string::npos);
+
+    // 2. Persistent TCP 9989 Session Server + Session Client bidirectional messaging & PairingHandler
+    LicenseEngine server_lic("TestVendorSigningVector_2026");
+    LicenseEngine client_lic("TestVendorSigningVector_2026");
+    TransportConfig cfg;
+    cfg.connect_timeout_ms = 1500;
+    cfg.io_timeout_ms = 2000;
+
+    NetV3Transport server(server_lic, secret_to_share, cfg);
+    NetV3Transport client(client_lic, secret_to_share, cfg);
+
+    client.setPairingHandler([](const std::string& raw, const std::string&) -> std::string {
+        auto op = jsonExtractString(raw, "pairing_op").value_or("");
+        if (op == "lan_discover") {
+            return "{\"ok\":true,\"pairing_op\":\"lan_discover_ack\",\"hwid\":\"PC30-TEST-CLIENT\"}";
+        }
+        return "";
+    });
+    assert(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+        return "{\"ok\":true}";
+    }, 0));
+    uint16_t client_tcp = client.activeTcpPort();
+    assert(client_tcp > 0);
+
+    auto disc_res = NetV3Transport::sendRawTcpJson("127.0.0.1", client_tcp, "{\"pairing_op\":\"lan_discover\",\"proto_ver\":\"3.0\"}");
+    assert(disc_res.ok && disc_res.ack_plain_json.find("lan_discover_ack") != std::string::npos);
+
+    // Ensure non-pairing unsealed command cannot bypass ReplayGuard
+    auto blocked_unsealed = NetV3Transport::sendRawTcpJson("127.0.0.1", client_tcp, "{\"cmd\":\"shutdown\"}");
+    assert(!blocked_unsealed.ok || blocked_unsealed.ack_plain_json.find("\"hmac\"") != std::string::npos);
+
+    std::atomic<int> server_rx{0};
+    std::atomic<int> client_rx{0};
+    std::string client_rx_msg;
+    std::string server_rx_msg;
+    std::mutex rx_mu;
+
+    assert(server.startSessionServer(
+        [&](const std::string&, const std::string&, const std::string&, const std::string& pt) {
+            std::lock_guard<std::mutex> lk(rx_mu);
+            server_rx_msg = pt;
+            ++server_rx;
+        },
+        nullptr,
+        0
+    ));
+    uint16_t session_port = server.activeSessionPort();
+    assert(session_port > 0);
+
+    client.startSessionClient(
+        "127.0.0.1",
+        session_port,
+        "TestClientHost",
+        [&](const std::string& pt, const EnvelopeV3&) {
+            std::lock_guard<std::mutex> lk(rx_mu);
+            client_rx_msg = pt;
+            ++client_rx;
+        }
+    );
+
+    for (int i = 0; i < 40 && (!client.isSessionConnected() || server.connectedSessionCount() == 0); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    assert(client.isSessionConnected());
+    assert(server.connectedSessionCount() >= 1);
+
+    assert(server.sendSessionFrame("127.0.0.1", "{\"type\":\"timer_control\",\"action\":\"pause\"}"));
+    assert(client.sendClientSessionFrame("{\"type\":\"rules_list\",\"rules\":[]}"));
+
+    for (int i = 0; i < 30 && (client_rx.load() == 0 || server_rx.load() == 0); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+    assert(client_rx.load() >= 1);
+    assert(server_rx.load() >= 1);
+    {
+        std::lock_guard<std::mutex> lk(rx_mu);
+        assert(client_rx_msg.find("pause") != std::string::npos);
+        assert(server_rx_msg.find("rules_list") != std::string::npos);
+    }
+
+    auto bcasts = NetV3Transport::enumerateSubnetBroadcasts();
+    (void)bcasts;
+
+    client.stopAll();
+    server.stopAll();
+    std::cout << "[PASS] Ephemeral P-256 ECDH / 4-digit SAS / PairingHandler / Persistent TCP 9989 Bidirectional Session\n";
+}
+
 int main() {
     testCryptoVectors();
     testStrictProtocolV3AndAntiReplay();
     testHwidLicensingAndQuotas();
     testLoopbackTcpUdpTransportAndRpc();
     testSelfUpdaterAndUserConfirmation();
+    testEcdhPairingAndPersistentSession();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED.\n";
     return 0;
 }

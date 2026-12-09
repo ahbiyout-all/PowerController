@@ -32,6 +32,7 @@
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <netpacket/packet.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -157,7 +158,47 @@ bool connectWithTimeout(NativeSocket s, const sockaddr_in& addr, int timeout_ms)
 #endif
 }
 
+void enableTcpKeepAliveAndNoDelay(NativeSocket s) {
+    int opt = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&opt), sizeof(opt));
+    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&opt), sizeof(opt));
+}
+
+// Returns >0 if readable, 0 on timeout, -1 on error
+int waitSocketReadable(NativeSocket s, int timeout_ms) {
+#ifdef _WIN32
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(s, &rfds);
+    timeval tv{ timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
+    int rc = ::select(0, &rfds, nullptr, nullptr, &tv);
+    return rc;
+#else
+    pollfd pfd{};
+    pfd.fd = s;
+    pfd.events = POLLIN;
+    return ::poll(&pfd, 1, timeout_ms);
+#endif
+}
+
+bool isAllowedPairingOp(const std::string& op) {
+    return op == "lan_discover" || op == "pair_request" ||
+           op == "pair_confirm" || op == "pair_status";
+}
+
 }  // namespace
+
+struct NetV3Transport::ActiveSession {
+    std::string session_id;
+    std::string peer_ip;
+    std::string peer_hwid;
+    std::string hostname;
+    int64_t connected_utc = 0;
+    std::atomic<int64_t> last_seen_utc{0};
+    SocketHandle sock = INVALID_SOCK;
+    std::mutex send_mutex;
+    std::atomic<bool> alive{true};
+};
 
 void NetV3Transport::ensureSocketsInit() {
 #ifdef _WIN32
@@ -203,6 +244,11 @@ void NetV3Transport::setLocalBindIp(std::string ip) {
 std::string NetV3Transport::localBindIp() const {
     std::lock_guard<std::mutex> lk(secret_mutex_);
     return local_bind_ip_;
+}
+
+void NetV3Transport::setPairingHandler(PairingHandler handler) {
+    std::lock_guard<std::mutex> lk(pairing_mutex_);
+    pairing_handler_ = std::move(handler);
 }
 
 bool NetV3Transport::isLocalTargetMatch(const std::string& target_ip) const {
@@ -302,6 +348,26 @@ bool NetV3Transport::startTcpServer(CommandHandler handler, int32_t override_por
                 setSocketTimeouts(client, config_.io_timeout_ms);
                 std::string peer_ip = ipToString(peer);
                 std::string raw = recvUntilCloseOrNewline(client);
+
+                // Check strictly scoped pre-pairing discovery/ECDH handshake first
+                auto pairing_op_opt = jsonExtractString(raw, "pairing_op");
+                if (pairing_op_opt.has_value() &&
+                    isAllowedPairingOp(*pairing_op_opt) &&
+                    !jsonExtractString(raw, "cipher_payload").has_value()) {
+                    PairingHandler pair_cb;
+                    {
+                        std::lock_guard<std::mutex> lk(pairing_mutex_);
+                        pair_cb = pairing_handler_;
+                    }
+                    std::string pair_resp = pair_cb
+                        ? pair_cb(raw, peer_ip)
+                        : "{\"ok\": false, \"message\": \"Pairing handler unavailable\"}";
+                    pair_resp += "\n";
+                    sendAll(client, pair_resp.data(), pair_resp.size());
+                    closeSocket(client);
+                    return;
+                }
+
                 std::string sec = siteSecret();
                 auto vr = replay_guard_.verifyAndUnseal(raw, sec);
                 std::string response_plain;
@@ -379,9 +445,33 @@ bool NetV3Transport::startUdpBeaconListener(BeaconHandler handler, int32_t overr
 #endif
             if (n <= 0) break;
             std::string raw(buf, static_cast<size_t>(n));
+            std::string peer_ip = ipToString(peer);
+
+            auto pairing_op_opt = jsonExtractString(raw, "pairing_op");
+            if (pairing_op_opt.has_value() &&
+                *pairing_op_opt == "lan_discover" &&
+                !jsonExtractString(raw, "cipher_payload").has_value()) {
+                PairingHandler pair_cb;
+                {
+                    std::lock_guard<std::mutex> lk(pairing_mutex_);
+                    pair_cb = pairing_handler_;
+                }
+                if (pair_cb) {
+                    std::string reply = pair_cb(raw, peer_ip);
+                    if (!reply.empty()) {
+                        int64_t rport = jsonExtractInt64(raw, "reply_port").value_or(0);
+                        uint16_t dest_port = (rport > 0 && rport <= 65535)
+                            ? static_cast<uint16_t>(rport)
+                            : ntohs(peer.sin_port);
+                        sendUdpRaw(peer_ip, dest_port, reply);
+                    }
+                }
+                continue;
+            }
+
             auto vr = replay_guard_.verifyAndUnseal(raw, siteSecret());
             if (vr.ok && handler) {
-                handler(vr.plaintext_json, vr.envelope, ipToString(peer));
+                handler(vr.plaintext_json, vr.envelope, peer_ip);
             }
         }
     });
@@ -453,11 +543,468 @@ bool NetV3Transport::startUdpBypassListener(CommandHandler handler, int32_t over
     return true;
 }
 
+bool NetV3Transport::startSessionServer(
+    SessionMessageHandler on_message,
+    SessionEventHandler on_state_change,
+    int32_t override_port
+) {
+    uint16_t port = (override_port >= 0) ? static_cast<uint16_t>(override_port) : config_.session_port;
+    NativeSocket sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+    if (sock == INVALID_SOCKET) return false;
+#else
+    if (sock < 0) return false;
+#endif
+    int opt = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(port);
+
+    if (::bind(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        ::listen(sock, 128) != 0) {
+        closeSocket(sock);
+        return false;
+    }
+
+    sockaddr_in bound{};
+#ifdef _WIN32
+    int blen = sizeof(bound);
+#else
+    socklen_t blen = sizeof(bound);
+#endif
+    if (::getsockname(sock, reinterpret_cast<sockaddr*>(&bound), &blen) == 0) {
+        bound_session_port_.store(ntohs(bound.sin_port));
+    } else {
+        bound_session_port_.store(port);
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(sessions_mutex_);
+        session_msg_handler_ = std::move(on_message);
+        session_event_handler_ = std::move(on_state_change);
+    }
+
+    session_listen_sock_ = static_cast<SocketHandle>(sock);
+    running_.store(true);
+
+    session_accept_thread_ = std::thread([this]() {
+        while (running_.load()) {
+            sockaddr_in peer{};
+#ifdef _WIN32
+            int plen = sizeof(peer);
+            NativeSocket client = ::accept(static_cast<SOCKET>(session_listen_sock_), reinterpret_cast<sockaddr*>(&peer), &plen);
+            if (client == INVALID_SOCKET) break;
+#else
+            socklen_t plen = sizeof(peer);
+            NativeSocket client = ::accept(session_listen_sock_, reinterpret_cast<sockaddr*>(&peer), &plen);
+            if (client < 0) break;
+#endif
+            enableTcpKeepAliveAndNoDelay(client);
+            std::thread([this, client, peer]() {
+                std::string peer_ip = ipToString(peer);
+                setSocketTimeouts(client, 15000);
+                // First frame MUST be an authenticated v3.0 envelope with type=session_auth
+                std::string auth_line = recvUntilCloseOrNewline(client, 65536);
+                std::string sec = siteSecret();
+                auto vr = replay_guard_.verifyAndUnseal(auth_line, sec);
+                if (!vr.ok || jsonExtractString(vr.plaintext_json, "type").value_or("") != "session_auth") {
+                    auto rej = CryptoV3::buildEnvelope(
+                        "{\"type\":\"session_auth_ack\",\"ok\":false,\"message\":\"" +
+                            jsonEscape(vr.ok ? "Missing session_auth type" : vr.error_message) + "\"}",
+                        sec, license_engine_.deviceHwid(), peer_ip
+                    );
+                    std::string rej_wire = CryptoV3::serializeEnvelopeJson(rej) + "\n";
+                    sendAll(client, rej_wire.data(), rej_wire.size());
+                    closeSocket(client);
+                    return;
+                }
+
+                auto sess = std::make_shared<ActiveSession>();
+                sess->session_id = CryptoV3::generateNonceHex(8);
+                sess->peer_ip = peer_ip;
+                sess->peer_hwid = jsonExtractString(vr.plaintext_json, "hwid").value_or(vr.envelope.sender_hwid);
+                sess->hostname = jsonExtractString(vr.plaintext_json, "hostname").value_or("");
+                sess->connected_utc = CryptoV3::currentUtcSeconds();
+                sess->last_seen_utc.store(sess->connected_utc);
+                sess->sock = static_cast<SocketHandle>(client);
+
+                SessionMessageHandler msg_cb;
+                SessionEventHandler evt_cb;
+                {
+                    std::lock_guard<std::mutex> lk(sessions_mutex_);
+                    // Supersede older session for same hwid cleanly
+                    for (auto& existing : active_sessions_) {
+                        if (!sess->peer_hwid.empty() && existing->peer_hwid == sess->peer_hwid) {
+                            existing->alive.store(false);
+                            if (existing->sock != INVALID_SOCK) {
+                                closeSocket(static_cast<NativeSocket>(existing->sock));
+                                existing->sock = INVALID_SOCK;
+                            }
+                        }
+                    }
+                    active_sessions_.erase(
+                        std::remove_if(active_sessions_.begin(), active_sessions_.end(),
+                                       [](const auto& s) { return !s->alive.load(); }),
+                        active_sessions_.end()
+                    );
+                    active_sessions_.push_back(sess);
+                    msg_cb = session_msg_handler_;
+                    evt_cb = session_event_handler_;
+                }
+
+                {
+                    auto ack = CryptoV3::buildEnvelope(
+                        "{\"type\":\"session_auth_ack\",\"ok\":true,\"session_id\":\"" +
+                            jsonEscape(sess->session_id) + "\"}",
+                        sec, license_engine_.deviceHwid(), peer_ip
+                    );
+                    std::string ack_wire = CryptoV3::serializeEnvelopeJson(ack) + "\n";
+                    std::lock_guard<std::mutex> slk(sess->send_mutex);
+                    sendAll(client, ack_wire.data(), ack_wire.size());
+                }
+
+                if (msg_cb) {
+                    msg_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, vr.plaintext_json);
+                }
+                if (evt_cb) {
+                    evt_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, true);
+                }
+
+                std::string recv_buf;
+                char tmp[4096];
+                while (running_.load() && sess->alive.load()) {
+                    int wrc = waitSocketReadable(client, 500);
+                    if (wrc < 0) break;
+                    if (wrc == 0) continue;
+#ifdef _WIN32
+                    int n = ::recv(client, tmp, sizeof(tmp), 0);
+#else
+                    ssize_t n = ::recv(client, tmp, sizeof(tmp), 0);
+#endif
+                    if (n <= 0) break;
+                    recv_buf.append(tmp, static_cast<size_t>(n));
+                    if (recv_buf.size() > 131072) break;  // Drop oversized malformed stream
+
+                    size_t nl_pos = std::string::npos;
+                    while ((nl_pos = recv_buf.find('\n')) != std::string::npos) {
+                        std::string line = recv_buf.substr(0, nl_pos);
+                        recv_buf.erase(0, nl_pos + 1);
+                        while (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (line.empty()) continue;
+
+                        auto frame_vr = replay_guard_.verifyAndUnseal(line, siteSecret());
+                        if (!frame_vr.ok) continue;
+                        sess->last_seen_utc.store(CryptoV3::currentUtcSeconds());
+                        if (msg_cb) {
+                            msg_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, frame_vr.plaintext_json);
+                        }
+                    }
+                }
+
+                sess->alive.store(false);
+                {
+                    std::lock_guard<std::mutex> lk(sessions_mutex_);
+                    active_sessions_.erase(
+                        std::remove_if(active_sessions_.begin(), active_sessions_.end(),
+                                       [&](const auto& s) { return s.get() == sess.get(); }),
+                        active_sessions_.end()
+                    );
+                }
+                closeSocket(client);
+                if (evt_cb) {
+                    evt_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, false);
+                }
+            }).detach();
+        }
+    });
+    return true;
+}
+
+bool NetV3Transport::sendSessionFrame(const std::string& peer_ip_or_hwid, const std::string& plaintext_json) {
+    std::shared_ptr<ActiveSession> target;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mutex_);
+        for (const auto& s : active_sessions_) {
+            if (!s->alive.load() || s->sock == INVALID_SOCK) continue;
+            if (s->peer_hwid == peer_ip_or_hwid || s->peer_ip == peer_ip_or_hwid ||
+                s->session_id == peer_ip_or_hwid) {
+                target = s;
+                break;
+            }
+        }
+    }
+    if (!target) return false;
+    auto env = CryptoV3::buildEnvelope(plaintext_json, siteSecret(), license_engine_.deviceHwid(), target->peer_ip);
+    std::string wire = CryptoV3::serializeEnvelopeJson(env) + "\n";
+    std::lock_guard<std::mutex> slk(target->send_mutex);
+    if (!target->alive.load() || target->sock == INVALID_SOCK) return false;
+    return sendAll(static_cast<NativeSocket>(target->sock), wire.data(), wire.size());
+}
+
+std::vector<SessionPeerInfo> NetV3Transport::connectedSessions() const {
+    std::lock_guard<std::mutex> lk(sessions_mutex_);
+    std::vector<SessionPeerInfo> out;
+    out.reserve(active_sessions_.size());
+    for (const auto& s : active_sessions_) {
+        if (!s->alive.load()) continue;
+        SessionPeerInfo info;
+        info.session_id = s->session_id;
+        info.peer_ip = s->peer_ip;
+        info.peer_hwid = s->peer_hwid;
+        info.hostname = s->hostname;
+        info.connected_utc = s->connected_utc;
+        info.last_seen_utc = s->last_seen_utc.load();
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+size_t NetV3Transport::connectedSessionCount() const {
+    std::lock_guard<std::mutex> lk(sessions_mutex_);
+    size_t count = 0;
+    for (const auto& s : active_sessions_) {
+        if (s->alive.load()) ++count;
+    }
+    return count;
+}
+
+void NetV3Transport::startSessionClient(
+    std::string scheduler_ip,
+    uint16_t session_port,
+    std::string hostname,
+    ClientSessionMessageHandler on_message,
+    ClientSessionStateHandler on_state
+) {
+    stopSessionClient();
+    if (!isAllowedLanIpv4(scheduler_ip, false)) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(client_session_mutex_);
+        client_scheduler_ip_ = std::move(scheduler_ip);
+        client_scheduler_port_ = session_port > 0 ? session_port : config_.session_port;
+        client_hostname_ = std::move(hostname);
+        client_msg_handler_ = std::move(on_message);
+        client_state_handler_ = std::move(on_state);
+    }
+    uint64_t my_gen = session_generation_.fetch_add(1) + 1;
+    session_client_running_.store(true);
+
+    client_session_thread_ = std::thread([this, my_gen]() {
+        int backoff_ms = 1000;
+        while (session_client_running_.load() && session_generation_.load() == my_gen) {
+            std::string target_ip;
+            uint16_t target_port = 9989;
+            std::string host;
+            ClientSessionMessageHandler msg_cb;
+            ClientSessionStateHandler state_cb;
+            {
+                std::lock_guard<std::mutex> lk(client_session_mutex_);
+                target_ip = client_scheduler_ip_;
+                target_port = client_scheduler_port_;
+                host = client_hostname_;
+                msg_cb = client_msg_handler_;
+                state_cb = client_state_handler_;
+            }
+
+            NativeSocket sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+            if (sock == INVALID_SOCKET) {
+#else
+            if (sock < 0) {
+#endif
+                std::unique_lock<std::mutex> cv_lk(client_session_mutex_);
+                client_cv_.wait_for(cv_lk, std::chrono::milliseconds(backoff_ms), [&]() {
+                    return !session_client_running_.load() || session_generation_.load() != my_gen;
+                });
+                backoff_ms = std::min(15000, backoff_ms * 2);
+                continue;
+            }
+
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(target_port);
+            if (inet_pton(AF_INET, target_ip.c_str(), &addr.sin_addr) != 1 ||
+                !connectWithTimeout(sock, addr, std::min(2500, config_.connect_timeout_ms))) {
+                closeSocket(sock);
+                std::unique_lock<std::mutex> cv_lk(client_session_mutex_);
+                client_cv_.wait_for(cv_lk, std::chrono::milliseconds(backoff_ms), [&]() {
+                    return !session_client_running_.load() || session_generation_.load() != my_gen;
+                });
+                backoff_ms = std::min(15000, backoff_ms * 2);
+                continue;
+            }
+
+            enableTcpKeepAliveAndNoDelay(sock);
+            setSocketTimeouts(sock, 8000);
+            {
+                std::lock_guard<std::mutex> slk(client_send_mutex_);
+                client_session_sock_ = static_cast<SocketHandle>(sock);
+            }
+
+            std::string auth_plain = "{\"type\":\"session_auth\",\"hwid\":\"" +
+                jsonEscape(license_engine_.deviceHwid()) + "\",\"hostname\":\"" +
+                jsonEscape(host) + "\",\"tcp_port\":" + std::to_string(activeTcpPort()) + "}";
+            auto auth_env = CryptoV3::buildEnvelope(auth_plain, siteSecret(), license_engine_.deviceHwid(), target_ip);
+            std::string auth_wire = CryptoV3::serializeEnvelopeJson(auth_env) + "\n";
+
+            bool auth_ok = false;
+            {
+                std::lock_guard<std::mutex> slk(client_send_mutex_);
+                auth_ok = sendAll(sock, auth_wire.data(), auth_wire.size());
+            }
+
+            std::string recv_buf;
+            if (auth_ok) {
+                std::string ack_line = recvUntilCloseOrNewline(sock, 65536);
+                auto ack_vr = replay_guard_.verifyAndUnseal(ack_line, siteSecret());
+                auth_ok = ack_vr.ok && jsonExtractBool(ack_vr.plaintext_json, "ok").value_or(false);
+            }
+
+            if (!auth_ok) {
+                {
+                    std::lock_guard<std::mutex> slk(client_send_mutex_);
+                    client_session_sock_ = INVALID_SOCK;
+                }
+                closeSocket(sock);
+                std::unique_lock<std::mutex> cv_lk(client_session_mutex_);
+                client_cv_.wait_for(cv_lk, std::chrono::milliseconds(backoff_ms), [&]() {
+                    return !session_client_running_.load() || session_generation_.load() != my_gen;
+                });
+                backoff_ms = std::min(15000, backoff_ms * 2);
+                continue;
+            }
+
+            backoff_ms = 1000;
+            session_client_connected_.store(true);
+            if (state_cb) state_cb(true, target_ip);
+
+            auto last_hb = std::chrono::steady_clock::now();
+            char tmp[4096];
+            while (session_client_running_.load() && session_generation_.load() == my_gen) {
+                int wrc = waitSocketReadable(sock, 350);
+                if (wrc < 0) break;
+                if (wrc > 0) {
+#ifdef _WIN32
+                    int n = ::recv(sock, tmp, sizeof(tmp), 0);
+#else
+                    ssize_t n = ::recv(sock, tmp, sizeof(tmp), 0);
+#endif
+                    if (n <= 0) break;
+                    recv_buf.append(tmp, static_cast<size_t>(n));
+                    if (recv_buf.size() > 131072) break;
+
+                    size_t nl_pos = std::string::npos;
+                    while ((nl_pos = recv_buf.find('\n')) != std::string::npos) {
+                        std::string line = recv_buf.substr(0, nl_pos);
+                        recv_buf.erase(0, nl_pos + 1);
+                        while (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (line.empty()) continue;
+
+                        auto frame_vr = replay_guard_.verifyAndUnseal(line, siteSecret());
+                        if (frame_vr.ok && msg_cb) {
+                            msg_cb(frame_vr.plaintext_json, frame_vr.envelope);
+                        }
+                    }
+                }
+
+                auto now_tp = std::chrono::steady_clock::now();
+                if (std::chrono::duration_cast<std::chrono::seconds>(now_tp - last_hb).count() >= 10) {
+                    last_hb = now_tp;
+                    std::string hb_plain = "{\"type\":\"heartbeat\",\"hwid\":\"" +
+                        jsonEscape(license_engine_.deviceHwid()) + "\",\"hostname\":\"" +
+                        jsonEscape(host) + "\"}";
+                    if (!sendClientSessionFrame(hb_plain)) {
+                        break;
+                    }
+                }
+            }
+
+            session_client_connected_.store(false);
+            {
+                std::lock_guard<std::mutex> slk(client_send_mutex_);
+                if (client_session_sock_ == static_cast<SocketHandle>(sock)) {
+                    client_session_sock_ = INVALID_SOCK;
+                }
+            }
+            closeSocket(sock);
+            if (state_cb) state_cb(false, target_ip);
+
+            if (!session_client_running_.load() || session_generation_.load() != my_gen) break;
+            std::unique_lock<std::mutex> cv_lk(client_session_mutex_);
+            client_cv_.wait_for(cv_lk, std::chrono::milliseconds(backoff_ms), [&]() {
+                return !session_client_running_.load() || session_generation_.load() != my_gen;
+            });
+            backoff_ms = std::min(15000, backoff_ms * 2);
+        }
+    });
+}
+
+void NetV3Transport::stopSessionClient() {
+    session_client_running_.store(false);
+    session_client_connected_.store(false);
+    session_generation_.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> slk(client_send_mutex_);
+        if (client_session_sock_ != INVALID_SOCK) {
+            closeSocket(static_cast<NativeSocket>(client_session_sock_));
+            client_session_sock_ = INVALID_SOCK;
+        }
+    }
+    client_cv_.notify_all();
+    if (client_session_thread_.joinable()) {
+        client_session_thread_.join();
+    }
+}
+
+bool NetV3Transport::sendClientSessionFrame(const std::string& plaintext_json) {
+    std::string target_ip;
+    {
+        std::lock_guard<std::mutex> lk(client_session_mutex_);
+        target_ip = client_scheduler_ip_;
+    }
+    if (target_ip.empty()) return false;
+    auto env = CryptoV3::buildEnvelope(plaintext_json, siteSecret(), license_engine_.deviceHwid(), target_ip);
+    std::string wire = CryptoV3::serializeEnvelopeJson(env) + "\n";
+
+    std::lock_guard<std::mutex> slk(client_send_mutex_);
+    if (!session_client_connected_.load() || client_session_sock_ == INVALID_SOCK) return false;
+    return sendAll(static_cast<NativeSocket>(client_session_sock_), wire.data(), wire.size());
+}
+
+bool NetV3Transport::isSessionConnected() const {
+    return session_client_connected_.load();
+}
+
+std::string NetV3Transport::sessionSchedulerIp() const {
+    std::lock_guard<std::mutex> lk(client_session_mutex_);
+    return client_scheduler_ip_;
+}
+
 void NetV3Transport::stopAll() {
+    stopSessionClient();
     running_.store(false);
     if (tcp_listen_sock_ != INVALID_SOCK) {
         closeSocket(tcp_listen_sock_);
         tcp_listen_sock_ = INVALID_SOCK;
+    }
+    if (session_listen_sock_ != INVALID_SOCK) {
+        closeSocket(session_listen_sock_);
+        session_listen_sock_ = INVALID_SOCK;
+    }
+    {
+        std::lock_guard<std::mutex> lk(sessions_mutex_);
+        for (auto& s : active_sessions_) {
+            s->alive.store(false);
+            if (s->sock != INVALID_SOCK) {
+                closeSocket(static_cast<NativeSocket>(s->sock));
+                s->sock = INVALID_SOCK;
+            }
+        }
+        active_sessions_.clear();
     }
     if (udp_beacon_sock_ != INVALID_SOCK) {
         closeSocket(udp_beacon_sock_);
@@ -468,12 +1015,17 @@ void NetV3Transport::stopAll() {
         udp_bypass_sock_ = INVALID_SOCK;
     }
     if (tcp_thread_.joinable()) tcp_thread_.join();
+    if (session_accept_thread_.joinable()) session_accept_thread_.join();
     if (udp_beacon_thread_.joinable()) udp_beacon_thread_.join();
     if (udp_bypass_thread_.joinable()) udp_bypass_thread_.join();
 }
 
 uint16_t NetV3Transport::activeTcpPort() const {
     return bound_tcp_port_.load();
+}
+
+uint16_t NetV3Transport::activeSessionPort() const {
+    return bound_session_port_.load();
 }
 
 uint16_t NetV3Transport::activeUdpBeaconPort() const {
@@ -638,6 +1190,100 @@ bool NetV3Transport::sendUdpBeaconV3(
                          reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     closeSocket(sock);
     return sent == static_cast<decltype(sent)>(wire.size());
+}
+
+DispatchItemResult NetV3Transport::sendRawTcpJson(
+    const std::string& target_ip,
+    uint16_t port,
+    const std::string& raw_json,
+    int connect_timeout_ms,
+    int io_timeout_ms
+) {
+    ensureSocketsInit();
+    auto t0 = std::chrono::steady_clock::now();
+    DispatchItemResult item;
+    item.ip = target_ip;
+    if (!isAllowedLanIpv4(target_ip, false)) {
+        item.ok = false;
+        item.message = "Blocked non-LAN IPv4 target";
+        return item;
+    }
+    NativeSocket sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifdef _WIN32
+    if (sock == INVALID_SOCKET) {
+#else
+    if (sock < 0) {
+#endif
+        item.ok = false;
+        item.message = "Socket allocation failed";
+        return item;
+    }
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port > 0 ? port : 9988);
+    if (inet_pton(AF_INET, target_ip.c_str(), &addr.sin_addr) != 1) {
+        closeSocket(sock);
+        item.ok = false;
+        item.message = "Invalid IPv4 target";
+        return item;
+    }
+    if (!connectWithTimeout(sock, addr, std::clamp(connect_timeout_ms, 80, 5000))) {
+        closeSocket(sock);
+        item.ok = false;
+        item.message = "TCP connect timeout / unreachable";
+        return item;
+    }
+    setSocketTimeouts(sock, std::clamp(io_timeout_ms, 200, 10000));
+    std::string wire = raw_json + "\n";
+    if (!sendAll(sock, wire.data(), wire.size())) {
+        closeSocket(sock);
+        item.ok = false;
+        item.message = "Failed writing pairing frame";
+        return item;
+    }
+    std::string resp = recvUntilCloseOrNewline(sock, 65536);
+    closeSocket(sock);
+    auto t1 = std::chrono::steady_clock::now();
+    item.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    item.ack_plain_json = resp;
+    if (resp.empty()) {
+        item.ok = false;
+        item.message = "Empty pairing response";
+        return item;
+    }
+    item.ok = jsonExtractBool(resp, "ok").value_or(true);
+    item.message = jsonExtractString(resp, "message").value_or("OK");
+    return item;
+}
+
+bool NetV3Transport::sendUdpRaw(
+    const std::string& target_ip,
+    uint16_t port,
+    const std::string& raw_json
+) {
+    ensureSocketsInit();
+    if (!isAllowedLanIpv4(target_ip, true)) return false;
+    NativeSocket sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32
+    if (sock == INVALID_SOCKET) return false;
+#else
+    if (sock < 0) return false;
+#endif
+    int broadcast = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port > 0 ? port : 9986);
+    if (inet_pton(AF_INET, target_ip.c_str(), &addr.sin_addr) != 1) {
+        closeSocket(sock);
+        return false;
+    }
+    auto sent = ::sendto(sock, raw_json.data(), static_cast<int>(raw_json.size()), 0,
+                         reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+    closeSocket(sock);
+    return sent == static_cast<decltype(sent)>(raw_json.size());
 }
 
 bool NetV3Transport::sendUdpBypassV3(
@@ -860,6 +1506,67 @@ LocalInterfaceInfo NetV3Transport::detectPrimaryInterface() {
     }
 #endif
     return info;
+}
+
+std::vector<SubnetBroadcastInfo> NetV3Transport::enumerateSubnetBroadcasts() {
+    ensureSocketsInit();
+    std::vector<SubnetBroadcastInfo> list;
+    auto pushUnique = [&](const std::string& if_ip, const std::string& mask_ip, const std::string& bcast_ip) {
+        if (bcast_ip.empty()) return;
+        for (const auto& existing : list) {
+            if (existing.broadcast_ip == bcast_ip) return;
+        }
+        list.push_back(SubnetBroadcastInfo{if_ip, mask_ip, bcast_ip});
+    };
+
+#ifdef _WIN32
+    ULONG buf_size = 0;
+    GetIpAddrTable(nullptr, &buf_size, FALSE);
+    if (buf_size > 0) {
+        std::vector<uint8_t> table_buf(buf_size);
+        auto* tbl = reinterpret_cast<MIB_IPADDRTABLE*>(table_buf.data());
+        if (GetIpAddrTable(tbl, &buf_size, FALSE) == NO_ERROR) {
+            for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+                const auto& row = tbl->table[i];
+                uint32_t ip_h = ntohl(row.dwAddr);
+                uint32_t mask_h = ntohl(row.dwMask);
+                if (ip_h == 0 || mask_h == 0) continue;
+                uint8_t b0 = static_cast<uint8_t>((ip_h >> 24) & 0xFF);
+                uint8_t b1 = static_cast<uint8_t>((ip_h >> 16) & 0xFF);
+                if (b0 == 127 || (b0 == 169 && b1 == 254)) continue;
+                uint32_t bcast_h = (ip_h & mask_h) | (~mask_h);
+                sockaddr_in a_ip{}, a_mask{}, a_bcast{};
+                a_ip.sin_addr.s_addr = row.dwAddr;
+                a_mask.sin_addr.s_addr = row.dwMask;
+                a_bcast.sin_addr.s_addr = htonl(bcast_h);
+                pushUnique(ipToString(a_ip), ipToString(a_mask), ipToString(a_bcast));
+            }
+        }
+    }
+#else
+    struct ifaddrs* ifa = nullptr;
+    if (getifaddrs(&ifa) == 0 && ifa) {
+        for (auto* p = ifa; p != nullptr; p = p->ifa_next) {
+            if (!p->ifa_addr || !p->ifa_netmask || p->ifa_addr->sa_family != AF_INET) continue;
+            if ((p->ifa_flags & IFF_LOOPBACK) != 0 || (p->ifa_flags & IFF_UP) == 0) continue;
+            auto* sin_ip = reinterpret_cast<sockaddr_in*>(p->ifa_addr);
+            auto* sin_mask = reinterpret_cast<sockaddr_in*>(p->ifa_netmask);
+            uint32_t ip_h = ntohl(sin_ip->sin_addr.s_addr);
+            uint32_t mask_h = ntohl(sin_mask->sin_addr.s_addr);
+            if (ip_h == 0 || mask_h == 0) continue;
+            uint8_t b0 = static_cast<uint8_t>((ip_h >> 24) & 0xFF);
+            uint8_t b1 = static_cast<uint8_t>((ip_h >> 16) & 0xFF);
+            if (b0 == 127 || (b0 == 169 && b1 == 254)) continue;
+            uint32_t bcast_h = (ip_h & mask_h) | (~mask_h);
+            sockaddr_in a_bcast{};
+            a_bcast.sin_addr.s_addr = htonl(bcast_h);
+            pushUnique(ipToString(*sin_ip), ipToString(*sin_mask), ipToString(a_bcast));
+        }
+        freeifaddrs(ifa);
+    }
+#endif
+    pushUnique("0.0.0.0", "0.0.0.0", "255.255.255.255");
+    return list;
 }
 
 std::string NetV3Transport::resolveHostname(const std::string& ip) {

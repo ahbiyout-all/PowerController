@@ -29,6 +29,36 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-09] - 6차 고도화 · 동일 PC 자동 연동, P-256 ECDH+SAS LAN 페어링, TCP `9989` 상시 세션, 대기 큐 & 실시간 동기화
+
+1. **동일 PC 자동 연동 & LAN 자동 탐지 + P-256 ECDH/4자리 SAS 승인 페어링 (`crypto_v3`, `net_v3_transport`, `win32_webview2_host`, `server.ts`)**:
+   - 순수 C++20 NIST P-256 ECDH(`generateEcdhP256KeyPair`, `computeEcdhP256SharedSecretHex`), 4자리 SAS 코드 파생(`computePairingSasCode`), 페어링 래핑 키(`derivePairingWrapKey`) 및 `isAllowedPairingOp` 스코프 가드 구축(`cpp_v3_test` 단위·루프백 테스트 통과).
+   - 동일 Windows PC 실행 시 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 통해 `PowerController` ↔ `PowerNetworkScheduler` 간 별도 키 복사 없이 자동 연동.
+   - 원격 LAN PC는 **[LAN 자동 탐지]**(`lan_discover`) 후 `PowerController` **[환경 설정]** 탭에 나타나는 연결 승인 카드에서 4자리 SAS 확인·승인 시 암호화된 `site_secret`이 자동 교환되며, 해제 시 시크릿 회전으로 즉시 접근 차단.
+2. **상시 양방향 TCP `9989` 세션 & 실시간 `/ws/fleet` WebSocket·WebView2 푸시 허브 (`net_v3_transport`, `server.ts`, `cppWebViewBridge.ts`)**:
+   - C++20 `startSessionServer` / `startSessionClient`(TCP `9989`)와 Express RFC 6455 `/ws/fleet` WebSocket(CSWSH `Origin`/`Host` 검증 포함) 및 `subscribeCppHostEvents` 실시간 이벤트 버스 통합.
+   - 다중 NIC 서브넷 브로드캐스트 열거(`enumerateSubnetBroadcasts`)를 적용해 UDP `9986` 비콘, LAN 탐지, 순차 WOL이 멀티홈/가상 어댑터 환경에서도 정확히 전파되도록 개선.
+3. **오프라인 대기 명령 큐, 원격 규칙 조회·동기화 & 실시간 타이머 원격 제어 (`power_controller_main`, `network_scheduler_main`, `DesktopAppView`, `LabNetworkFleetPanel`)**:
+   - 오프라인 PC 대상 전원/규칙/타이머 명령을 `pending_queue_v3.json` / `fleet_pending_queue_v3.json`에 저장하고 TCP `9989` 세션 체결 또는 UDP `9986` 비콘 복귀 시 자동 전달(`flushPendingQueueForHost`).
+   - 관제 타워에서 각 PC의 예약 스케줄 규칙 조회·편집·동기화(`query_device_rules` / `sync_device_rules` / `/api/fleet/rules*`) 및 실행 중 타이머 실시간 일시정지/재개/취소(`control_device_timer` / `/api/fleet/timer-control`) 구현.
+   - `LabNetworkFleetPanel.tsx` ↔ `server.ts` ↔ `network_scheduler_main.cpp` ↔ `power_controller_main.cpp` 간 타입·JSON 필드 계약(`OutgoingPairingSession`, `scheduleTime`/`schedule_time`, `sessions`, `ips_csv`, `delivered`/`queued`, flat WS 이벤트) 전수 정합화 완료.
+
+---
+
+### 📅 [2026-12-08] - 5차 전수 감사(Deep Audit) · 가짜 데이터/폴백 전면 제거 및 C++20 실구동 완결
+
+1. **브랜드 로고(`PowerControllerLogo`) 및 배터리·시스템 실측 텔레메트리 통합 (`PowerControllerLogo.tsx`, `BatteryHistoryChart.tsx`, `server.ts`, `win32_webview2_host.cpp`)**:
+   - WebView2 가상 호스트(`powercontroller.local`)에서 깨지던 외부 `./PowerController.png` 참조를 제거하고 클라이언트/관제 타워 역할별 인라인 SVG 컴포넌트(`<PowerControllerLogo />`)로 전면 교체.
+   - `/api/system-status` 및 `get_system_telemetry` RPC에서 배터리 미장착 데스크톱 PC에 가짜 `88% 충전` 배지나 합성 12포인트 차트를 생성하던 폴백 로직을 제거하고, 실제 `GetSystemPowerStatus`/OS 배터리 존재 시에만 표시하며 데스크톱 PC에서는 `AC 전원 연결 (배터리 하드웨어 없음)`을 정직하게 안내하도록 개선 (`power_battery_history_real_v3`).
+2. **일반 사용자용 `PowerController` 실동작/OS 영속화 연결 (`power_controller_main.cpp`, `DesktopAppView.tsx`, `App.tsx`)**:
+   - 가짜 기본 4개 스케줄 규칙 주입과 가짜 설정 로드 로그를 제거하고 `%LOCALAPPDATA%\PowerController\power_scheduler_rules.json`·`agent_prefs.json`·Windows Run 레지스트리(`get_rules`/`save_rules`/`get_agent_prefs`/`save_agent_prefs`/`get_auto_start`/`set_auto_start`)와 실시간 연동.
+   - 상단 고정(`set_always_on_top`), 유휴 자동 잠금(`lock_workstation`), 창 최대화·트레이 전환(`window_action`), 카운트다운 만료(`native_power_action`), UDP 9986 비콘 상태 동기화(`sync_timer_state`), 원격 수신 제어(`set_receiver_enabled`)를 실제 Win32 API로 실행.
+3. **`PowerNetworkScheduler` 보안·프로필 배포·스캐너·비콘 실측 연동 (`network_scheduler_main.cpp`, `server.ts`, `LabNetworkFleetPanel.tsx`)**:
+   - `/api/fleet/security` 및 `get_site_secret_status`가 평문 시크릿을 노출하지 않고 `configured`/`secretLength`/SHA-256 `fingerprint`만 반환하도록 하드닝하고, 관리자 보안 서랍에서 실제 `127.0.0.1:9988` 핸드셰이크 검증과 `set_site_secret` 저장 수행.
+   - 교시별 프로필 배포 시 구조화된 `rules` JSON 배열을 TCP 9988로 직렬 전송해 수신 에이전트 `scheduler_thread`가 즉시 영속화·실행하며, UDP 9986 비콘 포트 바인딩 여부는 `transport.activeUdpBeaconPort() > 0` 실측값(`beacon_active`)으로 표기하고 스캐너 기본 대역은 로컬 NIC/루프백 자동 감지로 전환.
+
+---
+
 ### 📅 [2026-12-07] - 4차 전수 자아성찰(Deep Audit) · UX 분리 개편 · 보안 하드닝 & SSOT 문서 현행화
 
 1. **UX 분리 및 디자인 일관성 확립 (`App.tsx`, `DesktopAppView.tsx`, `CompactWidget.tsx`, `LabNetworkFleetPanel.tsx`, `index.html`, `public/manifest.json`)**:

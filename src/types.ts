@@ -112,6 +112,7 @@ export interface HostControlBridge {
 
 export interface LabDevice {
   ip: string;
+  port?: number;
   seatNo: string;
   hostname: string;
   mac: string;
@@ -120,6 +121,7 @@ export interface LabDevice {
   col: number;
   memo?: string;
   isSelf?: boolean;
+  hwid?: string;
   status: LabDeviceStatus;
   latencyMs?: number;
   rulesCount: number;
@@ -127,7 +129,78 @@ export interface LabDevice {
   timerPaused?: boolean;
   remainingSeconds?: number;
   activeMode?: string;
+  paired?: boolean;
+  samePcLinked?: boolean;
+  sessionConnected?: boolean;
+  queuedCount?: number;
   lastAck?: string;
+  lastError?: string;
+}
+
+export interface PendingPairRequest {
+  active: boolean;
+  reqId: string;
+  schedulerIp: string;
+  schedulerHostname: string;
+  schedulerHwid: string;
+  sasCode: string;
+  expiresUtc: number;
+}
+
+export interface OutgoingPairingSession {
+  reqId: string;
+  targetIp: string;
+  clientHwid: string;
+  clientHostname: string;
+  sasCode: string;
+  status: 'awaiting_approval' | 'completed' | 'declined' | 'expired' | 'error' | 'pending' | 'approved';
+  createdUtc?: number;
+  expiresUtc?: number;
+}
+
+export interface PairingState {
+  paired: boolean;
+  samePcLinked: boolean;
+  sessionConnected: boolean;
+  schedulerIp: string;
+  schedulerHostname: string;
+  schedulerHwid: string;
+  pendingRequest?: PendingPairRequest | null;
+}
+
+export interface DiscoveredLanAgent {
+  ip: string;
+  port: number;
+  hwid: string;
+  hostname: string;
+  mac: string;
+  paired: boolean;
+  samePcLinked: boolean;
+  latencyMs?: number;
+}
+
+export interface RemoteScheduleRule {
+  id: string;
+  ruleName: string;
+  cmd: string;
+  scheduleTime: string;
+  daysCsv: string;
+  enabled: boolean;
+  forceClose: boolean;
+}
+
+export interface PendingCommandEntry {
+  queueId: string;
+  targetIp: string;
+  targetPort: number;
+  targetHwid: string;
+  kind: string;
+  cmd: string;
+  summaryLabel: string;
+  createdUtc: number;
+  expiresUtc: number;
+  attempts: number;
+  status: 'queued' | 'sending' | 'delivered' | 'expired' | 'cancelled';
   lastError?: string;
 }
 
@@ -163,6 +236,7 @@ export interface PowerSchedule {
   type: ScheduleType;
   mode: PowerMode;
   time?: string; // "HH:MM" form
+  date?: string; // "YYYY-MM-DD" for 'once' schedules
   days?: number[]; // [0-6] 0 = Sunday, 1 = Monday ... 6 = Saturday
   intervalMinutes?: number; // e.g., repeat every 90 minutes
   forceCloseApps: boolean; // shutdown with /f

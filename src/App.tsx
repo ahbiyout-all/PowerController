@@ -82,6 +82,7 @@ import { LabNetworkFleetPanel } from './components/LabNetworkFleetPanel';
 import { GitHubUpdateBanner } from './components/GitHubUpdateBanner';
 import BatteryHistoryChart from './components/BatteryHistoryChart';
 import { CommercialLicenseModal } from './components/CommercialLicenseModal';
+import { PowerControllerLogo } from './components/PowerControllerLogo';
 import {
   createTrialLicense,
   getOrCreateDeviceHwid,
@@ -187,7 +188,6 @@ export default function App() {
   const lastUserActivityRef = useRef<number>(Date.now());
 
   // Theme & Window properties (Initial startup defaults cleanly to Cozy Beige)
-  const [webLogoFailed, setWebLogoFailed] = useState<boolean>(false);
   const [theme, setTheme] = useState<ThemeType>(() => {
     try {
       const v3DefaultApplied = localStorage.getItem('power_theme_v3_default_applied');
@@ -496,20 +496,8 @@ export default function App() {
       return true;
     }
   });
-  const [hostAuthToken, setHostAuthToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem('power_host_auth_token') ?? '';
-    } catch {
-      return '';
-    }
-  });
-  const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>(() => {
-    try {
-      return localStorage.getItem('power_scheduler_auth_token') ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [hostAuthToken, setHostAuthToken] = useState<string>('');
+  const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>('');
   const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('');
   const [deviceHwid, setDeviceHwid] = useState<string>(() => getOrCreateDeviceHwid());
   const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicense(getOrCreateDeviceHwid()));
@@ -517,6 +505,13 @@ export default function App() {
   const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(60, 120, 8192));
   const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
   const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('power_host_auth_token');
+      localStorage.removeItem('power_scheduler_auth_token');
+    } catch {}
+  }, []);
 
   useEffect(() => {
     if (isCppWebView2Runtime()) return;
@@ -534,15 +529,13 @@ export default function App() {
         if (secRes.ok) {
           const secData = (await secRes.json()) as {
             ok?: boolean;
-            siteSecret?: string;
+            configured?: boolean;
+            receiverEnabled?: boolean;
             replayStats?: ReplayGuardStats;
           };
           if (!cancelled && secData.ok) {
-            if (secData.siteSecret && !hostAuthToken) {
-              setHostAuthToken(secData.siteSecret);
-            }
-            if (secData.siteSecret && !schedulerAuthToken) {
-              setSchedulerAuthToken(secData.siteSecret);
+            if (typeof secData.receiverEnabled === 'boolean') {
+              setNetworkReceiveEnabled(secData.receiverEnabled);
             }
             if (secData.replayStats) {
               setReplayStats(secData.replayStats);
@@ -612,6 +605,14 @@ export default function App() {
           blockedReplays: rgResp.blocked_replays ?? prev.blockedReplays,
           blockedInvalidHmac: rgResp.blocked_invalid_hmac ?? prev.blockedInvalidHmac,
         }));
+      }
+
+      const prefsResp = await invokeCppHostRpc<{
+        ok: boolean;
+        receiver_enabled?: boolean;
+      }>('get_agent_prefs');
+      if (!cancelled && prefsResp?.ok && typeof prefsResp.receiver_enabled === 'boolean') {
+        setNetworkReceiveEnabled(prefsResp.receiver_enabled);
       }
     })();
     return () => {
@@ -691,6 +692,16 @@ export default function App() {
     try {
       localStorage.setItem('power_network_receive_enabled', String(enabled));
     } catch {}
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('set_receiver_enabled', { enabled });
+      postCppHostRpc('save_agent_prefs', { receiver_enabled: enabled });
+    } else {
+      void fetch('/api/fleet/security', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receiverEnabled: enabled }),
+      }).catch(() => undefined);
+    }
     addLog(
       lang === 'en'
         ? `Remote command receiver (TCP 9988) ${enabled ? 'enabled' : 'disabled'}.`
@@ -700,39 +711,53 @@ export default function App() {
 
   const handleHostAuthTokenChange = (token: string) => {
     setHostAuthToken(token);
-    try {
-      localStorage.setItem('power_host_auth_token', token);
-    } catch {}
-    const trimmed = token.trim();
-    if (trimmed.length >= 8) {
-      if (isCppWebView2Runtime()) {
-        postCppHostRpc('set_site_secret', { site_secret: trimmed });
-      } else {
-        void fetch('/api/fleet/security', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ siteSecret: trimmed }),
-        }).catch(() => undefined);
-      }
-    }
   };
 
   const handleSchedulerAuthTokenChange = (token: string) => {
     setSchedulerAuthToken(token);
+  };
+
+  const handleApplySiteSecret = async (nextSecret: string): Promise<{ ok: boolean; message: string }> => {
+    const trimmed = nextSecret.trim();
+    if (trimmed.length < 8) {
+      return {
+        ok: false,
+        message: lang === 'en' ? 'Site secret must be at least 8 characters.' : 'Site Secret은 최소 8자 이상이어야 합니다.',
+      };
+    }
     try {
-      localStorage.setItem('power_scheduler_auth_token', token);
-    } catch {}
-    const trimmed = token.trim();
-    if (trimmed.length >= 8) {
       if (isCppWebView2Runtime()) {
-        postCppHostRpc('set_site_secret', { site_secret: trimmed });
+        const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('set_site_secret', {
+          site_secret: trimmed,
+        });
+        if (!resp?.ok) {
+          throw new Error(resp?.message || 'Native site_secret update failed');
+        }
       } else {
-        void fetch('/api/fleet/security', {
+        const res = await fetch('/api/fleet/security', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ siteSecret: trimmed }),
-        }).catch(() => undefined);
+          body: JSON.stringify({
+            siteSecret: trimmed,
+            masterKey: masterRecoveryKey.trim() || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.message || 'Backend siteSecret update failed');
+        }
       }
+      setHostAuthToken(trimmed);
+      setSchedulerAuthToken(trimmed);
+      return {
+        ok: true,
+        message: lang === 'en' ? 'Commercial v3.0 Site Secret updated and persisted.' : '상용 v3.0 Site Secret이 저장·동기화되었습니다.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      };
     }
   };
 
@@ -778,31 +803,47 @@ export default function App() {
     addLog('[License v3.0] Reset to Commercial Trial Edition (5 seats).');
   };
 
-  const handleReplayGuardTest = (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => {
-    const secret = hostAuthToken.trim();
+  const handleReplayGuardTest = async (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => {
     const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
 
     if (isCppWebView2Runtime()) {
-      void invokeCppHostRpc<{ id: string; ok: boolean; blocked_reason?: string }>('simulate_replay_test', {
-        scenario,
-      }).then(nativeRes => {
-        if (nativeRes) {
-          appendRemoteControlLog(
-            `[${ts}] [C++ Native ReplayGuard] ${nativeRes.blocked_reason || scenario}`
-          );
-        }
-      });
-    }
-
-    if (!secret) {
-      triggerNotification(
-        lang === 'en'
-          ? 'Configure a site secret (at least 8 chars) before running replay tests.'
-          : '리플레이 보안 테스트 전에 8자 이상의 현장 보안 키를 먼저 입력하세요.',
-        'error'
-      );
+      const nativeRes = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        blocked_reason?: string;
+        cached_nonces?: number;
+        blocked_replays?: number;
+        blocked_invalid_hmac?: number;
+      }>('simulate_replay_test', { scenario });
+      if (nativeRes) {
+        const status: SecurityAuditEvent['status'] =
+          scenario === 'replay' ? 'REPLAY_DETECTED' : scenario === 'downgrade_v2' ? 'UNSUPPORTED_PROTOCOL_VERSION' : 'INVALID_HMAC';
+        setSecurityAuditEvents(prev => [
+          {
+            id: `${Date.now()}-cpp`,
+            timestamp: ts,
+            status,
+            sourceIp: '127.0.0.1',
+            detail: nativeRes.blocked_reason || scenario,
+          },
+          ...prev.slice(0, 39),
+        ]);
+        setReplayStats(prev => ({
+          cachedNonces: nativeRes.cached_nonces ?? prev.cachedNonces,
+          blockedReplays: nativeRes.blocked_replays ?? prev.blockedReplays,
+          blockedInvalidHmac: nativeRes.blocked_invalid_hmac ?? prev.blockedInvalidHmac,
+          verifiedCount: scenario === 'replay' ? prev.verifiedCount + 1 : prev.verifiedCount,
+        }));
+        appendRemoteControlLog(`[${ts}] [C++ Native ReplayGuard] ${nativeRes.blocked_reason || scenario}`);
+        triggerNotification(
+          nativeRes.blocked_reason || (lang === 'en' ? 'ReplayGuard check completed.' : 'ReplayGuard 보안 검증이 완료되었습니다.'),
+          nativeRes.ok ? 'success' : 'error'
+        );
+      }
       return;
     }
+
+    const secret = hostAuthToken.trim() || `local-vector-${deviceHwid}`;
 
     if (scenario === 'replay') {
       const env = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'alarm' }), secret, deviceHwid, '127.0.0.1');
@@ -811,7 +852,7 @@ export default function App() {
         id: `${Date.now()}-1`,
         timestamp: ts,
         status: first.status,
-        sourceIp: '192.168.10.101',
+        sourceIp: '127.0.0.1',
         detail: first.ok ? 'Packet #1 accepted (nonce stored in ReplayGuard cache)' : first.errorMessage,
       });
       const second = replayGuardRef.current.verifyAndUnseal(env, secret);
@@ -819,7 +860,7 @@ export default function App() {
         id: `${Date.now()}-2`,
         timestamp: ts,
         status: second.status,
-        sourceIp: '192.168.10.101',
+        sourceIp: '127.0.0.1',
         detail: second.errorMessage,
       });
       appendRemoteControlLog(`[${ts}] [ReplayGuard v3.0] ${second.errorMessage}`);
@@ -838,7 +879,7 @@ export default function App() {
         id: `${Date.now()}-v2`,
         timestamp: ts,
         status: res.status,
-        sourceIp: '192.168.10.99',
+        sourceIp: '127.0.0.1',
         detail: res.errorMessage,
       });
       appendRemoteControlLog(`[${ts}] [Protocol v3.0] ${res.errorMessage}`);
@@ -856,7 +897,7 @@ export default function App() {
       id: `${Date.now()}-hmac`,
       timestamp: ts,
       status: resTamper.status,
-      sourceIp: '192.168.10.200',
+      sourceIp: '127.0.0.1',
       detail: resTamper.errorMessage,
     });
     appendRemoteControlLog(`[${ts}] [HMAC-SHA256] ${resTamper.errorMessage}`);
@@ -1003,9 +1044,12 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     let batteryManager: any = null;
+    let serverConfirmsNoBattery = false;
 
     const syncBatteryState = (bm: any) => {
+      if (cancelled || serverConfirmsNoBattery) return;
       const lvl = Math.round((bm.level ?? 1) * 100);
       const chg = Boolean(bm.charging);
       setSystemStatus(prev => {
@@ -1025,9 +1069,10 @@ export default function App() {
       if (batteryManager) syncBatteryState(batteryManager);
     };
 
-    // Client-side Battery API integration (Hardware-level accuracy in Chromium/Edge/Chrome/Electron)
-    if (typeof navigator !== 'undefined' && 'getBattery' in navigator) {
+    // Only use Chromium Battery API in non-native web previews (Win32 native uses GetSystemPowerStatus)
+    if (!isCppWebView2Runtime() && typeof navigator !== 'undefined' && 'getBattery' in navigator) {
       (navigator as any).getBattery().then((bm: any) => {
+        if (cancelled) return;
         batteryManager = bm;
         syncBatteryState(bm);
         bm.addEventListener('levelchange', onBatteryEvent);
@@ -1036,59 +1081,99 @@ export default function App() {
     }
 
     const fetchStatus = async () => {
-      try {
-        const res = await fetch('/api/system-status');
-        if (res.ok) {
-          const data = await res.json();
-          setSystemStatus(prev => {
-            // Preserve real-time hardware battery if available on client
-            if (batteryManager) {
-              return {
-                ...data,
-                battery: {
-                  level: Math.round((batteryManager.level ?? 1) * 100),
-                  charging: Boolean(batteryManager.charging),
-                  statusText: batteryManager.charging ? 'Charging' : 'Discharging'
+      if (isCppWebView2Runtime()) {
+        const res = await invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          cpu_pct?: number;
+          mem_total?: number;
+          mem_free?: number;
+          mem_used?: number;
+          mem_pct?: number;
+          disk_total?: number;
+          disk_free?: number;
+          disk_used?: number;
+          disk_pct?: number;
+          network_online?: boolean;
+          uptime_sec?: number;
+          platform?: string;
+          has_battery?: boolean;
+          battery_level?: number;
+          battery_charging?: boolean;
+          battery_status?: string;
+        }>('get_system_telemetry', {}, 2000);
+        if (cancelled) return;
+        if (res?.ok) {
+          const hasBattery = Boolean(res.has_battery) && typeof res.battery_level === 'number' && res.battery_level >= 0;
+          setSystemStatus({
+            cpu: typeof res.cpu_pct === 'number' ? res.cpu_pct : 0,
+            memory: {
+              total: res.mem_total ?? 0,
+              free: res.mem_free ?? 0,
+              used: res.mem_used ?? 0,
+              pct: res.mem_pct ?? 0,
+            },
+            disk: {
+              total: res.disk_total ?? 0,
+              free: res.disk_free ?? 0,
+              used: res.disk_used ?? 0,
+              pct: res.disk_pct ?? 0,
+            },
+            network: {
+              online: Boolean(res.network_online),
+              latency: 0,
+            },
+            battery: hasBattery
+              ? {
+                  level: res.battery_level!,
+                  charging: Boolean(res.battery_charging),
+                  statusText: res.battery_status || (res.battery_charging ? 'Charging' : 'Battery'),
                 }
-              };
-            }
-            return data;
+              : undefined,
+            uptime: res.uptime_sec ?? 0,
+            platform: res.platform || 'win32',
           });
         }
-      } catch (err) {
-        // Fallback simulated metrics for non-hosted sandboxes
-        setSystemStatus(prev => ({
-          cpu: Math.floor(12 + Math.random() * 8),
-          memory: {
-            total: 16 * 1024 * 1024 * 1024,
-            free: 9 * 1024 * 1024 * 1024,
-            used: 7 * 1024 * 1024 * 1024,
-            pct: 43
-          },
-          disk: {
-            total: 256 * 1024 * 1024 * 1024,
-            free: 148 * 1024 * 1024 * 1024,
-            used: 108 * 1024 * 1024 * 1024,
-            pct: 42
-          },
-          network: {
-            online: navigator.onLine,
-            latency: 15
-          },
-          battery: prev?.battery || {
-            level: 88,
-            charging: true,
-            statusText: 'AC Connected'
-          },
-          uptime: 7200,
-          platform: 'win32'
-        }));
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/system-status');
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json();
+          if (data.battery === null || data.powerSource === 'AC Power (No Battery)') {
+            serverConfirmsNoBattery = true;
+            setSystemStatus({ ...data, battery: undefined });
+          } else if (data.battery) {
+            serverConfirmsNoBattery = false;
+            setSystemStatus(data);
+          } else if (batteryManager) {
+            setSystemStatus({
+              ...data,
+              battery: {
+                level: Math.round((batteryManager.level ?? 1) * 100),
+                charging: Boolean(batteryManager.charging),
+                statusText: batteryManager.charging ? 'Charging' : 'Discharging'
+              }
+            });
+          } else {
+            setSystemStatus({ ...data, battery: undefined });
+          }
+        } else {
+          setSystemStatus(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setSystemStatus(null);
+        }
       }
     };
 
     fetchStatus();
     const intervalId = setInterval(fetchStatus, 3000);
     return () => {
+      cancelled = true;
       clearInterval(intervalId);
       if (batteryManager) {
         try {
@@ -1317,9 +1402,9 @@ export default function App() {
     searchPlaceholder: lang === 'ko' ? '전원 검색...' : 'Search power...',
     parentDirectory: lang === 'ko' ? '상위 디렉터리 (시간 제어기)' : 'Up directly (Time Controller)',
     networkStatusOnline: lang === 'ko' ? '네트워크 상태 : 온라인' : 'Network Status: Online',
-    networkDesc: lang === 'ko' ? '로컬 타이머 수면 감지 데몬이 가동 중입니다. 지정 시간이 만기되면 가상 정원 종료 시뮬레이터로 안전하고 편리하게 진입합니다.' : 'The local timer sleep detection daemon is running. When the scheduled time expires, the virtual power shutdown simulator is launched safely and conveniently.',
+    networkDesc: lang === 'ko' ? '전원 제어 감시 데몬이 가동 중입니다. 타이머가 만기되면 지정한 전원 제어 동작이 안전하게 실행됩니다.' : 'The power monitor daemon is running. When the scheduled countdown expires, the selected power action executes safely.',
     timerStateStatus: {
-      running: lang === 'ko' ? '수면예정' : 'Running',
+      running: lang === 'ko' ? '카운트다운 중' : 'Running',
       paused: lang === 'ko' ? '중지됨' : 'Paused',
       idle: lang === 'ko' ? '대기중' : 'Idle'
     },
@@ -1331,10 +1416,10 @@ export default function App() {
     warningTimesDesc: lang === 'ko' ? '예상 만기 직전 지정된 대기 시점에 경고 비프음이 연주되어 원격/수면 중 사전 피드백을 전달합니다.' : 'A warning beep plays at specified countdown markings before completion providing helpful feedback.',
     warningTimerUnit: lang === 'ko' ? '10초 전 매초 비프' : 'Beep every second 10s before',
     quickPresetsTitle: lang === 'ko' ? '원클릭 신속 배치 사전설정 (퀵 슬롯)' : 'One-Click Fast Presets (Quick Slots)',
-    quickPresetsDesc: lang === 'ko' ? '미리 지정된 타이머 값을 클릭하여 즉각적으로 수면 전원 제어 예약을 가동합니다.' : 'Click any preset below to instantly trigger the power control timer.',
+    quickPresetsDesc: lang === 'ko' ? '미리 지정된 타이머 값을 클릭하여 즉각적으로 전원 제어 예약을 가동합니다.' : 'Click any preset below to instantly trigger the power control timer.',
     widgetOpacityTitle: lang === 'ko' ? '위젯 투명도 조절' : 'Widget Opacity Control',
     widgetExitTitle: lang === 'ko' ? '위젯 종료 (상세 탐색기 복원)' : 'Exit Widget (Restore Standard Explorer)',
-    startTimerBtn: lang === 'ko' ? '지연 수면제어 감시 타이머 예약 가동' : 'Start Delay Power Monitor Countdown',
+    startTimerBtn: lang === 'ko' ? '지연 전원 제어 감시 타이머 예약 가동' : 'Start Delay Power Monitor Countdown',
     pauseTimerBtn: lang === 'ko' ? '일시 정지' : 'Pause',
     resumeTimerBtn: lang === 'ko' ? '다시 시작' : 'Resume',
     resetTimerBtn: lang === 'ko' ? '로그 세션 리셋 익스펜드' : 'Reset Timer Session',
@@ -1348,7 +1433,9 @@ export default function App() {
     logsTabTitleClearBtn: lang === 'ko' ? '로그 완전 비우기' : 'Clear All Logs',
     logsEmpty: lang === 'ko' ? '기록된 시스템 트랙이 존재하지 않습니다.' : 'No system logs recorded.',
     localDiskC: lang === 'ko' ? '로컬 디스크 (C:)' : 'Local Disk (C:)',
-    diskUsagePct: lang === 'ko' ? '42% 사용 중' : '42% in use',
+    diskUsagePct: systemStatus
+      ? (lang === 'ko' ? `${systemStatus.disk.pct}% 사용 중` : `${systemStatus.disk.pct}% in use`)
+      : (lang === 'ko' ? '측정 중' : 'Measuring'),
   };
 
   const applyThemeStyles = (newTheme: ThemeType) => {
@@ -1439,40 +1526,100 @@ export default function App() {
   // Startup Today's Scheduled Tasks Alert Feature (부팅/시작 시 오늘 예약 작업 알림)
   useEffect(() => {
     if (!startupTasksAlert) return;
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       try {
+        const today = new Date();
+        const todayDayOfWeek = today.getDay(); // 0: Sun, 1: Mon, ...
+        const yyyy = today.getFullYear();
+        const mm = String(today.getMonth() + 1).padStart(2, '0');
+        const dd = String(today.getDate()).padStart(2, '0');
+        const todayDateStr = `${yyyy}-${mm}-${dd}`;
+        const dayNamesKo = ['일', '월', '화', '수', '목', '금', '토'];
+        const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const todays: any[] = [];
+
         const stored = localStorage.getItem('system_power_scheduler_rules_v2');
         if (stored) {
-          const rules = JSON.parse(stored);
-          const today = new Date();
-          const todayDayOfWeek = today.getDay(); // 0: Sun, 1: Mon, ...
-          const yyyy = today.getFullYear();
-          const mm = String(today.getMonth() + 1).padStart(2, '0');
-          const dd = String(today.getDate()).padStart(2, '0');
-          const todayDateStr = `${yyyy}-${mm}-${dd}`;
-
-          const todays = rules.filter((r: any) => {
-            if (!r.isActive) return false;
-            if (r.type === 'daily') return true;
-            if (r.type === 'weekly' && Array.isArray(r.days)) return r.days.includes(todayDayOfWeek);
-            if (r.type === 'once' && r.date === todayDateStr) return true;
-            if (r.type === 'interval') return true;
-            return false;
-          });
-
-          if (todays.length > 0) {
-            setTodayTasks(todays);
-            setTodayTasksModalOpen(true);
-            addLog(lang === 'en'
-              ? `Startup check: Found ${todays.length} active scheduled power task(s) for today.`
-              : `시작 작업 점검: 오늘 실행 예정인 전원 제어 예약 작업이 ${todays.length}건 발견되었습니다.`);
+          const parsedRules = JSON.parse(stored);
+          if (Array.isArray(parsedRules)) {
+            parsedRules.forEach((r: any) => {
+              if (!r.isActive) return;
+              if (
+                r.type === 'daily' ||
+                (r.type === 'weekly' && Array.isArray(r.days) && r.days.includes(todayDayOfWeek)) ||
+                (r.type === 'once' && r.date === todayDateStr) ||
+                r.type === 'interval'
+              ) {
+                todays.push(r);
+              }
+            });
           }
+        }
+
+        if (isCppWebView2Runtime()) {
+          const resp = await invokeCppHostRpc<{ ok: boolean; rules?: Array<Record<string, unknown>> }>('get_rules');
+          if (resp?.ok && Array.isArray(resp.rules)) {
+            resp.rules.forEach(r => {
+              if (r.enabled === false) return;
+              const daysCsv = String(r.days_csv || '0,1,2,3,4,5,6').split(',').map(s => s.trim());
+              if (daysCsv.includes(String(todayDayOfWeek))) {
+                todays.push({
+                  id: String(r.id || ''),
+                  label: String(r.name || r.rule_name || 'Scheduled Rule'),
+                  type: 'daily',
+                  mode: r.cmd === 'reboot' ? 'restart' : String(r.cmd || 'shutdown'),
+                  time: String(r.time || '18:00'),
+                  isActive: true,
+                });
+              }
+            });
+          }
+        } else if (todays.length === 0) {
+          const desktopStored = localStorage.getItem('power_desktop_schedule_rules');
+          if (desktopStored) {
+            const parsed = JSON.parse(desktopStored);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((r: any) => {
+                if (!r.enabled) return;
+                const days: string[] = Array.isArray(r.days) ? r.days : [];
+                if (
+                  days.includes('매일') ||
+                  days.includes('Daily') ||
+                  days.includes(dayNamesKo[todayDayOfWeek]) ||
+                  days.includes(dayNamesEn[todayDayOfWeek])
+                ) {
+                  todays.push({
+                    id: r.id,
+                    label: r.name,
+                    type: 'daily',
+                    mode: r.mode,
+                    time: r.time,
+                    isActive: true,
+                  });
+                }
+              });
+            }
+          }
+        }
+
+        if (!cancelled && todays.length > 0) {
+          setTodayTasks(todays);
+          setTodayTasksModalOpen(true);
+          addLog(
+            lang === 'en'
+              ? `Startup check: Found ${todays.length} active scheduled power task(s) for today.`
+              : `시작 작업 점검: 오늘 실행 예정인 전원 제어 예약 작업이 ${todays.length}건 발견되었습니다.`
+          );
         }
       } catch (e) {
         console.error(e);
       }
     }, 2000);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [startupTasksAlert, lang]);
 
   // Settings Open, Cancel, Confirm handlers
@@ -1598,8 +1745,10 @@ export default function App() {
     if (draftSettings.networkReceiveEnabled !== networkReceiveEnabled) {
       handleNetworkReceiveChange(draftSettings.networkReceiveEnabled);
     }
-    if (draftSettings.hostAuthToken !== hostAuthToken) {
-      handleHostAuthTokenChange(draftSettings.hostAuthToken);
+    if (draftSettings.hostAuthToken.trim().length > 0 && draftSettings.hostAuthToken !== hostAuthToken) {
+      void handleApplySiteSecret(draftSettings.hostAuthToken).then(res => {
+        if (!res.ok) triggerNotification(res.message, 'error');
+      });
     }
 
     addLog(lang === 'en' ? 'Settings preferences applied and saved successfully.' : '환경 설정이 성공적으로 저장 및 적용되었습니다.');
@@ -1666,6 +1815,9 @@ export default function App() {
       const threshold = idleLockMinutes * 60 * 1000;
       if (elapsed >= threshold) {
         setIsDesktopLocked(true);
+        if (isCppWebView2Runtime()) {
+          postCppHostRpc('lock_workstation');
+        }
         if (soundEnabled) {
           soundEngine.play(soundTheme, 'warningTick');
         }
@@ -1801,30 +1953,72 @@ export default function App() {
 
   const handleTriggerRule = (mode: PowerMode, label: string, forceCloseApps: boolean, warningNotification: boolean) => {
     setPowerMode(mode);
-    if (lang === 'en') {
-      addLog(`[Scheduler Offline Trigger] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
-    } else {
-      addLog(`[스케줄 오프라인 트리거] "${label}" 자동화 예약이 격발되었습니다. (모드: ${getPowerModeKorean(mode)})`);
-    }
-    
     if (soundEnabled) {
       if (warningNotification) {
         playWarningTick();
       }
       playChime();
     }
+    if (isCppWebView2Runtime()) {
+      if (mode === 'alarm') {
+        playTimerAlarmSound();
+        const alarmMsg = lang === 'en' ? `Alarm rule "${label}" triggered.` : `알람 예약 "${label}" 이 울렸습니다.`;
+        addLog(`[Scheduler] ${alarmMsg}`);
+        triggerNotification(alarmMsg, 'info');
+      } else {
+        const nativeAction = mode === 'restart' ? 'reboot' : mode;
+        void invokeCppHostRpc('native_power_action', {
+          action: nativeAction,
+          grace_sec: graceSeconds,
+          force_close: forceCloseApps,
+        });
+        addLog(
+          lang === 'en'
+            ? `[Native Execution] "${label}" invoked OS power action (${nativeAction}).`
+            : `[네이티브 실행] "${label}" 예약으로 OS 전원 동작(${getPowerModeKorean(mode)})을 실행했습니다.`
+        );
+      }
+      return;
+    }
+    if (lang === 'en') {
+      addLog(`[Scheduler Browser Preview] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
+    } else {
+      addLog(`[스케줄 브라우저 미리보기] "${label}" 자동화 예약이 격발되었습니다. (모드: ${getPowerModeKorean(mode)})`);
+    }
     setShowSimulator(true);
   };
 
   const handleTimerComplete = () => {
     setTimerState('complete');
-    if (lang === 'en') {
-      addLog(`Time completed! Launching [${getPowerModeKorean(powerMode)}] virtual simulation.`);
-    } else {
-      addLog(`시간 마감! [${getPowerModeKorean(powerMode)}] 가상 시뮬레이션을 가동합니다.`);
-    }
     if (soundEnabled) {
       playChime();
+    }
+    if (isCppWebView2Runtime()) {
+      if (powerMode === 'alarm') {
+        playTimerAlarmSound();
+        const msg = lang === 'en' ? 'Timer completed: Alarm triggered.' : '타이머 만료: 예약 사운드 알람이 울렸습니다.';
+        addLog(msg);
+        triggerNotification(msg, 'success');
+      } else {
+        const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
+        void invokeCppHostRpc('native_power_action', {
+          action: nativeAction,
+          grace_sec: graceSeconds,
+          force_close: forceCloseEnabled,
+        });
+        addLog(
+          lang === 'en'
+            ? `Timer completed! Executing native OS command [${nativeAction}].`
+            : `시간 마감! 네이티브 OS 전원 명령 [${getPowerModeKorean(powerMode)}] 을 실행합니다.`
+        );
+      }
+      setTimerState('idle');
+      return;
+    }
+    if (lang === 'en') {
+      addLog(`Time completed! Launching [${getPowerModeKorean(powerMode)}] browser preview.`);
+    } else {
+      addLog(`시간 마감! [${getPowerModeKorean(powerMode)}] 브라우저 미리보기를 가동합니다.`);
     }
     setShowSimulator(true);
   };
@@ -1924,6 +2118,9 @@ export default function App() {
     try {
       localStorage.setItem('power_always_on_top', String(updated));
     } catch {}
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('set_always_on_top', { enabled: updated });
+    }
     if (lang === 'en') {
       addLog(updated ? 'Compact floating widget mode activated.' : 'Explorer desktop view restored.');
     } else {
@@ -2334,10 +2531,7 @@ export default function App() {
           onActivateLicense={handleActivateCommercialLicense}
           onIssueDemoKey={handleIssueDemoLicenseKey}
           onResetToTrial={handleResetToTrialLicense}
-          onSiteSecretChange={next => {
-            handleHostAuthTokenChange(next);
-            handleSchedulerAuthTokenChange(next);
-          }}
+          onSiteSecretChange={handleApplySiteSecret}
           onRecordAuditEvent={recordSecurityAuditEvent}
           onReplayGuardTest={handleReplayGuardTest}
           runtimeModeLabel={
@@ -2402,15 +2596,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------
-2. Open Source Libraries & Copyright Disclosures
+2. Open Source Libraries & Native Engine Disclosures
 --------------------------------------------------
-PowerController incorporates standard native modules and libraries:
-■ PowerCoreNative.dll (Waitable wakeup timer, Sleep state lock, Process killer)
-■ NetBeaconEngine.dll (Winsock2 UDP ringbuffer beacon engine)
-■ FirewallNative.dll (Windows Firewall COM direct registration)
-■ SysPowerHook.dll (Session lock hook, Battery & UPS monitor)
-■ ScheduleCrypto.dll (C99 SHA-256, HMAC-SHA256 digital signature, Encrypted envelope)
-■ pystray, Pillow, PyInstaller, Tkinter`
+PowerController v3.0 incorporates C++20 native modules and runtime components:
+■ C++20 Win32 Host & WebView2 Runtime (Microsoft Edge WebView2)
+■ NetV3Transport (Winsock2 TCP 9988, UDP 9985/9986 signed beacon & WOL)
+■ CryptoV3 (SHA-256, HMAC-SHA256 digital signature, ReplayGuard nonce cache)
+■ Hardware Telemetry Suite (Win32 GetSystemPowerStatus, PDH/GetSystemTimes, Win32 Run registry)
+■ Win32 System Tray Notification & Self-Updater`
                   ) : (
                     `[사용권 계약 및 오픈소스 라이선스 약관 고지]
 
@@ -2428,15 +2621,13 @@ Copyright (c) 2026 AhBiYout
 소프트웨어는 "있는 그대로" 제공되며, 상품성, 특정 목적에의 적합성 및 비침해에 대한 보증을 포함하되 이에 국한되지 않고 명시적이거나 묵시적인 어떠한 보증도 제공하지 않습니다.
 
 --------------------------------------------------
-2. 사용된 네이티브 엔진 및 오픈소스 라이브러리
+2. 사용된 네이티브 엔진 및 런타임 구성
 --------------------------------------------------
-■ 5대 순수 창작 저수준 C/C++ DLL 엔진:
-  - PowerCoreNative.dll: 초정밀 하드웨어 웨이크업 타이머 및 무음 프로세스 트리 종료
-  - NetBeaconEngine.dll: Winsock2 논블로킹 UDP 비콘 및 512 슬롯 링버퍼
-  - FirewallNative.dll: Windows Defender 방화벽 COM 직결 0.05초 일괄 트랜잭션
-  - SysPowerHook.dll: Windows 세션 알림 감지 및 하드웨어 배터리 위험 수위 보호
-  - ScheduleCrypto.dll: HMAC-SHA256 디지털 서명 및 암호화 봉투 무결성 검증
-■ pystray, Pillow (PIL), PyInstaller, Tkinter 표준 GUI`
+■ C++20 순수 네이티브 Win32 + Microsoft Edge WebView2 엔진:
+  - Win32WebView2Host: 상용 데스크톱 창, 시스템 트레이 상주, 자동 실행 레지스트리 연동
+  - NetV3Transport: Winsock2 기반 TCP 9988 원격 제어 및 UDP 9986 비콘·WOL 전송
+  - CryptoV3 & ReplayGuard: HMAC-SHA256 무결성 검증 및 Nonce 재전송 방어
+  - Hardware Telemetry: Windows API 기반 CPU·메모리·디스크·배터리 실시간 계측`
                   )}
                 </div>
                 <div className="pt-3 border-t border-gray-800 flex justify-end">
@@ -2466,8 +2657,8 @@ Copyright (c) 2026 AhBiYout
           </span>
           <span className="text-slate-400 hidden sm:inline truncate">
             {lang === 'en'
-              ? 'Switch back to the Windows Desktop App (Tkinter GUI) simulation view.'
-              : '실제 Windows 데스크톱 앱(Tkinter GUI) 화면으로 전환할 수 있습니다.'}
+              ? 'Switch back to the Windows Desktop App (C++20 + WebView2) view.'
+              : 'Windows 데스크톱 앱(C++20 + WebView2) 화면으로 전환할 수 있습니다.'}
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -2631,21 +2822,10 @@ Copyright (c) 2026 AhBiYout
           {/* 1. App Window Title Bar */}
           <div className={`p-2.5 px-4 flex items-center justify-between border-b select-none ${currentThemeConfig.titleBar}`}>
             <div className="flex items-center gap-2.5">
-              <div className="relative w-6 h-6 rounded-lg overflow-hidden ring-1 ring-blue-500/30 flex-shrink-0 bg-blue-600 flex items-center justify-center">
-                {!webLogoFailed ? (
-                  <img
-                    src="./PowerController.png"
-                    alt="App Icon"
-                    onError={() => setWebLogoFailed(true)}
-                    onLoad={(e) => {
-                      if (e.currentTarget.naturalWidth === 0) setWebLogoFailed(true);
-                    }}
-                    className="w-full h-full object-cover scale-105"
-                  />
-                ) : (
-                  <Power className="w-3.5 h-3.5 text-white" />
-                )}
-              </div>
+              <PowerControllerLogo
+                role={lockedNativeRole || (activeFolder === 'network' ? 'scheduler' : 'client')}
+                className="w-6 h-6 shrink-0"
+              />
               <span className="text-[13.5px] font-bold tracking-tight">
                 {lang === 'en' ? 'Power Control Center' : '전원 종료/재시작 타이머'}
               </span>
@@ -2695,7 +2875,12 @@ Copyright (c) 2026 AhBiYout
                   <Minimize2 className="w-3.5 h-3.5" />
                 </button>
               <button
-                onClick={() => addLog(lang === 'en' ? 'Window maximize simulated.' : '창 최대화가 가상 가동되었습니다.')}
+                onClick={() => {
+                  if (isCppWebView2Runtime()) {
+                    postCppHostRpc('window_action', { action: 'toggle_maximize' });
+                  }
+                  addLog(lang === 'en' ? 'Window maximize toggled.' : '창 크기 전환을 요청했습니다.');
+                }}
                 className="p-1 px-1.5 rounded hover:bg-gray-700 transition-colors text-gray-400"
                 title={lang === 'en' ? 'Maximize' : '최대화'}
               >
@@ -2703,13 +2888,17 @@ Copyright (c) 2026 AhBiYout
               </button>
               <button
                 onClick={() => {
+                  if (isCppWebView2Runtime()) {
+                    postCppHostRpc('window_action', { action: 'hide_to_tray' });
+                    return;
+                  }
                   triggerNotification(
                     lang === 'en'
-                      ? 'Minimized to virtual system tray (background monitor stays active).'
-                      : '가상 시스템 트레이로 최소화되었습니다 (백그라운드 감시 유지).',
+                      ? 'Minimized to tray view (desktop tray residency active in native Windows app).'
+                      : '트레이 최소화 동작이 요청되었습니다 (네이티브 Windows 앱에서 시스템 트레이로 상주).',
                     'info'
                   );
-                  addLog(lang === 'en' ? 'Window hidden to virtual system tray.' : '창을 가상 시스템 트레이로 최소화했습니다.');
+                  addLog(lang === 'en' ? 'Window minimized.' : '창을 최소화했습니다.');
                 }}
                 className="p-1 px-1.5 rounded hover:bg-rose-600 hover:text-white transition-colors text-gray-400"
                 title={lang === 'en' ? 'Close to Tray' : '트레이로 최소화'}
@@ -3086,7 +3275,7 @@ Copyright (c) 2026 AhBiYout
                         }`}>
                           {systemStatus 
                             ? systemStatus.network.online 
-                              ? `ONLINE (${systemStatus.network.latency}ms)` 
+                              ? (systemStatus.network.latency > 0 ? `ONLINE (${systemStatus.network.latency}ms)` : 'ONLINE (LAN)')
                               : 'OFFLINE'
                             : '...'
                           }
@@ -3474,7 +3663,6 @@ Copyright (c) 2026 AhBiYout
                   onClearConsoleLogs={clearRemoteControlLogs}
                   authToken={schedulerAuthToken}
                   masterKey={masterRecoveryKey}
-                  hostControl={hostControlBridge}
                   licenseInfo={licenseInfo}
                   senderHwid={deviceHwid}
                   onOpenCommercialLicense={() => setIsCommercialLicenseOpen(true)}
@@ -3610,6 +3798,7 @@ Copyright (c) 2026 AhBiYout
         isOpen={todayTasksModalOpen}
         tasks={todayTasks}
         lang={lang}
+        theme={theme}
         onClose={() => setTodayTasksModalOpen(false)}
         onNavigateToScheduler={() => {
           setActiveFolder('scheduler');
@@ -3722,10 +3911,7 @@ Copyright (c) 2026 AhBiYout
         onActivateLicense={handleActivateCommercialLicense}
         onIssueDemoKey={handleIssueDemoLicenseKey}
         onResetToTrial={handleResetToTrialLicense}
-        onSiteSecretChange={next => {
-          handleHostAuthTokenChange(next);
-          handleSchedulerAuthTokenChange(next);
-        }}
+        onSiteSecretChange={handleApplySiteSecret}
         onRecordAuditEvent={recordSecurityAuditEvent}
         onReplayGuardTest={handleReplayGuardTest}
         runtimeModeLabel={
@@ -3743,7 +3929,7 @@ Copyright (c) 2026 AhBiYout
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className={`w-full max-w-[506px] rounded-lg border shadow-2xl p-5 flex flex-col max-h-[90vh] transition-colors duration-300 ${currentThemeConfig.cardBg} ${currentThemeConfig.border}`}
+              className={`w-full max-w-[506px] rounded-lg border shadow-2xl p-5 flex flex-col max-h-[90vh] transition-colors duration-300 ${currentThemeConfig.windowBg} ${currentThemeConfig.border}`}
             >
               <div className="flex items-center justify-between pb-3 border-b border-gray-500/10">
                 <span className={`text-sm font-bold flex items-center gap-1.5 ${currentThemeConfig.text}`}>
@@ -3791,29 +3977,18 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------
-2. Open Source Libraries & Copyright Disclosures
+2. Open Source Libraries & Native Engine Disclosures
 --------------------------------------------------
-PowerController incorporates the following standard libraries and components to ensure reliable real-time and remote system power management:
+PowerController v3.0 incorporates C++20 native modules and runtime components:
 
-■ pystray (v0.19.5+)
-  - License: LGPL v3 / BSD Dual License
-  - Purpose: System tray background residency monitoring and quick contextual tray menu operations
-  - Feature: Low-power persistent event daemon
+■ C++20 Win32 Host & WebView2 Runtime (Microsoft Edge WebView2)
+  - Role: Hardware-accelerated native desktop frame, single-instance lock, and tray monitoring
 
-■ Pillow (PIL - Python Imaging Library v10.0+)
-  - License: HPND License (Historical Permission Notice and Disclaimer)
-  - Purpose: Dynamic multi-resolution power icon (64x64) rendering and mask compositing
-  - Feature: Lossless performance-optimized drawing engine
+■ NetV3Transport (Winsock2 TCP 9988, UDP 9985/9986)
+  - Role: Encrypted LAN power command dispatch, Wake-on-LAN, and beacon discovery
 
-■ PyInstaller (v6.0+)
-  - License: GPL v2 with Bootloader Exception
-  - Purpose: Standalone binary compilation and deployment wrapper packaging
-  - Feature: Lightweight native binary execution runtime
-
-■ Tkinter (Python Standard GUI Library)
-  - License: Python Software Foundation (PSF) License
-  - Purpose: Dark-mode desktop graphical user interface and schedule configuration controls
-  - Feature: Lightweight and responsive OS-native GUI components
+■ CryptoV3 (SHA-256, HMAC-SHA256, ReplayGuard)
+  - Role: Digital signature authentication, nonce anti-replay verification, and integrity checks
 
 By proceeding with the installation, you acknowledge and agree to the license agreement and third-party notices above.`
                 ) : (
@@ -3830,34 +4005,23 @@ Copyright (c) 2026 AhBiYout
 
 상기 저작권 고시와 본 허용 고시가 소프트웨어의 모든 복제본 또는 상당 부분에 포함되어야 합니다.
 
-소프트웨어는 "있는 그대로" 제공되며, 상품성, 특정 목적에의 적합성 및 비침해에 대한 보증을 포함하되 이에 국한되지 않고 명시적이거나 묵시적인 어떠한 보증도 제공하지 않습니다. 저작업자나 저작권자는 어떠한 상황에서도 소프트웨어 또는 소프트웨어의 사용과 관련하여 발생하는 계약, 불법행위 또는 기타 다른 행위로 인한 청구, 손해 또는 기타 책임에 대해 책임을 지지 않습니다.
+소프트웨어는 "있는 그대로" 제공되며, 상품성, 특정 목적에의 적합성 및 비침해에 대한 보증을 포함하되 이에 국한되지 않고 명시적이거나 묵시적인 어떠한 보증도 제공하지 않습니다. 저작권자는 소프트웨어 사용과 관련하여 발생하는 어떠한 청구, 손해 또는 기타 책임에 대해 책임을 지지 않습니다.
 
 --------------------------------------------------
-2. 사용된 오픈소스 라이브러리 및 저작권 (Used Libraries)
+2. 사용된 네이티브 엔진 및 런타임 구성
 --------------------------------------------------
-본 소프트웨어는 최적의 원격 및 실시간 컴퓨터 전원 감시 및 관리를 달성하기 위해 아래와 같은 표준 검증된 라이브러리와 인스턴스를 사용하고 있습니다:
+본 소프트웨어는 C++20 Win32 네이티브 프레임과 Microsoft Edge WebView2 기반 상용 v3.0 아키텍처로 구동됩니다:
 
-■ pystray (v0.19.5+)
-  - 라이선스: LGPL v3 / BSD Dual License
-  - 사용 목적: 윈도우 작업 표시줄 우측의 시스템 트레이 백그라운드 상주 감시 컨트롤 및 트레이 우클릭 퀵 메뉴 컨트롤러 구현
-  - 특징: 저전력 상향 트리거 데몬
+■ Win32WebView2Host & System Tray Engine
+  - 사용 목적: 윈도우 작업 표시줄 시스템 트레이 백그라운드 상주 및 퀵 메뉴 제어
 
-■ Pillow (PIL - Python Imaging Library v10.0+)
-  - 라이선스: HPND License (Historically Broad License)
-  - 사용 목적: 시스템 트레이 내에서 동적으로 세련된 전원 번개 로고(64x64) 아이콘을 도식하며 마스킹 렌더링을 지휘
-  - 특징: 무손실 속도 최적화 컴파일러용 동적 드로우 엔진
+■ NetV3Transport & Winsock2 Engine
+  - 사용 목적: TCP 9988 원격 제어 및 UDP 9986 비콘/WOL 패킷 송수신
 
-■ PyInstaller (v6.0+)
-  - 라이선스: GPL v2 with Bootloader Exception
-  - 사용 목적: 독립 실행형 패키지(Single EXE) 및 설치 마법사 빌드 래퍼 패키징 컴파일러 기동
-  - 특징: 경량 패키징 런타임 릴리즈 바이너리
+■ CryptoV3 & Hardware Telemetry
+  - 사용 목적: HMAC-SHA256 서명 검증, 리플레이 방지 및 OS 전원/하드웨어 상태 계측
 
-■ Tkinter (Python Standard GUI library)
-  - 라이선스: Python Software Foundation (PSF) License
-  - 사용 목적: 직관적인 사용자 중심의 어크릴 다크 테마 데스크톱 윈도우 인터페이스 구축 및 스케줄링 가이드 레이아웃
-  - 특징: 경량의 신속한 운영체제 네이티브 GUI 컴포넌트
-
-설치를 계속 진행하시면, 상위 라이선스 계약서와 사용 라이브러리 고지사항에 동의하시는 것으로 간주됩니다.`
+설치를 계속 진행하시면, 상위 라이선스 계약서와 고지사항에 동의하시는 것으로 간주됩니다.`
                 )}
               </div>
 
@@ -4448,13 +4612,13 @@ Copyright (c) 2026 AhBiYout
                   </div>
                   <div className="flex flex-col gap-1">
                     <span className="text-[12px] text-gray-400">
-                      {lang === 'en' ? 'Host Security Auth Token (ScheduleCrypto HMAC)' : '호스트 보안 인증 토큰 (ScheduleCrypto HMAC 검증용)'}
+                      {lang === 'en' ? 'Update Site Secret (HMAC-SHA256, 8+ chars)' : '사이트 시크릿 변경 (HMAC-SHA256 검증용, 8자+)'}
                     </span>
                     <input
-                      type="text"
+                      type="password"
                       value={draftSettings.hostAuthToken}
                       onChange={(e) => setDraftSettings({ ...draftSettings, hostAuthToken: e.target.value })}
-                      placeholder={lang === 'en' ? 'Empty = Open Access' : '비워두면 토큰 없이 개방'}
+                      placeholder={lang === 'en' ? 'Enter 8+ chars to rotate (leave blank to keep)' : '변경 시 8자+ 입력 (비워두면 기존 키 유지)'}
                       className="w-full bg-gray-800 text-gray-200 text-xs font-mono rounded px-2.5 py-1.5 border border-gray-700 focus:outline-none focus:border-cyan-500"
                     />
                   </div>

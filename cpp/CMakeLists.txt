@@ -43,6 +43,7 @@ if (WIN32)
         shell32
         ole32
         winhttp
+        advapi32
     )
 else()
     find_package(Threads REQUIRED)

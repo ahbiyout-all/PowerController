@@ -4,8 +4,11 @@
 #include "pc_v3/license_engine.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +36,21 @@ struct LocalInterfaceInfo {
     std::string hostname = "localhost";
 };
 
+struct SubnetBroadcastInfo {
+    std::string interface_ip;
+    std::string netmask;
+    std::string broadcast_ip;
+};
+
+struct SessionPeerInfo {
+    std::string session_id;
+    std::string peer_ip;
+    std::string peer_hwid;
+    std::string hostname;
+    int64_t connected_utc = 0;
+    int64_t last_seen_utc = 0;
+};
+
 struct HostProbeResult {
     std::string ip;
     uint16_t port = 9988;
@@ -54,6 +72,7 @@ struct BatchDispatchSummary {
 
 struct TransportConfig {
     uint16_t tcp_port = 9988;
+    uint16_t session_port = 9989;
     uint16_t udp_bypass_port = 9985;
     uint16_t udp_beacon_port = 9986;
     int connect_timeout_ms = 2000;
@@ -71,6 +90,36 @@ using BeaconHandler = std::function<void(
     const std::string& plaintext_json,
     const EnvelopeV3& env,
     const std::string& peer_ip
+)>;
+
+// Handles strictly scoped pre-pairing discovery / ECDH handshake frames (never command execution)
+using PairingHandler = std::function<std::string(
+    const std::string& raw_json,
+    const std::string& peer_ip
+)>;
+
+using SessionMessageHandler = std::function<void(
+    const std::string& session_id,
+    const std::string& peer_ip,
+    const std::string& peer_hwid,
+    const std::string& plaintext_json
+)>;
+
+using SessionEventHandler = std::function<void(
+    const std::string& session_id,
+    const std::string& peer_ip,
+    const std::string& peer_hwid,
+    bool connected
+)>;
+
+using ClientSessionMessageHandler = std::function<void(
+    const std::string& plaintext_json,
+    const EnvelopeV3& env
+)>;
+
+using ClientSessionStateHandler = std::function<void(
+    bool connected,
+    const std::string& scheduler_ip
 )>;
 
 class NetV3Transport {
@@ -91,16 +140,42 @@ public:
     void setLocalBindIp(std::string ip);
     std::string localBindIp() const;
 
-    // Server lifecycle (TCP command server + UDP beacon/bypass listeners)
+    void setPairingHandler(PairingHandler handler);
+
+    // Server lifecycle (TCP command server + UDP beacon/bypass listeners + Persistent TCP 9989 Session Hub)
     // Pass override_port = -1 to use TransportConfig port, or 0 for OS-assigned ephemeral port
     bool startTcpServer(CommandHandler handler, int32_t override_port = -1);
     bool startUdpBeaconListener(BeaconHandler handler, int32_t override_port = -1);
     bool startUdpBypassListener(CommandHandler handler, int32_t override_port = -1);
+    bool startSessionServer(
+        SessionMessageHandler on_message,
+        SessionEventHandler on_state_change = nullptr,
+        int32_t override_port = -1
+    );
     void stopAll();
 
     uint16_t activeTcpPort() const;
+    uint16_t activeSessionPort() const;
     uint16_t activeUdpBeaconPort() const;
     uint16_t activeUdpBypassPort() const;
+
+    // Persistent Session Hub (Scheduler side)
+    bool sendSessionFrame(const std::string& peer_ip_or_hwid, const std::string& plaintext_json);
+    std::vector<SessionPeerInfo> connectedSessions() const;
+    size_t connectedSessionCount() const;
+
+    // Persistent Session Client (ClientAgent side)
+    void startSessionClient(
+        std::string scheduler_ip,
+        uint16_t session_port,
+        std::string hostname,
+        ClientSessionMessageHandler on_message,
+        ClientSessionStateHandler on_state = nullptr
+    );
+    void stopSessionClient();
+    bool sendClientSessionFrame(const std::string& plaintext_json);
+    bool isSessionConnected() const;
+    std::string sessionSchedulerIp() const;
 
     // Client v3.0 dispatch
     DispatchItemResult sendTcpCommandV3(
@@ -126,6 +201,20 @@ public:
         const std::string& bypass_json
     );
 
+    // Pre-pairing LAN discovery / ECDH handshake raw helpers (scoped strictly to LAN targets)
+    static DispatchItemResult sendRawTcpJson(
+        const std::string& target_ip,
+        uint16_t port,
+        const std::string& raw_json,
+        int connect_timeout_ms = 900,
+        int io_timeout_ms = 2500
+    );
+    static bool sendUdpRaw(
+        const std::string& target_ip,
+        uint16_t port,
+        const std::string& raw_json
+    );
+
     // 102-byte Wake-on-LAN Magic Packet (6x 0xFF + 16x MAC)
     static std::vector<uint8_t> buildWolMagicPacket(const std::string& mac_address);
     static bool sendWolMagicPacket(const std::string& mac_address, const std::string& broadcast_ip = "255.255.255.255", uint16_t port = 9);
@@ -139,6 +228,7 @@ public:
         size_t max_hosts = 254
     );
     static LocalInterfaceInfo detectPrimaryInterface();
+    static std::vector<SubnetBroadcastInfo> enumerateSubnetBroadcasts();
     static std::string resolveHostname(const std::string& ip);
     static std::string lookupArpMac(const std::string& ip);
     static HostProbeResult probeTcpHost(
@@ -160,6 +250,7 @@ public:
     ReplayGuard& replayGuardMutable() { return replay_guard_; }
 
 private:
+    struct ActiveSession;
     static void ensureSocketsInit();
 
     LicenseEngine& license_engine_;
@@ -169,8 +260,12 @@ private:
     TransportConfig config_;
     ReplayGuard replay_guard_;
 
+    mutable std::mutex pairing_mutex_;
+    PairingHandler pairing_handler_;
+
     std::atomic<bool> running_{false};
     std::atomic<uint16_t> bound_tcp_port_{0};
+    std::atomic<uint16_t> bound_session_port_{0};
     std::atomic<uint16_t> bound_udp_beacon_port_{0};
     std::atomic<uint16_t> bound_udp_bypass_port_{0};
 
@@ -183,12 +278,34 @@ private:
 #endif
 
     SocketHandle tcp_listen_sock_ = INVALID_SOCK;
+    SocketHandle session_listen_sock_ = INVALID_SOCK;
     SocketHandle udp_beacon_sock_ = INVALID_SOCK;
     SocketHandle udp_bypass_sock_ = INVALID_SOCK;
 
     std::thread tcp_thread_;
+    std::thread session_accept_thread_;
     std::thread udp_beacon_thread_;
     std::thread udp_bypass_thread_;
+
+    mutable std::mutex sessions_mutex_;
+    std::vector<std::shared_ptr<ActiveSession>> active_sessions_;
+    SessionMessageHandler session_msg_handler_;
+    SessionEventHandler session_event_handler_;
+
+    // Persistent client session worker
+    std::atomic<bool> session_client_running_{false};
+    std::atomic<bool> session_client_connected_{false};
+    std::atomic<uint64_t> session_generation_{0};
+    mutable std::mutex client_session_mutex_;
+    std::string client_scheduler_ip_;
+    uint16_t client_scheduler_port_ = 9989;
+    std::string client_hostname_;
+    ClientSessionMessageHandler client_msg_handler_;
+    ClientSessionStateHandler client_state_handler_;
+    SocketHandle client_session_sock_ = INVALID_SOCK;
+    std::mutex client_send_mutex_;
+    std::condition_variable client_cv_;
+    std::thread client_session_thread_;
 };
 
 }  // namespace pc_v3

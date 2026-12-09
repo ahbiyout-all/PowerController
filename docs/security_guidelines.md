@@ -10,10 +10,12 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 
 | 포트 번호 | 프로토콜 | 용도 및 기능 | v3.0.0 기본 보안 요구사항 |
 | :--- | :--- | :--- | :--- |
-| **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` 필수 |
+| **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 제한된 `pairing_op` 핸드셰이크, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` (사전 페어링 평문은 `isAllowedPairingOp` 4종만 허용) |
+| **TCP 9989** | TCP | 상시 양방향 실시간 세션 (타이머/규칙 푸시, 원격 타이머 제어, 대기 큐 플러시) | `EnvelopeV3` NDJSON 프레임 + `ReplayGuard` 필수 검증 + `session_auth` 검증 |
 | **UDP 9985** | UDP | 방화벽 우회 역방향 채널 (TCP 연결 실패 시 자동 폴백) | `EnvelopeV3` 검증 + `"auto"` 다중 NIC IPv4 매칭(`isLocalTargetMatch`)으로 타 PC 오작동 차단 |
-| **UDP 9986** | UDP | 클라이언트 생존 비콘 브로드캐스트 (2.0초 주기) | `EnvelopeV3` HMAC 서명 및 암호화 봉투 적용 |
-| **UDP 9 / 7** | UDP | 하드웨어 Wake-on-LAN (102B 매직 패킷) | 활성 `PCR3` 라이선스 좌석 수(`enforceSeatQuota`) 사전 검증 및 `inet_pton` 엄격 주소 검증 |
+| **UDP 9986** | UDP | 클라이언트 생존 비콘 다중 NIC 브로드캐스트 & `lan_discover` 응답 | `EnvelopeV3` HMAC 서명 및 암호화 봉투 적용 (`lan_discover` 한정 허용) |
+| **UDP 9 / 7** | UDP | 하드웨어 Wake-on-LAN (102B 매직 패킷, 다중 NIC 서브넷 전파) | 활성 `PCR3` 라이선스 좌석 수(`enforceSeatQuota`) 사전 검증 및 `inet_pton` 엄격 주소 검증 |
+| **WS `/ws/fleet`** | WebSocket | Express 관제 대시보드 실시간 이벤트 허브 (RFC 6455) | `Origin`/`Host` 헤더 검증으로 Cross-Site WebSocket Hijacking(CSWSH) 차단 |
 
 ---
 
@@ -67,6 +69,13 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 * **상용 라이선스 서명/검증의 서버·네이티브 분리**: 클라이언트 브라우저 번들(`src/utils/licenseV3.ts`, `CommercialLicenseModal.tsx`)에서 서명 비밀키와 오프라인 키 생성/검증 구현을 완전히 제거하고, C++20 `LicenseEngine` RPC 또는 Express 백엔드(`POST /api/license/verify`, `POST /api/license/demo-key`)로만 처리합니다.
 * **LAN 전용 IPv4 SSRF 가드 (`isAllowedLanIpv4`)**: `server.ts`(`/api/fleet/poll`, `/api/fleet/dispatch`) 및 C++20 `NetV3Transport`는 사설 IPv4 대역(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)과 루프백(`127.0.0.0/8`)만 허용하고, 클라우드 메타데이터(`169.254.0.0/16`), 공인 IP, 잘못된 문자열 요청은 HTTP `400` / 전송 거부로 즉시 차단합니다.
 * **WebView2 RPC 신뢰 경계 및 HTML 이스케이프**: WebView2 프론트엔드의 RPC 페이로드에서 호스트가 보관 중인 비밀키를 덮어쓰는 신뢰되지 않은 파라미터 주입을 제거하고, Win32 폴백 대화상자 출력 전 `htmlEscapeText()` 처리를 적용했습니다.
+
+### 9) [v3.0.0 연결 고도화] ECDH P-256 + 4자리 SAS 승인 페어링 · pre-pairing 스코프 격리 · /ws/fleet CSWSH 방어
+* **임시 NIST P-256 ECDH 키 교환 및 곡선 무결성 검증**: `generateEcdhP256KeyPair` / `computeEcdhP256SharedSecretHex`는 비압축 공개키 헤더(`0x04`)와 타원곡선 방정식 $y^2 \equiv x^3 - 3x + b \pmod p$·무한원점 여부를 수학적으로 검증하여 유효하지 않은 곡선 공격(Invalid Curve Attack)을 차단합니다.
+* **4자리 SAS 검증 코드 및 사용자 승인 게이트**: 스케줄러와 클라이언트 양측은 송수신 공개키 및 HWID를 해시해 동일한 4자리 SAS 코드를 생성하며, 일반 사용자가 `PowerController` 설정 화면에서 직접 승인(`approve_pairing`)할 때만 `derivePairingWrapKey`로 암호화된 `site_secret`이 교환됩니다.
+* **`isAllowedPairingOp` 엄격 사전 페어링 스코프 격리**: 페어링 전 평문 JSON은 오직 `"pairing_op"`(`lan_discover`, `pair_request`, `pair_confirm`, `pair_status`) 4종만 허용되며, `cipher_payload`나 임의 제어 키(`cmd`)가 포함된 비봉인 패킷은 `ReplayGuard` 이전 단계에서 즉시 거부되어 우회 경로가 존재하지 않습니다.
+* **연결 해제 시 시크릿 자동 회전 (`disconnect_pairing`)**: 사용자가 클라이언트 설정에서 연결을 해제하면 즉시 로컬 `site_secret`을 새로운 OS CSPRNG 값으로 회전(`rotateSiteSecret`)시켜 기존 관리자의 원격 세션·명령 권한을 즉각 무효화합니다.
+* **동일 PC 공유 앵커 경계 및 `/ws/fleet` CSWSH 방어**: 동일 Windows 호스트 자동 연동은 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat` 로컬 사용자 영역에만 국한되며, Express의 RFC 6455 `/ws/fleet` 업그레이드 핸들러는 `Origin`·`Host` 헤더를 사설 LAN/로컬호스트 화이트리스트로 검증해 브라우저 기반 Cross-Site WebSocket Hijacking(CSWSH)을 차단합니다.
 
 ---
 

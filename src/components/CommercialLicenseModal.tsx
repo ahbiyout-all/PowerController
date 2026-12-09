@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -20,6 +20,7 @@ import {
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { buildEnvelopeV3, ReplayGuardV3 } from '../utils/protocolV3';
+import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 interface CommercialLicenseModalProps {
   isOpen: boolean;
@@ -34,7 +35,9 @@ interface CommercialLicenseModalProps {
   onActivateLicense: (key: string) => Promise<{ ok: boolean; message: string }> | { ok: boolean; message: string };
   onIssueDemoKey: (tier: LicenseTier) => Promise<{ ok: boolean; key?: string; message: string }>;
   onResetToTrial: () => void;
-  onSiteSecretChange: (nextSecret: string) => void;
+  onSiteSecretChange: (
+    nextSecret: string
+  ) => Promise<{ ok: boolean; message: string } | void> | { ok: boolean; message: string } | void;
   onRecordAuditEvent: (evt: SecurityAuditEvent) => void;
   onReplayGuardTest: (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => void;
   runtimeModeLabel: string;
@@ -65,6 +68,18 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   const [secretInput, setSecretInput] = useState(siteSecret);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedHwid, setCopiedHwid] = useState(false);
+
+  useEffect(() => {
+    setKeyInput(licenseInfo.licenseKey || '');
+  }, [licenseInfo.licenseKey]);
+
+  useEffect(() => {
+    setSecretInput(siteSecret);
+  }, [siteSecret]);
+
+  useEffect(() => {
+    if (isOpen) setFeedback(null);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -113,7 +128,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleApplySecret = () => {
+  const handleApplySecret = async () => {
     const trimmed = secretInput.trim();
     if (trimmed.length < 8) {
       setFeedback({
@@ -122,32 +137,41 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       });
       return;
     }
-    onSiteSecretChange(trimmed);
+    const res = await onSiteSecretChange(trimmed);
+    if (res && typeof res === 'object' && 'ok' in res) {
+      setFeedback({ ok: res.ok, text: res.message });
+      return;
+    }
     setFeedback({
       ok: true,
       text: L(
-        'Commercial v3.0 Site Secret이 Client & Scheduler 양측에 동기화되었습니다.',
-        'Commercial v3.0 Site Secret synchronized across Client & Scheduler.'
+        'Commercial v3.0 Site Secret이 저장·동기화되었습니다.',
+        'Commercial v3.0 Site Secret saved and synchronized.'
       ),
     });
   };
 
-  // Run an instant local vector check for user inspection
-  const handleRunVectorSelfTest = () => {
+  // Run an instant cryptographic integrity check (native C++ when available + protocolV3 vector)
+  const handleRunVectorSelfTest = async () => {
     const testSecret = siteSecret.trim() || `local-selftest-${deviceHwid}`;
     const guard = new ReplayGuardV3(60, 120, 64);
     const sample = buildEnvelopeV3(JSON.stringify({ type: 'ping' }), testSecret, deviceHwid, '127.0.0.1');
     const first = guard.verifyAndUnseal(sample, testSecret);
     const second = guard.verifyAndUnseal(sample, testSecret);
+    let nativeOk = true;
+    if (isCppWebView2Runtime()) {
+      const nativeRes = await invokeCppHostRpc<{ ok: boolean }>('simulate_replay_test', { scenario: 'replay' });
+      nativeOk = Boolean(nativeRes?.ok);
+    }
+    const passed = first.ok && !second.ok && second.status === 'REPLAY_DETECTED' && nativeOk;
     setFeedback({
-      ok: first.ok && !second.ok && second.status === 'REPLAY_DETECTED',
-      text:
-        first.ok && !second.ok
-          ? L(
-              '자체 무결성 통과: HMAC-SHA256 인증 + 중복 Nonce 리플레이 100% 차단 확인',
-              'Self-test passed: HMAC-SHA256 verified + duplicate nonce replay blocked'
-            )
-          : L('자체 무결성 검증 실패', 'Self-test verification failed'),
+      ok: passed,
+      text: passed
+        ? L(
+            '자체 무결성 통과: HMAC-SHA256 인증 + 중복 Nonce 리플레이 차단 확인',
+            'Self-test passed: HMAC-SHA256 verified + duplicate nonce replay blocked'
+          )
+        : L('자체 무결성 검증 실패', 'Self-test verification failed'),
     });
   };
 

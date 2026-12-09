@@ -222,9 +222,9 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         rule.lastExecuted = currentDate.toLocaleString(lang === 'en' ? 'en-US' : 'ko-KR');
         listChanged = true;
         if (lang === 'en') {
-          addLog(`[Scheduler triggered] rule "${rule.label}" matched. Initiating virtual [${getPowerModeLabel(rule.mode)}] action.`);
+          addLog(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${getPowerModeLabel(rule.mode)}] action.`);
         } else {
-          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 가상 [${getPowerModeLabel(rule.mode)}]를 시뮬레이션 추진합니다.`);
+          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${getPowerModeLabel(rule.mode)}] 동작을 실행합니다.`);
         }
         
         onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
@@ -321,6 +321,14 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     const checkDate = new Date(nowTime);
 
     if (schedule.type === 'once' || schedule.type === 'daily') {
+      if (schedule.type === 'once' && schedule.date) {
+        const parsed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(schedule.date);
+        if (parsed) {
+          checkDate.setFullYear(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]));
+          checkDate.setHours(tgtH, tgtM, 0, 0);
+          return checkDate;
+        }
+      }
       checkDate.setHours(tgtH, tgtM, 0, 0);
       if (checkDate.getTime() < nowTime.getTime()) {
         checkDate.setDate(checkDate.getDate() + 1);
@@ -496,7 +504,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     if (lang === 'en') {
       addLog(`Manual override triggered for schedule rule "${rule.label}".`);
     } else {
-      addLog(`사용자가 스케줄 규칙 "${rule.label}"을 즉시 가상 트리거 하였습니다.`);
+      addLog(`사용자가 스케줄 규칙 "${rule.label}"을 즉시 실행하였습니다.`);
     }
     onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
   };
@@ -697,7 +705,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                               ? 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
                               : theme === 'beige'
                               ? 'bg-[#ebe2d4] border-[#dfd5c6] text-[#4a3e2b]'
-                              : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-805 text-gray-400 hover:text-gray-200'
+                              : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800 text-gray-400 hover:text-gray-200'
                           }`}
                         >
                           {nm}
@@ -830,7 +838,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
       {/* Rules list */}
       <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1 style-scrollbar flex-1">
         {rules.length === 0 ? (
-          <div className="text-center py-10 text-xs text-gray-450 border-2 border-dashed border-gray-100/10 rounded-xl">
+          <div className="text-center py-10 text-xs text-gray-400 border-2 border-dashed border-gray-100/10 rounded-xl">
             {lang === 'en' ? 'No active schedules configured. Start by creating a rule above!' : '활성화된 스케줄이 없습니다. 원격 자동 제어를 구축해보세요!'}
           </div>
         ) : (
@@ -909,7 +917,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                       id={`btn-toggle-sched-on-${rule.id}`}
                       onClick={(e) => toggleRuleActive(rule.id, e)}
                       className={`relative w-8.5 h-5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
-                        isThemeActive ? 'bg-blue-500 shadow-sm shadow-blue-500/25' : 'bg-gray-300 dark:bg-gray-805'
+                        isThemeActive ? 'bg-blue-500 shadow-sm shadow-blue-500/25' : 'bg-gray-300 dark:bg-gray-700'
                       }`}
                     >
                       <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-md transition-all duration-200 ${
@@ -924,7 +932,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                         id={`btn-sched-trigger-${rule.id}`}
                         onClick={(e) => handleManualTrigger(rule, e)}
                         className="flex items-center gap-1 px-1.5 py-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 dark:text-blue-400 hover:text-blue-600 border border-blue-500/10 text-[10px] font-bold cursor-pointer transition-colors shadow-sm"
-                        title={lang === 'en' ? 'Test rule now' : '예약 조건을 즉시 가상 실행해 봅니다.'}
+                        title={lang === 'en' ? 'Run rule now' : '예약 동작을 즉시 실행해 봅니다.'}
                       >
                         <Play className="w-3 h-3 fill-current" />
                         <span>{lang === 'en' ? 'Test' : '테스트'}</span>

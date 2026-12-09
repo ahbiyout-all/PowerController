@@ -5,7 +5,7 @@
  */
 
 export interface CppRpcBaseResponse {
-  id: string;
+  id?: string;
   ok: boolean;
   message?: string;
   [key: string]: unknown;
@@ -34,7 +34,15 @@ interface PendingRpcEntry {
   timer: ReturnType<typeof setTimeout>;
 }
 
+export interface CppHostEventPayload {
+  event: string;
+  [key: string]: unknown;
+}
+
+type HostEventListener = (payload: CppHostEventPayload) => void;
+
 const pendingRpcRequests = new Map<string, PendingRpcEntry>();
+const hostEventListeners = new Set<HostEventListener>();
 let messageListenerAttached = false;
 
 function ensureMessageListener() {
@@ -46,19 +54,41 @@ function ensureMessageListener() {
     try {
       const payload =
         typeof ev.data === 'string'
-          ? (JSON.parse(ev.data) as CppRpcBaseResponse)
-          : (ev.data as CppRpcBaseResponse);
-      if (!payload || typeof payload.id !== 'string') return;
-      const entry = pendingRpcRequests.get(payload.id);
-      if (!entry) return;
-      clearTimeout(entry.timer);
-      pendingRpcRequests.delete(payload.id);
-      entry.resolve(payload);
+          ? (JSON.parse(ev.data) as Record<string, unknown>)
+          : (ev.data as Record<string, unknown>);
+      if (!payload || typeof payload !== 'object') return;
+
+      if (typeof payload.event === 'string') {
+        const eventPayload = payload as CppHostEventPayload;
+        hostEventListeners.forEach(listener => {
+          try {
+            listener(eventPayload);
+          } catch {
+            // Isolate listener errors cleanly
+          }
+        });
+      }
+
+      if (typeof payload.id === 'string') {
+        const entry = pendingRpcRequests.get(payload.id);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        pendingRpcRequests.delete(payload.id);
+        entry.resolve(payload as CppRpcBaseResponse);
+      }
     } catch {
       // Ignore unrelated non-RPC WebView2 notifications
     }
   });
   messageListenerAttached = true;
+}
+
+export function subscribeCppHostEvents(listener: HostEventListener): () => void {
+  ensureMessageListener();
+  hostEventListeners.add(listener);
+  return () => {
+    hostEventListeners.delete(listener);
+  };
 }
 
 export type NativeAppRole = 'client' | 'scheduler';

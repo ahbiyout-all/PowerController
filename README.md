@@ -19,11 +19,11 @@
 ## ✨ 핵심 기능 요약 (Core Features)
 
 1. **앱 완전 분리 및 목적별 UX 최적화 (`PowerController.exe` vs `PowerNetworkScheduler.exe`)**:
-   - **일반 사용자용 `PowerController.exe`**: 최초 실행 시 베이지(Beige) 기본 테마·860×630 표준 유틸리티 창으로 구동되며, 이모지·네트워크·관리자·라이선스 UI를 제거하고 4개 핵심 탭(`간편 제어`, `반복 스케줄`, `동작 기록`, `환경 설정`)에 집중.
-   - **관리자용 `PowerNetworkScheduler.exe`**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널 2단 분할로 50대 PC의 실제 TCP/UDP 생존·타이머 상태, 24스레드 병렬 배치, 순차 WOL 기상 및 v3.0 보안 콘솔을 통합 운영.
-2. **Commercial Protocol v3.0 (`proto_ver: "3.0"`) · CSPRNG 시크릿 · 서버/네이티브 라이선스 검증**:
+   - **일반 사용자용 `PowerController.exe`**: 최초 실행 시 베이지(Beige) 기본 테마·860×630 표준 유틸리티 창으로 구동되며, 4개 핵심 탭(`간편 제어`, `반복 스케줄`, `동작 기록`, `환경 설정`)에 집중하고 설정 탭에서만 원격 연결 승인(SAS)/해제를 간단히 제공.
+   - **관리자용 `PowerNetworkScheduler.exe`**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널 2단 분할로 LAN 자동 탐지·P-256 페어링, TCP `9989` 상시 양방향 세션, 오프라인 대기 큐 자동 전달, 원격 스케줄 규칙 조회/동기화, 실시간 타이머 정지/재개/취소, 24스레드 병렬 배치 및 다중 NIC 순차 WOL을 통합 운영.
+2. **Commercial Protocol v3.0 (`proto_ver: "3.0"`) · P-256 ECDH 페어링 · 상시 세션 & 실시간 허브**:
    - `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, `±60s` UTC 및 `8192`-슬롯 논스 `ReplayGuard`로 v2.9.x 구버전·재전송·변조 차단.
-   - 런타임 CSPRNG 자동 생성 시크릿(`site_secret.dat` / `.data/fleet_security_v3.json`), LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`), 서버/C++ 네이티브 전용 `PCR3` HWID 라이선스 검증·발급 분리 적용.
+   - 동일 PC(`shared_local_secret.dat`) 자동 연동, 원격 PC용 임시 NIST P-256 ECDH + 4자리 SAS 승인 페어링(`isAllowedPairingOp` 스코프 제한), 런타임 CSPRNG 시크릿(`site_secret.dat`), LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`), `/ws/fleet` CSWSH 방어, 서버/C++ 네이티브 전용 `PCR3` HWID 라이선스 분리 적용.
 3. **GitHub Releases 기반 사용자 확인 후 셀프 업데이트 (`SelfUpdater`)**:
    - `https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest` 실시간 조회 후 각 앱 전용 공식 인스톨러(`PowerController_Setup_*.exe` / `PowerNetworkScheduler_Setup_*.exe`)만 필터링·PE/SHA-256 검증·승인 설치.
 4. **12대 순수 창작 저수준 C/C++ 네이티브 DLL 엔진 (`PowerExecNative.dll` 포함)**:
