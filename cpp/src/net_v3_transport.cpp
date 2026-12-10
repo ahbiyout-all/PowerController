@@ -1252,7 +1252,13 @@ DispatchItemResult NetV3Transport::sendRawTcpJson(
         item.message = "Empty pairing response";
         return item;
     }
-    item.ok = jsonExtractBool(resp, "ok").value_or(true);
+    auto ok_opt = jsonExtractBool(resp, "ok");
+    if (ok_opt.has_value()) {
+        item.ok = *ok_opt;
+    } else {
+        bool has_json_obj = (resp.front() == '{');
+        item.ok = has_json_obj;
+    }
     item.message = jsonExtractString(resp, "message").value_or("OK");
     return item;
 }

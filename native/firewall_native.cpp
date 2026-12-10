@@ -294,7 +294,7 @@ FIREWALL_API int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar
         wcsncpy(ver, version_str, 31);
         ver[31] = L'\0';
     } else {
-        wcscpy(ver, L"2.9.2");
+        wcscpy(ver, L"3.0.0");
     }
 
     /* Build executable paths */
@@ -311,7 +311,7 @@ FIREWALL_API int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar
     }
 
     /* List of rules to clean first */
-    wchar_t cleanList[16][128];
+    wchar_t cleanList[24][128];
     int cleanCount = 0;
 
     wcscpy(cleanList[cleanCount++], L"PowerController (Inbound)");
@@ -326,9 +326,11 @@ FIREWALL_API int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar
     _snwprintf(cleanList[cleanCount], 127, L"PowerNetworkScheduler v%s (Outbound)", ver); cleanList[cleanCount++][127] = L'\0';
 
     wcscpy(cleanList[cleanCount++], L"PowerController TCP 9988");
+    wcscpy(cleanList[cleanCount++], L"PowerController TCP 9989");
     wcscpy(cleanList[cleanCount++], L"PowerController UDP 9985");
     wcscpy(cleanList[cleanCount++], L"PowerController UDP 9986");
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s TCP 9988", ver); cleanList[cleanCount++][127] = L'\0';
+    _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s TCP 9989", ver); cleanList[cleanCount++][127] = L'\0';
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s UDP 9985", ver); cleanList[cleanCount++][127] = L'\0';
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s UDP 9986", ver); cleanList[cleanCount++][127] = L'\0';
 
@@ -362,14 +364,18 @@ FIREWALL_API int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar
         if (AddApplicationRuleInternal(pRules, rNameOut, pnsExe, 2)) registeredCount++;
     }
 
-    /* 3. Register Ports: TCP 9988, UDP 9985, UDP 9986 */
+    /* 3. Register Ports: TCP 9988, TCP 9989, UDP 9985, UDP 9986 */
     if (AddPortRuleInternal(pRules, L"PowerController TCP 9988", 6, L"9988", 1)) registeredCount++;
+    if (AddPortRuleInternal(pRules, L"PowerController TCP 9989", 6, L"9989", 1)) registeredCount++;
     if (AddPortRuleInternal(pRules, L"PowerController UDP 9985", 17, L"9985", 1)) registeredCount++;
     if (AddPortRuleInternal(pRules, L"PowerController UDP 9986", 17, L"9986", 1)) registeredCount++;
 
     wchar_t rPortName[128];
     _snwprintf(rPortName, 127, L"PowerController v%s TCP 9988", ver); rPortName[127] = L'\0';
     if (AddPortRuleInternal(pRules, rPortName, 6, L"9988", 1)) registeredCount++;
+
+    _snwprintf(rPortName, 127, L"PowerController v%s TCP 9989", ver); rPortName[127] = L'\0';
+    if (AddPortRuleInternal(pRules, rPortName, 6, L"9989", 1)) registeredCount++;
 
     _snwprintf(rPortName, 127, L"PowerController v%s UDP 9985", ver); rPortName[127] = L'\0';
     if (AddPortRuleInternal(pRules, rPortName, 17, L"9985", 1)) registeredCount++;
@@ -405,7 +411,7 @@ FIREWALL_API int NativeBatchRemoveSuite(const wchar_t* version_str) {
         wcscpy(ver, L"2.9.2");
     }
 
-    wchar_t cleanList[16][128];
+    wchar_t cleanList[24][128];
     int cleanCount = 0;
 
     wcscpy(cleanList[cleanCount++], L"PowerController (Inbound)");
@@ -420,9 +426,11 @@ FIREWALL_API int NativeBatchRemoveSuite(const wchar_t* version_str) {
     _snwprintf(cleanList[cleanCount], 127, L"PowerNetworkScheduler v%s (Outbound)", ver); cleanList[cleanCount++][127] = L'\0';
 
     wcscpy(cleanList[cleanCount++], L"PowerController TCP 9988");
+    wcscpy(cleanList[cleanCount++], L"PowerController TCP 9989");
     wcscpy(cleanList[cleanCount++], L"PowerController UDP 9985");
     wcscpy(cleanList[cleanCount++], L"PowerController UDP 9986");
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s TCP 9988", ver); cleanList[cleanCount++][127] = L'\0';
+    _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s TCP 9989", ver); cleanList[cleanCount++][127] = L'\0';
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s UDP 9985", ver); cleanList[cleanCount++][127] = L'\0';
     _snwprintf(cleanList[cleanCount], 127, L"PowerController v%s UDP 9986", ver); cleanList[cleanCount++][127] = L'\0';
 

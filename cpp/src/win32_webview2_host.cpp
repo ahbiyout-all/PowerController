@@ -116,33 +116,89 @@ void NativeHardwareSuite::loadAvailableDlls() {
 bool NativeHardwareSuite::executePowerAction(const std::string& action, int grace_sec, bool force_close) {
 #ifdef _WIN32
     if (action == "lock") {
+        if (h_sys_hook_) {
+            using FnLock = BOOL(__stdcall*)(void);
+            auto fn = reinterpret_cast<FnLock>(GetProcAddress(reinterpret_cast<HMODULE>(h_sys_hook_), "NativeLockWorkStation"));
+            if (fn) {
+                if (fn()) return true;
+            }
+        }
         return lockWorkstation();
     }
     if (action == "screenoff") {
-        SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        if (h_sys_hook_) {
+            using FnScreen = BOOL(__stdcall*)(void);
+            auto fn = reinterpret_cast<FnScreen>(GetProcAddress(reinterpret_cast<HMODULE>(h_sys_hook_), "NativeTurnOffMonitor"));
+            if (fn && fn()) {
+                return true;
+            }
+        }
+        DWORD_PTR dwResult = 0;
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &dwResult);
         return true;
     }
     if (action == "alarm" || action == "notify") {
         return true;
     }
     if (h_power_exec_) {
-        using FnExec = int(__stdcall*)(const char*, int, int);
-        auto fn = reinterpret_cast<FnExec>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "pc_execute_power_action"));
-        if (fn) {
-            return fn(action.c_str(), grace_sec, force_close ? 1 : 0) == 0;
+        if (action == "shutdown" || action == "restart" || action == "reboot") {
+            using FnShutdown = BOOL(__stdcall*)(BOOL, BOOL, DWORD, const wchar_t*);
+            auto fn = reinterpret_cast<FnShutdown>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "NativeExecuteSystemShutdown"));
+            if (fn) {
+                BOOL reboot = (action == "restart" || action == "reboot") ? TRUE : FALSE;
+                return fn(reboot, force_close ? TRUE : FALSE, static_cast<DWORD>(std::max(0, grace_sec)), nullptr) == TRUE;
+            }
+        }
+        if (action == "sleep" || action == "hibernate") {
+            using FnSuspend = BOOL(__stdcall*)(BOOL, BOOL);
+            auto fn = reinterpret_cast<FnSuspend>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "NativeExecuteSuspendState"));
+            if (fn) {
+                BOOL is_hib = (action == "hibernate") ? TRUE : FALSE;
+                return fn(is_hib, force_close ? TRUE : FALSE) == TRUE;
+            }
+        }
+        if (action == "logout" || action == "logoff") {
+            using FnLogoff = BOOL(__stdcall*)(BOOL);
+            auto fn = reinterpret_cast<FnLogoff>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "NativeExecuteLogoff"));
+            if (fn) {
+                return fn(force_close ? TRUE : FALSE) == TRUE;
+            }
         }
     }
     if (action == "shutdown" || action == "restart" || action == "reboot") {
         std::string flags = (action == "restart" || action == "reboot") ? "/r" : "/s";
         if (force_close) flags += " /f";
         std::string cmd = "shutdown " + flags + " /t " + std::to_string(std::max(0, grace_sec));
+        STARTUPINFOA si{};
+        PROCESS_INFORMATION pi{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        if (CreateProcessA(nullptr, const_cast<char*>(cmd.c_str()), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+            return true;
+        }
         return WinExec(cmd.c_str(), SW_HIDE) > 31;
     }
     if (action == "logout" || action == "logoff") {
         return ExitWindowsEx(EWX_LOGOFF | (force_close ? EWX_FORCEIFHUNG : 0), 0) != FALSE;
     }
     if (action == "sleep" || action == "hibernate") {
-        return WinExec("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", SW_HIDE) > 31;
+        HMODULE hPowr = LoadLibraryA("powrprof.dll");
+        if (hPowr) {
+            using FnSetSuspend = BOOLEAN (WINAPI*)(BOOLEAN, BOOLEAN, BOOLEAN);
+            auto fnSet = reinterpret_cast<FnSetSuspend>(GetProcAddress(hPowr, "SetSuspendState"));
+            if (fnSet) {
+                BOOLEAN hib = (action == "hibernate") ? TRUE : FALSE;
+                BOOLEAN res = fnSet(hib, force_close ? TRUE : FALSE, FALSE);
+                FreeLibrary(hPowr);
+                return res != FALSE;
+            }
+            FreeLibrary(hPowr);
+        }
+        std::string cmd = (action == "hibernate") ? "shutdown /h" : "rundll32.exe powrprof.dll,SetSuspendState 0,1,0";
+        return WinExec(cmd.c_str(), SW_HIDE) > 31;
     }
     return true;
 #else
@@ -155,6 +211,23 @@ bool NativeHardwareSuite::executePowerAction(const std::string& action, int grac
 
 bool NativeHardwareSuite::cancelScheduledPower() {
 #ifdef _WIN32
+    if (h_power_exec_) {
+        using FnAbort = BOOL(__stdcall*)(void);
+        auto fn = reinterpret_cast<FnAbort>(GetProcAddress(reinterpret_cast<HMODULE>(h_power_exec_), "NativeAbortSystemShutdown"));
+        if (fn && fn()) {
+            return true;
+        }
+    }
+    STARTUPINFOA si{};
+    PROCESS_INFORMATION pi{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    if (CreateProcessA(nullptr, const_cast<char*>("shutdown /a"), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        return true;
+    }
     return WinExec("shutdown /a", SW_HIDE) > 31;
 #else
     return true;
@@ -163,6 +236,11 @@ bool NativeHardwareSuite::cancelScheduledPower() {
 
 bool NativeHardwareSuite::lockWorkstation() {
 #ifdef _WIN32
+    if (h_sys_hook_) {
+        using FnLock = BOOL(__stdcall*)(void);
+        auto fn = reinterpret_cast<FnLock>(GetProcAddress(reinterpret_cast<HMODULE>(h_sys_hook_), "NativeLockWorkStation"));
+        if (fn && fn()) return true;
+    }
     return LockWorkStation() != FALSE;
 #else
     return true;
@@ -172,11 +250,26 @@ bool NativeHardwareSuite::lockWorkstation() {
 bool NativeHardwareSuite::ensureFirewallPorts(uint16_t tcp_port, uint16_t udp_bypass, uint16_t udp_beacon) {
 #ifdef _WIN32
     if (h_firewall_) {
-        using FnFw = int(__stdcall*)(uint16_t, uint16_t, uint16_t);
-        auto fn = reinterpret_cast<FnFw>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "pc_register_firewall_ports"));
-        if (fn) {
-            return fn(tcp_port, udp_bypass, udp_beacon) == 0;
+        std::string exe_dir = Win32WebView2Host::executableDirectory();
+        using FnBatch = int(__stdcall*)(const wchar_t*, const wchar_t*);
+        auto fn_batch = reinterpret_cast<FnBatch>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "NativeBatchRegisterSuite"));
+        if (fn_batch) {
+            fn_batch(toWide(exe_dir).c_str(), L"3.0.0");
         }
+        using FnPort = int(__stdcall*)(const wchar_t*, int, const wchar_t*, int);
+        auto fn_port = reinterpret_cast<FnPort>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "NativeAddPortRule"));
+        if (fn_port) {
+            wchar_t port_buf[16];
+            _snwprintf(port_buf, 15, L"%d", tcp_port);
+            fn_port(L"PowerController TCP Custom Port", 6, port_buf, 1);
+            _snwprintf(port_buf, 15, L"%d", 9989);
+            fn_port(L"PowerController TCP Session Hub", 6, port_buf, 1);
+            _snwprintf(port_buf, 15, L"%d", udp_beacon);
+            fn_port(L"PowerController UDP Beacon", 17, port_buf, 1);
+            _snwprintf(port_buf, 15, L"%d", udp_bypass);
+            fn_port(L"PowerController UDP Bypass", 17, port_buf, 1);
+        }
+        return true;
     }
 #else
     (void)tcp_port;
@@ -1262,6 +1355,7 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         std::ostringstream oss;
         oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
             << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"app_version\": \"" << jsonEscape(config_.app_version) << "\", "
             << "\"data_dir\": \"" << jsonEscape(dataDirName()) << "\", "
             << "\"virtual_host\": \"" << jsonEscape(virtualHostName()) << "\", "
             << "\"installer_prefix\": \"" << jsonEscape(installerPrefix()) << "\", "

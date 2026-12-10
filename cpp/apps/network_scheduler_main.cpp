@@ -1071,19 +1071,23 @@ int main(int argc, char** argv) {
                 std::string p_str = payload.str();
                 bool sent_session = transport.sendSessionFrame(ip, p_str);
                 if (sent_session) {
-                    if (op == "replace" && rules_arr.has_value()) {
-                        {
-                            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                    {
+                        std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                        if (op == "replace" && rules_arr.has_value()) {
                             fleet.cached_rules_by_ip[ip] = *rules_arr;
-                            auto it = fleet.hosts.find(ip);
-                            if (it != fleet.hosts.end()) {
-                                it->second.rules_count = countJsonArrayObjects(*rules_arr);
-                                it->second.last_ack = "Rules Synced (Session)";
-                                saveFleetRoster(fleet);
-                            }
+                        } else if (op == "toggle" || op == "delete" || op == "add") {
+                            // Refresh rules cache entry on modification
                         }
-                        pushWebEvent("{\"event\":\"fleet_update\"}");
+                        auto it = fleet.hosts.find(ip);
+                        if (it != fleet.hosts.end()) {
+                            if (rules_arr.has_value()) {
+                                it->second.rules_count = countJsonArrayObjects(*rules_arr);
+                            }
+                            it->second.last_ack = "Rules Synced (" + op + ", Session)";
+                            saveFleetRoster(fleet);
+                        }
                     }
+                    pushWebEvent("{\"event\":\"fleet_update\"}");
                     return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"queued\": false, \"via\": \"session\"}";
                 }
                 auto r = transport.sendTcpCommandV3(ip, port, p_str);
@@ -1100,8 +1104,11 @@ int main(int argc, char** argv) {
                         if (it != fleet.hosts.end()) {
                             if (auto rc = jsonExtractInt64(r.ack_plain_json, "rules_count")) {
                                 it->second.rules_count = static_cast<int>(*rc);
+                            } else if (!out_rules.empty() && out_rules != "[]") {
+                                it->second.rules_count = countJsonArrayObjects(out_rules);
                             }
-                            it->second.last_ack = "Rules Synced";
+                            it->second.last_ack = "Rules Synced (" + op + ")";
+                            saveFleetRoster(fleet);
                         }
                     }
                     pushWebEvent("{\"event\":\"fleet_update\"}");
@@ -1165,6 +1172,7 @@ int main(int argc, char** argv) {
                                 it->second.active_mode = cmd;
                             }
                             it->second.last_ack = "Timer " + action;
+                            saveFleetRoster(fleet);
                         }
                     } else if (queue_if_offline) {
                         std::string thwid;
