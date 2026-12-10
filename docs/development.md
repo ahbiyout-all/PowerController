@@ -9,9 +9,9 @@
 PowerController v3.0.0은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
 *   **프론트엔드**: React 19 + Vite (`^6.4.6`) + TypeScript + Tailwind CSS v4 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` (RPC·API 클라이언트) / `cppWebViewBridge.ts`. 최초 실행 기본 테마는 `beige`이며 이모지 없는 고대비 UI를 사용합니다.
 *   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`, `860×630` 일반 사용자 유틸리티) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`, 50대 LAN 관제 타워) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
-*   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `isAllowedLanIpv4` SSRF 가드), CSPRNG 시크릿 저장소(`/api/fleet/security`) 및 서버 전용 `PCR3` 라이선스 검증·데모 발급(`/api/license/verify`, `/api/license/demo-key`) 제공.
-*   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 경로 격리(`WebView2Cache`, `.lic`, `site_secret.dat`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
-*   **Commercial v3.0 암호화 & 라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256), `ReplayGuard` (`±60s` UTC / `8192` 논스 캐시, `v2.9.x` 차단), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
+*   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `/api/fleet/rules*`, `/api/fleet/timer-control`, `/api/fleet/pending-queue`, `isAllowedLanIpv4` SSRF 가드), 5초 주기 25s stale 호스트 리퍼, RFC 6455 `/ws/fleet` 실시간 WebSocket 허브(CSWSH 검증 및 Ping/Pong 에코), CSPRNG 시크릿 저장소(`/api/fleet/security`) 및 서버 전용 `PCR3` 라이선스 검증·데모 발급(`/api/license/verify`, `/api/license/demo-key`) 제공.
+*   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 경로 격리(`WebView2Cache`, `.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)와 동일 PC 공유 앵커(`%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
+*   **Commercial v3.0 암호화 & 연결·라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256, 깊이 인식 JSON 파서, NIST P-256 ECDH + 4자리 SAS 페어링), `ReplayGuard` (`±60s` UTC / `8192` 논스 캐시, `v2.9.x` 차단), `NetV3Transport` (TCP `9988` 에이전트 / TCP `9989` 상시 세션 / TCP `9990` 페어링 허브 / UDP `9985`/`9986` 다중 NIC, 시크릿 회전 시 세션 즉시 종료, 오프라인 대기 큐), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
 *   **배포 패키징 엔진**: CMake + Visual Studio/MinGW (`build_cpp.bat`) + `scripts/build_packages.py` + Windows 표준 Inno Setup 6 이중 인스톨러(`PowerController.iss`, `PowerNetworkScheduler.iss`).
 *   **라이선스 체계**: 한국어 및 영어 2종류 표준 약관(`docs/LICENSE_ko.txt`, `docs/LICENSE_en.txt`) 및 상용 HWID 라이선스 모델 병행.
 *   **버전 관리 표준**: Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH) 3단계 규약 준수.
@@ -51,9 +51,9 @@ PowerController v3.0.0은 초경량 네이티브 C++20 윈도우 호스트와 �
 ```
 ┌──────────────────────────────────────────┐   WebView2 RPC    ┌──────────────────────────────────────────┐
 │     React UI (dist/index.html / Vite)    │ ◄───────────────► │  Win32WebView2Host (C++20 Native Host)   │
-│  - 실시간 타이머·50대 관제·보안 감사 콘솔│  postMessage      │  - CryptoV3 + ReplayGuard (v3.0 전용)    │
-│  - 상용 HWID 라이선스 모달 (PCR3)        │                   │  - LicenseEngine (5 / 50 / Unlimited)    │
-│  - protocolV3.ts / licenseV3.ts          │                   │  - NetV3Transport (TCP 9988, UDP 9985/6) │
+│  - real-time timer · 50대 관제 · 페어링  │  postMessage      │  - CryptoV3 (P-256 ECDH + SAS + Replay)│
+│  - 상용 HWID 라이선스 모달 (PCR3)        │  + HostEvents     │  - LicenseEngine (5 / 50 / Unlimited)    │
+│  - protocolV3.ts / licenseV3.ts          │                   │  - NetV3Transport (TCP 9988/9/90,UDP 5/6)│
 │  - cppWebViewBridge.ts                   │                   │  - 12종 Native DLL + %LOCALAPPDATA% 격리  │
 └──────────────────────────────────────────┘                   └──────────────────────────────────────────┘
 ```
@@ -99,8 +99,8 @@ export interface DraftSettingsState {
     *   E5(659.25Hz) ➔ C5(523.25Hz) ➔ D5(587.33Hz) ➔ G4(392.00Hz)로 이어지는 4음계 웨스트민스터 차임 리프를 감쇠 합성하여 재생합니다.
 
 ### D. 강제 종료 플래그 (`/f`) 및 프로세스 보호 파이프라인
-*   **Python**: `self.force_close_enabled` 변수로 전역 플래그를 관리하며, `shutdown /s /f /t 2` 또는 `shutdown /r /f /t 2` 형태로 시스템 호출을 조립합니다.
-*   **React**: 타이머 화면 퀵 체크박스, 환경설정 모달, 가상 시뮬레이터 배지 간의 삼중 동기화 구조를 갖추어 일관된 UX를 제공합니다.
+*   **C++20 코어 (`power_controller_main.cpp`, `PowerExecNative.dll`)**: `state.prefs.force_close`(기본값 `true`)를 `agent_prefs.json`에 영속화하고, `DiskFlushNative::NativePreShutdownSync()` 직후 `PowerExecNative::NativeExecuteSystemShutdown(..., force=true, ...)` 및 `EWX_FORCE` 네이티브 전원 API를 호출해 서브프로세스 없이 즉시 집행합니다.
+*   **React & WebView2 동기화**: 타이머 화면 퀵 체크박스, 환경설정 모달, 가상 시뮬레이터 배지 및 `save_agent_prefs` / `sync_timer_state` RPC 간 실시간 동기화를 유지합니다. *(레거시 Python 폴백 `main.py`: `self.force_close_enabled`)*
 
 ### E. 개발 서버 포트 커스터마이징 및 충돌 방지 (`server.ts`)
 *   `process.env.CUSTOM_PORT` 환경변수를 우선 참조하여 포트 3000 충돌 시에도 4000, 5000 등 원하는 포트로 Vite 개발 서버를 즉시 기동할 수 있습니다.
@@ -148,4 +148,4 @@ python github_sync.py   # Python 크로스플랫폼
 
 *   코드 수정 시 **Semantic Versioning** 규칙에 따라 `MAJOR.MINOR.PATCH` 단계를 판별합니다.
 *   `package.json`의 버전을 변경한 후 `python scripts/sync_version.py`를 실행하여 프로젝트 전반의 버전 리소스를 일괄 갱신합니다.
-*   `docs/patch_notes.md`, `docs/WorkLog.md` 및 `docs/GITHUB_GUIDE.md`의 최신 변경 이력을 상호 동기화합니다.
+*   `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `docs/WorkLog.md`, `docs/ROADMAP.md`, `docs/BLOG_RELEASE.md`, `docs/network_scheduler_protocol.md`, `docs/GITHUB_GUIDE.md`의 최신 변경 이력을 상호 동기화합니다.

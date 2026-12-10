@@ -920,7 +920,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 | undefined;
               if (!r) return d;
               if (r.ok) {
-                const powersOff = opts.kind === 'power' && (opts.cmd === 'shutdown' || opts.cmd === 'sleep');
+                const powersOff = opts.kind === 'power' && (opts.cmd === 'shutdown' || opts.cmd === 'sleep' || opts.cmd === 'hibernate');
                 return {
                   ...d,
                   hostname: r.hostname || d.hostname,

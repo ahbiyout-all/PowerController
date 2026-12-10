@@ -76,11 +76,12 @@ The application source code and design are governed by the following standard di
 
 ## 2. Third-Party Open Source Disclosures
 
-### A. Python Background Engine
+### A. C++20 Native Host & Auxiliary Engine
+*   **Microsoft Edge WebView2 SDK**: Microsoft Edge WebView2 SDK License Terms - https://developer.microsoft.com/en-us/microsoft-edge/webview2/
 *   **Pillow (PIL)**: HPND License (Historical Permission Notice and Disclaimer) - https://python-pillow.org/
 *   **Pystray**: LGPL v3 / BSD Dual License - https://github.com/moses-palmer/pystray
 *   **PyInstaller**: GPL v2 with Bootloader Exception - https://pyinstaller.org/
-*   **Tkinter**: Python Software Foundation (PSF) License
+*   **Tkinter**: Python Software Foundation (PSF) License (Legacy Python fallback)
 
 ### B. Frontend React/TypeScript Web Stack
 *   **React**: MIT License - https://react.dev/

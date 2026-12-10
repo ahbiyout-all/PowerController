@@ -39,7 +39,7 @@ Winsock2 비동기 UDP 비콘(Port 9985/9986) 리스너 및 512슬롯 FIFO 링�
 ### [C] `FirewallNative.dll` (`native/firewall_native.cpp`)
 Windows Defender Firewall `INetFwPolicy2` / `INetFwRules` COM 직결 제어기 (per-call `ScopedComInit` RAII)
 
-* `int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar_t* version_str)`: `PowerController.exe`, `PowerNetworkScheduler.exe` 인/아웃바운드 및 TCP 9988, UDP 9985/9986, 버전 표기 규칙을 0.05초 내 일괄 등록(등록 규칙 수 반환, 실패 시 `-1`).
+* `int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar_t* version_str)`: `PowerController.exe`, `PowerNetworkScheduler.exe` 인/아웃바운드 및 TCP 9988·9989, UDP 9985·9986, 버전 표기 규칙을 0.05초 내 일괄 등록(등록 규칙 수 반환, 실패 시 `-1`).
 * `int NativeBatchRemoveSuite(const wchar_t* version_str)`: 등록된 PowerController Suite 방화벽 규칙 일괄 삭제.
 * `BOOL NativeAddApplicationRule(const wchar_t* rule_name, const wchar_t* exe_path, int direction)`: 단일 실행 파일 허용 규칙 추가 (`direction`: `1`=Inbound, `2`=Outbound).
 * `BOOL NativeAddPortRule(const wchar_t* rule_name, int protocol, const wchar_t* port_str, int direction)`: 단일 포트 허용 규칙 추가 (`protocol`: `6`=TCP, `17`=UDP).
@@ -143,7 +143,24 @@ Win32 토큰 특권(`SE_SHUTDOWN_NAME`) 획득 및 서브프로세스 없는 OS 
 
 ---
 
-## 🐍 파이썬 통합 브리지 (`native_bridge.py`)
+## ⚙️ C++20 네이티브 스위트 (`NativeHardwareSuite`) & Python 폴백 브리지 (`native_bridge.py`)
+
+C++20 상용 코어(`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)는 실행 디렉터리(`executableDirectory()`)에서 12대 DLL을 `LoadLibraryW` / `GetProcAddress`로 직접 동적 로드(`NativeHardwareSuite`)하며, 레거시 Python 보조 스크립트는 `native_bridge.py`를 통해 동일한 C ABI를 호출합니다.
+
+```cpp
+#include "pc_v3/win32_webview2_host.hpp"
+
+pc_v3::NativeHardwareSuite native_suite;
+native_suite.loadFromDirectory(pc_v3::Win32WebView2Host::executableDirectory());
+
+// 1. 로드된 순수 창작 DLL 개수 진단 (최대 12종)
+int count = native_suite.loadedCount();
+
+// 2. 디스크·레지스트리 플러시 후 서브프로세스 없는 네이티브 전원 제어 / 화면 잠금
+native_suite.preShutdownSync();
+native_suite.executeSystemShutdown(false, true, 2, L"PowerController Scheduled Shutdown");
+native_suite.lockWorkStation();
+```
 
 ```python
 import native_bridge

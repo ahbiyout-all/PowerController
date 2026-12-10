@@ -10,12 +10,13 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 
 | 포트 번호 | 프로토콜 | 용도 및 기능 | v3.0.0 기본 보안 요구사항 |
 | :--- | :--- | :--- | :--- |
-| **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 제한된 `pairing_op` 핸드셰이크, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` (사전 페어링 평문은 `isAllowedPairingOp` 4종만 허용) |
-| **TCP 9989** | TCP | 상시 양방향 실시간 세션 (타이머/규칙 푸시, 원격 타이머 제어, 대기 큐 플러시) | `EnvelopeV3` NDJSON 프레임 + `ReplayGuard` 필수 검증 + `session_auth` 검증 |
+| **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 제한된 `lan_discover` / `pair_request` 핸드셰이크, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` (사전 페어링 평문은 `isAllowedPairingOp` 4종만 허용) |
+| **TCP 9989** | TCP | 상시 양방향 실시간 세션 (타이머/규칙 푸시, 원격 타이머 제어, 대기 큐 플러시) | `EnvelopeV3` NDJSON 프레임 + `ReplayGuard` 필수 검증 + `session_auth` 검증 + 시크릿 회전 시 `disconnectAllSessions()` 즉시 종료 |
+| **TCP 9990** | TCP | 전용 P-256 ECDH + 4자리 SAS `pair_confirm` 페어링 리스너 (`PowerNetworkScheduler`) | 클라이언트 `9988` 포트 충돌 없는 전용 페어링 수신 + `isAllowedPairingOp` 스코프 제한 + `proof_hmac` 검증 |
 | **UDP 9985** | UDP | 방화벽 우회 역방향 채널 (TCP 연결 실패 시 자동 폴백) | `EnvelopeV3` 검증 + `"auto"` 다중 NIC IPv4 매칭(`isLocalTargetMatch`)으로 타 PC 오작동 차단 |
-| **UDP 9986** | UDP | 클라이언트 생존 비콘 다중 NIC 브로드캐스트 & `lan_discover` 응답 | `EnvelopeV3` HMAC 서명 및 암호화 봉투 적용 (`lan_discover` 한정 허용) |
+| **UDP 9986** | UDP | 클라이언트 생존 비콘 다중 NIC 브로드캐스트 & `lan_discover` 응답 | `EnvelopeV3` HMAC 서명 및 암호화 봉투 적용 (`lan_discover` 한정 허용, `"app_role":"client"` 식별) |
 | **UDP 9 / 7** | UDP | 하드웨어 Wake-on-LAN (102B 매직 패킷, 다중 NIC 서브넷 전파) | 활성 `PCR3` 라이선스 좌석 수(`enforceSeatQuota`) 사전 검증 및 `inet_pton` 엄격 주소 검증 |
-| **WS `/ws/fleet`** | WebSocket | Express 관제 대시보드 실시간 이벤트 허브 (RFC 6455) | `Origin`/`Host` 헤더 검증으로 Cross-Site WebSocket Hijacking(CSWSH) 차단 |
+| **WS `/ws/fleet`** | WebSocket | Express 관제 대시보드 실시간 이벤트 허브 (RFC 6455) | `Origin`/`Host` 헤더 검증으로 Cross-Site WebSocket Hijacking(CSWSH) 차단 + Ping/Pong 제어 프레임 에코 |
 
 ---
 
@@ -84,32 +85,30 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 ### 🏢 A. 사내망 / 엔터프라이즈 환경 운영 지침
 1. **사내 전용 사이트 시크릿 및 라이선스 서명 키 관리**:
    - 최초 기동 시 자동 생성되는 OS CSPRNG 시크릿(`site_secret.dat`, `.data/fleet_security_v3.json`)을 사용하거나, 전사 통일 키가 필요한 경우 환경변수 `POWERCONTROLLER_SITE_SECRET` 및 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`을 GPO/사내 보안 정책으로 배포하십시오.
-   - 필요 시 `power_master_key.txt` 또는 `POWER_TIMER_MASTER_KEY` 역시 사내 표준 키로 설정하십시오.
-2. **복합 보안 토큰 설정**:
-   - 영문 대소문자, 숫자, 특수문자를 혼합한 12자리 이상의 강력한 보안 인증 토큰(`network_auth_token`)을 설정하십시오.
-3. **네트워크 세그먼트 분리 (VLAN/VPN)**:
-   - 전원 관리 제어 패킷이 공용 Wi-Fi나 외부 인터넷 세그먼트에 노출되지 않도록 전용 관리망(Management VLAN) 또는 사설 서브넷 내에서만 포트(TCP 9988, UDP 9985/9986)를 허용하십시오.
-4. **일반 사용자 PC 원격 수신 옵션 관리**:
-   - 관리 대상이 아닌 PC 또는 민감한 연구/임원용 PC는 메인 설정 화면에서 **"원격 예약 수신 활성화"** 체크를 해제하여 인바운드 제어를 원천 차단하십시오.
+   - 동일 PC에서는 `shared_local_secret.dat`로 자동 연동되며, 원격 PC는 관리자 **[LAN 자동 탐지]** ➔ 클라이언트 **[환경 설정]** 4자리 SAS 코드 승인으로 P-256 ECDH 페어링을 수행하는 것을 권장합니다.
+2. **네트워크 세그먼트 분리 (VLAN/VPN)**:
+   - 전원 관리 제어 패킷이 공용 Wi-Fi나 외부 인터넷 세그먼트에 노출되지 않도록 전용 관리망(Management VLAN) 또는 사내 사설 서브넷(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) 내에서만 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**)를 허용하십시오.
+3. **일반 사용자 PC 원격 수신 옵션 및 페어링 해제 관리**:
+   - 관리 대상이 아닌 PC 또는 민감한 연구/임원용 PC는 `PowerController` **[환경 설정]** 탭에서 **"원격 제어 연결 승인"**을 해제하거나 **[연결 해제]**를 실행해 `site_secret`을 즉시 회전시키고 인바운드 원격 제어를 차단하십시오.
 
 ### 🏠 B. 개인 / 소규모 환경 운영 지침
 1. **공용 네트워크(카페, 공항 Wi-Fi 등) 사용 시**:
-   - Windows 방화벽 설정을 "공용 네트워크"로 유지하여 포트 9988에 대한 외부 접속을 차단하십시오.
-2. **토큰 미설정 상태 방지**:
-   - 클라이언트 설정에서 보안 토큰을 공백으로 두지 말고 개인 비밀번호를 지정해 두십시오.
+   - Windows 방화벽 설정을 "공용 네트워크"로 유지하여 포트 **TCP `9988`/`9989`/`9990`** 및 **UDP `9985`/`9986`**에 대한 비인가 외부 접속을 차단하십시오.
+2. **미승인 LAN 연결 요청 차단**:
+   - 자신이 요청하지 않은 4자리 SAS 페어링 승인 카드가 표시될 경우 즉시 **[거절]**을 선택하여 P-256 키 교환을 중단하십시오.
 
 ---
 
-## 🚨 4. 비상 복구 및 토큰 초기화 절차
+## 🚨 4. 비상 복구 및 페어링·시크릿 초기화 절차
 
-관리자가 개별 PC에 설정된 보안 인증 토큰을 분실한 경우 아래의 공인된 복구 절차를 사용합니다:
+관리자 또는 사용자가 페어링 신뢰를 회수하거나 `site_secret`을 재설정해야 하는 경우 아래 절차를 사용합니다:
 
-1. **GUI 기반 비상 복구**:
-   - `PowerNetworkScheduler.exe`의 **[🚨 토큰 분실 복구]** 메뉴를 열고 마스터 복구 키를 입력하여 원격 토큰을 강제 재설정하거나 조회.
-2. **CLI 기반 즉시 초기화 (로컬)**:
-   - 클라이언트 PC의 커맨드 라인에서 `PowerController.exe --reset-token`을 실행하여 로컬 설정 파일의 토큰을 즉시 초기화.
-3. **GUI 설정 화면 초기화**:
-   - 클라이언트 PC의 메인 화면 하단 네트워크 보안 섹션에서 **[토큰 초기화]** 버튼을 직접 클릭하여 재설정.
+1. **클라이언트 설정 화면에서 즉시 신뢰 폐기 (권장)**:
+   - `PowerController.exe`의 **[환경 설정]** 탭에서 **[연결 해제]**를 클릭하면 `disconnect_pairing` RPC가 실행되어 로컬 `site_secret.dat`을 새로운 OS CSPRNG 시크릿으로 즉시 회전(`rotateSiteSecret`)하고 `disconnectAllSessions()`로 기존 스케줄러 세션을 즉시 종료합니다.
+2. **관리자 타워 보안 서랍 및 재페어링**:
+   - `PowerNetworkScheduler.exe` 보안 설정 패널(`set_site_secret` 또는 Express `/api/fleet/security`)에서 사내 공용 시크릿을 재구성(활성 TCP `9989` 세션 즉시 끊김 후 새 키로 재인증)하거나, **[LAN 자동 탐지]** 후 TCP `9990` 4자리 SAS 승인 페어링을 다시 진행하십시오.
+3. **로컬 시크릿 파일 직접 초기화 (Windows 로컬 복구)**:
+   - 클라이언트 PC의 `%LOCALAPPDATA%\PowerController\site_secret.dat` 및 `pairing_state_v3.json`을 삭제하고 앱을 재실행하면 새 CSPRNG 시크릿이 자동 생성됩니다. *(레거시 Python 모드 fallback 운용 시 `main.py --reset-token` 지원)*
 
 ---
 
@@ -117,7 +116,7 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 
 | 점검 항목 | 권장 주기 | 확인 방법 |
 | :--- | :--- | :--- |
-| **마스터 복구 키 커스텀 여부** | 분기별 | `power_master_key.txt` 또는 환경변수 확인 |
-| **보안 토큰 설정 상태** | 월별 | 메인 화면 네트워크 설정 탭 또는 스케줄러 상태 조회 |
-| **원격 수신 옵션 적정성** | 반기별 | 불필요한 엔드포인트의 원격 수신 체크 해제 여부 |
-| **Windows 방화벽 인바운드 규칙** | 시스템 변경 시 | 사설 네트워크에만 TCP 9988 허용 여부 |
+| **CSPRNG `site_secret` 및 마스터 키 관리** | 분기별 | `%LOCALAPPDATA%\<AppName>\site_secret.dat`, `.data/fleet_security_v3.json`, `POWERCONTROLLER_SITE_SECRET` 점검 |
+| **페어링 신뢰 목록 및 SAS 상태** | 월별 | `PowerController` **[환경 설정]** 연결 상태 및 `PowerNetworkScheduler` 활성 세션 확인 |
+| **원격 수신·연결 해제 적정성** | 반기별 | 관리 제외 PC의 원격 수신 비활성화 및 퇴사/이관 PC **[연결 해제]** 시크릿 회전 여부 |
+| **Windows 방화벽 인바운드 규칙** | 시스템 변경 시 | 사내망 환경에 `TCP 9988`/`9989`/`9990`, `UDP 9985`/`9986` 허용 범위 및 프로필 적합성 확인 |

@@ -39,7 +39,7 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 1. **버전 단일 원천 (Single Source of Truth)**:
    - `package.json`의 `"version"` 필드가 앱 전체의 기준 버전이 됩니다.
-   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `src/types.ts`, `cpp/`, `main.py`, `network_scheduler.py`, `installer.py`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 한 번에 동기화합니다.
+   - 프로젝트 내 일괄 동기화 도구 `python scripts/sync_version.py`가 있어 `src/types.ts`, `cpp/`, `native/firewall_native.cpp`, `main.py`, `network_scheduler.py`, `installer.py`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `Register_Firewall_Rules.bat`, `scripts/build_all_platforms.bat`, `.github/workflows/release.yml`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 한 번에 동기화합니다.
 2. **원클릭 스크립트 실행 시 자동 처리 내역**:
    - `push_to_github.ps1`(Windows PowerShell), `push_to_github.sh`(macOS/Linux), `github_sync.py`(Python 크로스플랫폼)가 실행될 때 최신 버전을 자동으로 읽어와 커밋 메시지와 콘솔 타이틀에 반영합니다 (`Release vX.Y.Z`).
    - 로컬 Git 태그를 검사하여 `vX.Y.Z` 태그를 생성 및 갱신합니다.
@@ -66,8 +66,8 @@ GitHub Releases에는 사용자가 용도에 따라 안전하게 선택 설치�
 
 | 파일명 | 종류 | 내용 및 특징 |
 | :--- | :--- | :--- |
-| **`PowerController_Setup_v3.0.0.exe`** | **일반 사용자용 설치 프로그램** | C++20 Win32+WebView2 공식 설치 마법사 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)<br>• 베이지 기본 860×630 간편 유틸리티 UI (네트워크/관리 요소 분리)<br>• 제어판 등록, 방화벽 예외 자동 등록, 무인 설치(`/VERYSILENT`, `/CLEAN=1`) |
-| **`PowerNetworkScheduler_Setup_v3.0.0.exe`** | **관리자용 50대 관제 설치 프로그램** | C++20 Win32+WebView2 50대 네트워크 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`)<br>• 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할<br>• 실제 TCP 9988/UDP 9985·9986/WOL 통신, `PCR3` 라이선스 및 CSPRNG 시크릿 |
+| **`PowerController_Setup_v3.0.0.exe`** | **일반 사용자용 설치 프로그램** | C++20 Win32+WebView2 공식 설치 마법사 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)<br>• 베이지 기본 860×630 간편 유틸리티 UI (설정 탭 내 연결 승인/해제만 간소 표시)<br>• 제어판 등록, 방화벽 예외 자동 등록(TCP 9988/9989, UDP 9985/9986), 무인 설치(`/VERYSILENT`, `/CLEAN=1`) |
+| **`PowerNetworkScheduler_Setup_v3.0.0.exe`** | **관리자용 50대 관제 설치 프로그램** | C++20 Win32+WebView2 50대 네트워크 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`)<br>• 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할<br>• LAN 자동 탐지(P-256 ECDH+SAS), TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화, `PCR3` 라이선스 |
 
 * 불필요한 임시 압축 파일이나 비공식 패키지를 제거하고 오직 신뢰할 수 있는 **정식 인스톨러(.exe) 1개만 깔끔하게 제공**합니다.
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저 접속을 통해 모바일 반응형 원격 리모컨(PWA)으로 실시간 PC 전원 제어가 가능합니다.

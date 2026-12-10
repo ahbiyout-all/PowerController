@@ -43,14 +43,6 @@ const favThemeConfigs = {
   }
 };
 
-const get_default_favorites = (lang: 'ko' | 'en'): FavoritePreset[] => [
-  { id: 'fav-1', label: lang === 'ko' ? '영화 종료 예약 (2시간)' : 'Movie Shutdown Timer (2h)', mode: 'shutdown', durationSeconds: 7200 },
-  { id: 'fav-2', label: lang === 'ko' ? '점심시간 고속 재기동' : 'Lunch Break Quick Restart', mode: 'restart', durationSeconds: 3600 },
-  { id: 'fav-3', label: lang === 'ko' ? '야간 즉시 절전 타이머 (30분)' : 'Night Sleep Bedtime (30m)', mode: 'sleep', durationSeconds: 1800 },
-  { id: 'fav-4', label: lang === 'ko' ? '회의 미팅 화면 끄기 (15분)' : 'Meeting Mode Screen Off (15m)', mode: 'screenoff', durationSeconds: 900 },
-  { id: 'fav-5', label: lang === 'ko' ? '작업 휴식 계정 로그아웃' : 'Log out for break (2m)', mode: 'logout', durationSeconds: 120 }
-];
-
 const get_mode_meta = (lang: 'ko' | 'en'): Record<PowerMode, { label: string; bg: string; border: string; text: string; icon: any; glow: string }> => ({
   shutdown: { label: lang === 'en' ? 'Shutdown' : '종료', bg: 'bg-rose-500/10 dark:bg-rose-950/20', border: 'border-rose-500/30 dark:border-rose-500/20', text: 'text-rose-500', icon: Power, glow: 'group-hover:border-rose-400' },
   restart: { label: lang === 'en' ? 'Restart' : '재시작', bg: 'bg-blue-500/10 dark:bg-blue-950/20', border: 'border-blue-500/30 dark:border-blue-500/20', text: 'text-blue-500', icon: RotateCw, glow: 'group-hover:border-blue-400' },
@@ -74,26 +66,29 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
 
   const mode_meta = get_mode_meta(lang);
 
-  // Load from local storage
+  // Load persisted favorites only
   useEffect(() => {
     try {
       const stored = localStorage.getItem('system_power_favorites');
       if (stored) {
-        setFavorites(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        setFavorites(Array.isArray(parsed) ? parsed : []);
       } else {
-        const defaults = get_default_favorites(lang);
-        setFavorites(defaults);
-        localStorage.setItem('system_power_favorites', JSON.stringify(defaults));
+        setFavorites([]);
       }
-    } catch (e) {
-      setFavorites(get_default_favorites(lang));
+    } catch {
+      setFavorites([]);
     }
-  }, [lang]);
+  }, []);
 
   // Save to local storage helper
   const saveFavorites = (updatedList: FavoritePreset[]) => {
     setFavorites(updatedList);
-    localStorage.setItem('system_power_favorites', JSON.stringify(updatedList));
+    try {
+      localStorage.setItem('system_power_favorites', JSON.stringify(updatedList));
+    } catch {
+      // Ignore storage quota errors
+    }
   };
 
   const resetFavForm = () => {

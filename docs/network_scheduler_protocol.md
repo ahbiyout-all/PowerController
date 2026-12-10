@@ -6,7 +6,7 @@
 
 > **v3.0.0 Commercial Breaking Change Notice**:
 > - **`proto_ver: "3.0"` 필수 강제**: 구버전 `v2.9.x` 평문/레거시 서명 패킷은 `ReplayGuard`에서 즉시 거부(`UnsupportedProtocolVersion`)됩니다.
-> - **Mandatory HMAC-SHA256 + Authenticated Seal**: 모든 TCP `9988`, UDP `9986`, UDP `9985` 페이로드는 `[16B Salt][32B HMAC][Keystream Ciphertext]`(Base64)로 봉인되며 `CanonicalSigningString`에 대한 64자리 HMAC-SHA256 서명이 필수입니다.
+> - **Mandatory HMAC-SHA256 + Authenticated Seal**: 모든 TCP `9988`, TCP `9989`, UDP `9986`, UDP `9985` 페이로드는 `[16B Salt][32B HMAC][Keystream Ciphertext]`(Base64)로 봉인되며 `CanonicalSigningString`에 대한 64자리 HMAC-SHA256 서명이 필수입니다.
 > - **Anti-Replay Guard**: `±60s` UTC 타임스탬프 윈도우 검증 및 `120s` TTL / `8192`-슬롯 `msg_id` 논스 캐시로 중복 재전송을 100% 차단합니다.
 > - **HWID Seat Quota**: 스케줄러 병렬 배치 디스패처 및 순차 WOL은 활성 `PCR3` 라이선스(`TRIAL` 5대, `PRO` 50대, `ENTERPRISE` 무제한) 대수를 초과하는 전송을 사전 차단합니다.
 
@@ -16,8 +16,8 @@
 
 | 컴포넌트 | 역할 (Role) | 바인딩/송신 포트 | 설명 |
 | :--- | :--- | :--- | :--- |
-| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**TCP `9989`** (Outbound Persistent Session)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon, Multi-NIC) | 동일 PC(`shared_local_secret.dat`) 자동 연동 또는 P-256 ECDH+SAS 승인 페어링 후 TCP `9989` 상시 양방향 세션을 유지하며, `EnvelopeV3` 검증 후 12대 네이티브 DLL 실행·원격 타이머/규칙 실시간 동기화 수행 |
-| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s & Pairing Listener)<br>**TCP `9989`** (Inbound `0.0.0.0` Persistent Session Hub)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Multi-NIC Staggered WOL) | 24스레드 병렬 디스패처(`dispatchBatchV3`), `PCR3` 좌석 쿼터, LAN 자동 탐지(`lan_discover`) 및 P-256 ECDH 페어링 허브, 오프라인 대기 명령 큐(`pending_queue_v3.json`) 자동 전달, 실시간 규칙 조회/동기화 및 원격 타이머 제어 |
+| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**TCP `9989`** (Outbound Persistent Session)<br>**TCP `9990`** (Outbound Pairing Confirmation)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon, Multi-NIC) | 동일 PC(`shared_local_secret.dat`) 자동 연동 또는 P-256 ECDH+SAS 승인 페어링 후 TCP `9989` 상시 양방향 세션을 유지하며, `EnvelopeV3` 검증 후 12대 네이티브 DLL 실행·원격 타이머/규칙 실시간 동기화 수행 |
+| **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s)<br>**TCP `9989`** (Inbound `0.0.0.0` Persistent Session Hub)<br>**TCP `9990`** (Inbound `0.0.0.0` ECDH Pairing Listener)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Multi-NIC Staggered WOL) | 24스레드 병렬 디스패처(`dispatchBatchV3`), `PCR3` 좌석 쿼터, LAN 자동 탐지(`lan_discover`) 및 전용 TCP `9990` P-256 ECDH 페어링 허브, 25s stale 호스트 리퍼, 오프라인 대기 명령 큐(`pending_queue_v3.json`) 자동 전달, 실시간 규칙 조회/동기화 및 원격 타이머 제어 |
 | **WebView2 Hybrid & Express Bridge** (`cppWebViewBridge.ts` · `Win32WebView2Host` · `server.ts`) | UI ↔ C++20 / Node API & WebSocket 브리지 | `window.chrome.webview.postMessage` + `postEventToWebView` / `/api/fleet/*` · `/ws/fleet` | React UI와 네이티브/서버 엔진 간 실시간 푸시(`subscribeCppHostEvents` · RFC 6455 `/ws/fleet`), 라이선스·페어링·대기 큐·원격 규칙/타이머 동기화 수행 |
 
 ### 1.1 통신 채널 우선순위 및 시퀀스 다이어그램
@@ -27,9 +27,9 @@
        |                                                    |
        | ==== Auto-Link / Pairing Phase ==================  |
        |   (Same PC) %LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat 자동 공유
-       |   (Remote)  UDP 9986 / TCP 9988 pairing_op=lan_discover ---> 에이전트 응답
+       |   (Remote)  UDP 9986 / TCP 9988 pairing_op=lan_discover ---> 에이전트 응답 (lan_discover_ack)
        |   ---- pairing_op=pair_request (P-256 pubkey, SAS) ---------> 사용자 설정창 승인/거절
-       |   <--- pairing_op=pair_confirm (client_pubkey, proof_hmac) -- ECDH 래핑키로 site_secret 복호화
+       |   <--- pairing_op=pair_confirm (TCP 9990) ------------------- ECDH 래핑키로 site_secret 복호화
        |                                                    |
        | ==== Primary Real-Time Path: TCP 9989 Session ===  |
        | <--- Persistent TCP 9989 Connect & session_auth -- |  1) 페어링 완료/기동 시 상시 세션 체결
@@ -92,10 +92,10 @@
 * **원격 LAN 자동 탐지 및 P-256 ECDH + 4자리 SAS 페어링 (`pairing_op`)**:
   * `NetV3Transport`는 페어링 미완료 상태의 평문 요청 중 **오직 화이트리스트 `pairing_op`**(`lan_discover`, `pair_request`, `pair_confirm`, `pair_status`)만 허용하며, `cipher_payload`나 일반 제어 필드(`cmd`)가 포함된 비봉인 패킷은 즉시 차단합니다.
   * **절차**:
-    1. 스케줄러가 UDP `9986`/TCP `9988`로 `pairing_op="lan_discover"` 탐색 → 실행 중인 `PowerController` 응답(`hwid`, `hostname`, `mac`, `paired`, `same_pc_linked`).
-    2. 스케줄러가 임시 NIST P-256 공개키(`pubkey_hex`)와 `pair_request` 전송 → 클라이언트도 임시 P-256 키쌍 생성 및 `client_pubkey_hex` 응답. 양측은 동일 결정론적 **4자리 SAS 확인 코드**(`computePairingSasCode`)를 도출.
-    3. 일반 사용자가 `PowerController` 설정 탭의 연결 승인 카드에서 4자리 SAS를 대조 후 **[승인]** 클릭(`approve_pairing`) → ECDH 공유 비밀키(`computeEcdhP256SharedSecretHex`, 곡선 유효성·무한원점 검증 포함)로부터 파생된 래핑 키(`derivePairingWrapKey`)로 암호화된 `site_secret`과 `proof_hmac`을 수신·저장 후 `pair_confirm` 완료.
-    4. **[연결 해제]**(`disconnect_pairing`) 호출 시 클라이언트는 로컬 `site_secret`을 새 CSPRNG 값으로 즉시 회전(`rotateSiteSecret`)시켜 기존 스케줄러 신뢰를 폐기합니다.
+    1. 스케줄러가 UDP `9986`/TCP `9988`로 `pairing_op="lan_discover"` 탐색 → 실행 중인 `PowerController`가 `"app_role":"client"` 포함한 `lan_discover_ack` 응답(`hwid`, `hostname`, `mac`, `paired`, `same_pc_linked`).
+    2. 스케줄러가 임시 NIST P-256 공개키(`pubkey_hex`)와 `pair_request` 전송(전용 TCP **`9990`** 페어링 리스너 포트 안내 포함) → 클라이언트도 임시 P-256 키쌍 생성 및 `client_pubkey_hex` 응답. 양측은 동일 결정론적 **4자리 SAS 확인 코드**(`computePairingSasCode`)를 도출.
+    3. 일반 사용자가 `PowerController` 설정 탭의 연결 승인 카드에서 4자리 SAS를 대조 후 **[승인]** 클릭(`approve_pairing`) → TCP `9990` `pairing_op="pair_confirm"`으로 ECDH 공유 비밀키(`computeEcdhP256SharedSecretHex`, 곡선 유효성·무한원점 검증 포함)로부터 파생된 래핑 키(`derivePairingWrapKey`)로 암호화된 `site_secret`과 `proof_hmac`을 수신·저장.
+    4. **[연결 해제]**(`disconnect_pairing`) 또는 관리자 시크릿 변경(`set_site_secret`) 시 로컬 `site_secret`을 새 CSPRNG 값으로 즉시 회전(`rotateSiteSecret`)하고 `disconnectAllSessions()`로 모든 활성 TCP `9989` 세션을 즉시 종료합니다.
 
 ---
 
@@ -187,7 +187,7 @@
   "remaining_seconds": 0,
   "active_mode": "shutdown",
   "rules_count": 2,
-  "native_dlls": 4,
+  "native_dlls": 12,
   "blocked_replays": 0,
   "blocked_hmacs": 0
 }

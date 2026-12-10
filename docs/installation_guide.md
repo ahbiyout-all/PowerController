@@ -17,7 +17,7 @@ PowerController v3.0.0 배포 시스템은 C++20 네이티브 컴파일(`build_c
 3. **표준 6단계 설치 흐름 & 기존 앱 감지 분기**:
    - `기존 실행 중인 앱 강제 종료` → `기존 설치 감지 시 삭제(클린 설치)/덮어쓰기 질의` → `라이선스 선언(KO/EN)` → `설치 및 프로그램 추가/제거 등록` → `완료 화면 바탕화면 바로가기 체크` → `앱 실행` 순으로 진행 (`unins000.exe`, `UninstallDisplayName`, `Uninstallable=yes` 정식 등록).
 4. **Windows Defender Firewall 사전 무음 등록 (`ssPostInstall`)**:
-   - **메인(`PowerController.exe`) 및 커맨더(`PowerNetworkScheduler.exe`)**와 v3.0 전용 포트(TCP `9988`, UDP `9985`, UDP `9986`)를 사전에 조용히(`SW_HIDE`) 자동 등록하여 첫 실행 시 보안 경고를 방지합니다.
+   - **메인(`PowerController.exe`) 및 커맨더(`PowerNetworkScheduler.exe`)**와 v3.0 전용 포트(TCP `9988`, TCP `9989` 상시 세션 허브, TCP `9990` P-256 페어링 허브, UDP `9985`, UDP `9986` LAN 비콘)를 사전에 조용히(`SW_HIDE`) 자동 등록하여 첫 실행 시 보안 경고를 방지합니다.
 
 ---
 
@@ -54,7 +54,7 @@ python scripts/build_packages.py
   * `AppId`: 고유 GUID (`{5A8C9B23-7F12-4D39-8C92-E6B3C0F59871}`) 부여로 중복/충돌 방지.
   * `DefaultDirName={autopf}\PowerController`: 64비트 Windows `C:\Program Files\PowerController` 자동 설치.
   * `Compression=lzma2/ultra64` 및 `SolidCompression=yes`: 최상급 압축 효율.
-  * `AppMutex=PowerController_SingleInstance_Mutex`: 설치/업그레이드 중 인스턴스 충돌 방지.
+  * `CloseApplications=force` + `CloseApplicationsFilter=*.exe` + `KillAllPowerProcesses()`: `AppMutex` 블로킹 대신 설치 시작 전 기존 앱 프로세스를 즉시 종료하고 `.old_XXXX` 파일 락 우회로 무인 업그레이드를 보장합니다. (`#define MyAppMutex`: `Global\PowerControllerSingleInstanceMutex_f8908445,PowerController_SingleInstance_Mutex`, `PowerNetworkScheduler.iss`는 `Global\PowerNetworkSchedulerV3Mutex` 별도 사용)
 * **`[Languages]` 섹션**: 한국어(`Korean.isl`) 및 영어(`Default.isl`) 내장.
 * **`[Tasks]` 섹션**: `desktopicon`(바탕화면 바로가기), `startupicon`(Windows 시작 시 자동 실행).
 * **`[Run]` 섹션**: `Flags: nowait postinstall skipifsilent`: 설치 완료 화면에서 바로 실행 옵션 제공.
@@ -190,8 +190,10 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 2. **2종 프로그램 및 전용 포트 일괄 등록**:
    * `PowerController.exe`: Inbound & Outbound 규칙 (`profile=any`)
    * `PowerNetworkScheduler.exe`: Inbound & Outbound 규칙 (`profile=any`)
-   * `TCP 9988`: 원격 스케줄 제어 수신 포트
-   * `UDP 9985`: 로컬 LAN 자동 탐색 브로드캐스트 포트
+   * `TCP 9988`: 원격 스케줄 제어 및 페어링 수신 포트
+   * `TCP 9989`: 상시 양방향 실시간 세션 허브 포트 (타이머/규칙 실시간 동기화 · 대기 큐 전달)
+   * `UDP 9985`: 방화벽 우회 역방향 채널 포트
+   * `UDP 9986`: 로컬 LAN 자동 탐색 및 생존 비콘 브로드캐스트 포트
 3. **사용 방법**:
    * 프로그램 폴더에 위치한 `Register_Firewall_Rules.bat` 파일을 마우스 우클릭 후 **[관리자 권한으로 실행]**을 선택합니다.
    * 1~2초 이내에 모든 규칙이 자동으로 등록되며, 이후 메인 및 커맨더 앱을 실행할 때 "공용 네트워크 액세스 허용" 보안 팝업이 일절 발생하지 않습니다.

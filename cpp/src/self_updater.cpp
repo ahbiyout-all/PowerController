@@ -576,7 +576,11 @@ bool SelfUpdater::promptWin32UserConfirmation(
 #ifdef _WIN32
     std::string preview = trimAscii(release_notes);
     if (preview.size() > 360) {
-        preview = preview.substr(0, 357) + "...";
+        size_t cut = 357;
+        while (cut > 0 && (static_cast<unsigned char>(preview[cut]) & 0xC0) == 0x80) {
+            --cut;
+        }
+        preview = preview.substr(0, cut) + "...";
     }
     const bool is_sched = toLowerAscii(installer_filename).find("powernetworkscheduler") != std::string::npos;
     const std::string app_label = is_sched ? "PowerNetworkScheduler" : "PowerController";

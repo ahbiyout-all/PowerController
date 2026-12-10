@@ -22,7 +22,7 @@
 
 ### 🔴 원인 3: Windows 보안 '공용 네트워크에서 이 앱에 액세스하도록 허용하시겠습니까?' 팝업 및 [허용] 버튼 비활성화 (v2.8.1 해결)
 * **상황**:
-  * 원격 예약 제어 기능(포트 9988 TCP 수신 리스너)이 구동될 때, Windows Defender 방화벽이 외부 소켓 바인딩을 감지하고 보안 팝업을 호출합니다.
+  * 원격 예약 제어 및 상시 세션/페어링 기능(포트 TCP `9988`/`9989`/`9990`, UDP `9985`/`9986` 수신 리스너)이 구동될 때, Windows Defender 방화벽이 외부 소켓 바인딩을 감지하고 보안 팝업을 호출합니다.
   * 특히 **회사/학교/도메인 관리 환경(Active Directory, GPO, Intune)**이나 공용 Wi-Fi로 설정된 PC의 경우, **"⚠️ 이 설정은 조직에서 관리합니다"**라는 경고와 함께 하단의 **[허용] 버튼이 회색으로 비활성화**되어 일반 사용자가 팝업을 통과하거나 닫을 수 없는 현상이 발생합니다.
 * **증상**:
   * 프로그램 실행 시마다 방화벽 경고 팝업이 뜨고 [허용]을 누를 수 없어 [취소]를 누르면 원격 기능이 차단됨.
@@ -44,11 +44,11 @@
 PowerController v3.0.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
 
 1. **사용자 데이터 & WebView2 캐시 격리 (`writableDataPath`)**:
-   * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
+   * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장하며, 동일 PC 자동 연동 시 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 공유합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
 2. **시작 프로그램 CWD 독립 탐색 (`executableDirectory`)**:
    * Windows 시작 프로그램이나 바로가기로 실행되어 작업 디렉터리(CWD)가 `C:\Windows\System32` 등으로 바뀌어도 `GetModuleFileNameW` 기반 실행 파일 폴더에서 `dist\index.html` 및 12대 순수 창작 DLL을 정확히 로드합니다.
 3. **WebView2 미설치 환경 자동 폴백 (`WM_WEBVIEW2_FALLBACK`)**:
-   * Microsoft Edge WebView2 런타임이 없는 PC에서도 백그라운드 TCP 9988 / UDP 9985·9986 엔진이 정상 기동되며 Win32 상태 안내 창으로 대체 표출됩니다.
+   * Microsoft Edge WebView2 런타임이 없는 PC에서도 백그라운드 TCP `9988`/`9989`/`9990` · UDP `9985`/`9986` 엔진이 정상 기동되며 Win32 상태 안내 창으로 대체 표출됩니다.
 
 ---
 
@@ -91,8 +91,9 @@ python scripts/build_packages.py
 빌드 완료 후 `PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
 
 - [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.0.0` / `proto_ver: "3.0"`으로 표시되는지 확인.
-- [ ] **헤더 로고 자산 및 베이지 초기 UI (`PowerController.exe`)**: 상단 로고(`PowerController.png`)가 깨짐 없이 로드되고(`naturalWidth === 0` 시 `<Power />` 폴백), 최초 시작 시 `beige` 테마·`860×630` 표준 4탭 유틸리티 화면(네트워크/관리 요소 분리, 이모지 미노출)으로 표시되는지 확인.
-- [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 하위에 `WebView2Cache`, `.lic`, `site_secret.dat`가 생성되고 재실행 후 유지되는지 확인.
+- [ ] **헤더 로고 자산 및 베이지 초기 UI (`PowerController.exe`)**: 상단 인라인 `<PowerControllerLogo />`가 선명히 렌더링되고, 최초 시작 시 `beige` 테마·`860×630` 표준 4탭 유틸리티 화면(이모지 미노출, 설정 탭 내 간단한 연결 승인/해제만 표시)으로 동작하는지 확인.
+- [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 하위에 `WebView2Cache`, `.lic`, `site_secret.dat`, `pending_queue_v3.json`이 생성되고 재실행 후 유지되는지 확인.
+- [ ] **동일 PC 자동 연동 · LAN SAS 페어링 · TCP `9989` 상시 세션 (`PowerNetworkScheduler.exe`)**: 동일 PC 자동 연동(`same_pc_linked`) 및 원격 **[LAN 자동 탐지]** → 4자리 SAS 승인 페어링 → 오프라인 대기 큐 자동 전달 · 클라이언트 규칙 조회/동기화 · 타이머 일시정지/재개/취소가 동작하는지 확인.
 - [ ] **50대 네트워크 관제 2단 분할 및 실통신 (`PowerNetworkScheduler.exe`)**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널에서 실제 호스트 폴링·배치·WOL(`isAllowedLanIpv4` 검증 포함) 및 ReplayGuard 차단 테스트가 동작하는지 확인.
 - [ ] **브라우저/OS 언어 자동 감지 및 4대 테마 고대비**: `beige`/`white`/`gray`/`dark` 4종 테마 전환과 `KO`/`EN` 전환 시 텍스트 가독성과 대비가 유지되는지 확인.
 - [ ] **미니 위젯 5종 테마 및 설정 저장 지속성**: `네온 링`, `사이버 HUD`, `초슬림 바`, `레트로 LED`, `클린 카드` 설정이 `%LOCALAPPDATA%\PowerController\` 및 로컬 스토리지에 유지되는지 확인.

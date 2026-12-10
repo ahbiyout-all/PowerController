@@ -136,7 +136,11 @@ def sync_versions():
     )
     update_file(
         "scripts/build_all_platforms.bat",
-        lambda s: re.sub(r'set "APP_VER=[^"]+"', f'set "APP_VER={version}"', s),
+        lambda s: re.sub(r'set "APP_VER=[^"]+"', f'set "APP_VER={version}"', s, count=1),
+    )
+    update_file(
+        "native/firewall_native.cpp",
+        lambda s: re.sub(r'wcscpy\(ver, L"[^"]+"\);', f'wcscpy(ver, L"{version}");', s),
     )
     update_file(
         "push_to_github.sh",

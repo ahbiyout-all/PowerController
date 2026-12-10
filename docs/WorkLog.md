@@ -29,6 +29,32 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-10] - 7차 전수 자아성찰(Deep Audit) · TCP `9990` 페어링 분리 · 세션 무효화 · 실데이터 · WebSocket 제어 완성
+
+1. **C++20 코어, 방화벽 및 설치 스크립트 수정 (`cpp/`, `native/firewall_native.cpp`, `PowerNetworkScheduler.iss`, `Register_Firewall_Rules.bat`, `scriptGenerators.ts`)**:
+   - `PowerNetworkScheduler.exe` 페어링 리스너를 전용 `TCP 9990`으로 분리하고 `PowerController.exe`(`TCP 9988`, `"app_role":"client"`)와 동일 PC 동시 구동·페어링 검증(`cpp_v3_test` `testDeepAuditRegressions` 전수 통과).
+   - `NetV3Transport::disconnectAllSessions()` 신설 및 `set_site_secret` 시 활성 세션 즉시 차단, `CryptoV3` 깊이 인식 JSON 탐색, `SelfUpdater` UTF-8 경계 절단, `network_scheduler_main.cpp` `migrateHostByHwidLocked` 및 25초 무응답 stale 호스트 리퍼(`stale_reaper_thread`) 적용.
+2. **Express API & WebSocket 제어 프레임 완성 (`server.ts`)**:
+   - `DEFAULT_PAIRING_PORT = 9990` 분리, `updateRuntimeSiteSecret` 활성 세션 종료, 5초 주기 25초 stale 호스트 리퍼, `/api/fleet/discover` UDP `lan_discover_ack` 수신 및 `app_role` 구분, 오프라인 대기 큐 상태(`status: 'offline'`) 정정, `/api/fleet/host`·`import`·`rules/sync` 규칙 캐시 정리 및 `/ws/fleet` RFC 6455 Ping/Pong·Close 에코 완비.
+3. **프론트엔드 실데이터 정합성 및 문서 동기화 (`src/`, `docs/*`, `README.md`)**:
+   - `AdvancedScheduler.tsx` & `FavoritesManager.tsx` 가짜 기본 항목 자동 생성 제거 및 일회성(`once`) 날짜 매칭·불변 상태 갱신 적용, `DesktopAppView.tsx` `currentLangRef`/`currentSoundThemeRef` 동기화, `hibernate` 오프라인 상태 처리 및 전체 기술 문서·릴리스 SSOT `v3.0.0` 갱신 완료.
+
+---
+
+### 📅 [2026-12-10] - 6차 전수 자아성찰(Deep Audit) · 런타임/세션/동기화 결함 수정 & 문서/버전 SSOT 일괄 현행화
+
+1. **C++20 네이티브 코어 감사 및 수정 (`cpp/apps/network_scheduler_main.cpp`, `cpp/apps/power_controller_main.cpp`)**:
+   - `flushPendingQueueForHost` 및 `startUdpBeaconListener`가 IP뿐 아니라 `target_hwid`까지 교차 매칭하여 DHCP IP 변동 PC에도 대기 명령을 정확히 플러시하고 호스트 상태를 갱신하도록 보강.
+   - `sync_device_rules`에서 `days_csv`·`force_close` 누락 및 `replace("[]")`/`delete` 캐시·`rules_count` 불일치를 해소하고, `power_controller_main.cpp` `buildPairingStateJson`의 `"active": true` 명시 및 `--headless` 실행 시 `scheduler_thread` 실시간 타이머 카운트다운·완료 액션 집행 로직 구현.
+2. **Express API & 프론트엔드 브리지 정합화 (`server.ts`, `src/components/DesktopAppView.tsx`)**:
+   - `flushPendingQueueForHost`, UDP 비콘, `/api/fleet/poll`에 `hwid` 기반 대기 큐 매칭을 적용하고 `/api/fleet/rules/sync`에 `days_csv`/`force_close` 전달을 추가.
+   - `/api/fleet/security`가 `samePcLinked`·`samePcAnchorActive`를 모두 반환하고 `DesktopAppView.tsx`가 일관되게 수화하도록 교정하며, `/api/fleet/scan`·`/api/fleet/poll` 응답에 `timerPaused`/`paired`/`samePcLinked`/`sessionConnected` 반영.
+3. **SSOT 버전 동기화 & 전체 문서 현행화 (`native/firewall_native.cpp`, `scripts/*`, `.github/workflows/release.yml`, `docs/*`, `README.md`)**:
+   - `FirewallNative` fallback 버전 `L"3.0.0"` 반영, `scripts/build_all_platforms.bat` 루프 변수(`%%i`) 보존, `scripts/sync_version.py` `count=1` 가드 및 `release.yml` TCP `9989`·P-256 SAS·오프라인 큐 릴리스 노트 반영.
+   - `/README.md`, `/walkthrough.md`, `/docs/` 전체 20개 기술 문서에서 구버전 `v2.x`/레거시 Tkinter 위주 설명을 `v3.0.0 Commercial` C++20 + WebView2 + TCP `9989` 아키텍처로 전면 현행화.
+
+---
+
 ### 📅 [2026-12-09] - 6차 고도화 · 동일 PC 자동 연동, P-256 ECDH+SAS LAN 페어링, TCP `9989` 상시 세션, 대기 큐 & 실시간 동기화
 
 1. **동일 PC 자동 연동 & LAN 자동 탐지 + P-256 ECDH/4자리 SAS 승인 페어링 (`crypto_v3`, `net_v3_transport`, `win32_webview2_host`, `server.ts`)**:

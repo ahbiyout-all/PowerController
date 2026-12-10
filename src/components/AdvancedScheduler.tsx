@@ -63,43 +63,6 @@ const schedulerThemeConfigs = {
   }
 };
 
-const get_default_schedules = (lang: 'ko' | 'en'): PowerSchedule[] => [
-  {
-    id: 'rule-1',
-    label: lang === 'en' ? 'Night standby power cutoff (Daily)' : '야간 대기 전력 차단 (매일)',
-    type: 'daily',
-    mode: 'sleep',
-    time: '23:30',
-    forceCloseApps: true,
-    warningNotification: true,
-    isActive: true,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'rule-2',
-    label: lang === 'en' ? 'Sunday regular server clean assessment' : '서버 클린 일요 조기 정기 점검',
-    type: 'weekly',
-    mode: 'restart',
-    time: '04:00',
-    days: [0], // Sunday
-    forceCloseApps: true,
-    warningNotification: true,
-    isActive: false,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'rule-3',
-    label: lang === 'en' ? 'Screen off when idle interval loop' : '자리 비움 화면 끄기 순환 대기',
-    type: 'interval',
-    mode: 'screenoff',
-    intervalMinutes: 45,
-    forceCloseApps: false,
-    warningNotification: false,
-    isActive: true,
-    createdAt: new Date().toISOString()
-  }
-];
-
 export const POPULAR_SCHEDULE_TITLES = [
   { ko: '심야 PC 자동 종료', en: 'Midnight Auto Shutdown' },
   { ko: '퇴근 시간 전원 끄기', en: 'End of Work Shutdown' },
@@ -136,25 +99,28 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
   const schedulerTimerRef = useRef<NodeJS.Timeout | null>(null);
   const formContainerRef = useRef<HTMLFormElement | null>(null);
 
-  // Load schedules
+  // Load persisted schedules only (no synthetic defaults)
   useEffect(() => {
     try {
       const stored = localStorage.getItem('system_power_scheduler_rules_v2');
       if (stored) {
-        setRules(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        setRules(Array.isArray(parsed) ? parsed : []);
       } else {
-        const defaults = get_default_schedules(lang);
-        setRules(defaults);
-        localStorage.setItem('system_power_scheduler_rules_v2', JSON.stringify(defaults));
+        setRules([]);
       }
-    } catch (e) {
-      setRules(get_default_schedules(lang));
+    } catch {
+      setRules([]);
     }
-  }, [lang]);
+  }, []);
 
   const saveRules = (updatedRules: PowerSchedule[]) => {
     setRules(updatedRules);
-    localStorage.setItem('system_power_scheduler_rules_v2', JSON.stringify(updatedRules));
+    try {
+      localStorage.setItem('system_power_scheduler_rules_v2', JSON.stringify(updatedRules));
+    } catch {
+      // Ignore storage quota errors
+    }
   };
 
   // Keep ticks accurate
@@ -178,25 +144,24 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     const curM = currentDate.getMinutes();
     const curS = currentDate.getSeconds();
     const curDay = currentDate.getDay(); // 0 = Sun ... 6 = Sat
+    const todayIso = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
 
     // Trigger only when seconds is 0 to avoid multi-execution
     if (curS !== 0) return;
 
-    let updatedList = [...rules];
     let listChanged = false;
 
-    rules.forEach((rule) => {
-      if (!rule.isActive) return;
+    const updatedList = rules.map((rule) => {
+      if (!rule.isActive) return rule;
 
       let shouldTrigger = false;
       const targetTimeStr = rule.time || '';
       const [tgtH, tgtM] = targetTimeStr.split(':').map(Number);
 
       if (rule.type === 'once') {
-        if (curH === tgtH && curM === tgtM) {
+        const matchesDate = !rule.date || rule.date === todayIso;
+        if (matchesDate && curH === tgtH && curM === tgtM) {
           shouldTrigger = true;
-          rule.isActive = false;
-          listChanged = true;
         }
       } else if (rule.type === 'daily') {
         if (curH === tgtH && curM === tgtM) {
@@ -219,16 +184,22 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
       }
 
       if (shouldTrigger) {
-        rule.lastExecuted = currentDate.toLocaleString(lang === 'en' ? 'en-US' : 'ko-KR');
         listChanged = true;
         if (lang === 'en') {
           addLog(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${getPowerModeLabel(rule.mode)}] action.`);
         } else {
           addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${getPowerModeLabel(rule.mode)}] 동작을 실행합니다.`);
         }
-        
+
         onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
+        return {
+          ...rule,
+          isActive: rule.type === 'once' ? false : rule.isActive,
+          lastExecuted: currentDate.toLocaleString(lang === 'en' ? 'en-US' : 'ko-KR'),
+        };
       }
+
+      return rule;
     });
 
     if (listChanged) {

@@ -755,10 +755,12 @@ Name: "{autodesktop}\\{#MyAppName}"; Filename: "{app}\\{#MyAppExeName}"; IconFil
 Name: "{autostartup}\\{#MyAppName}"; Filename: "{app}\\{#MyAppExeName}"; Parameters: "--startup --tray"; Tasks: startupicon
 
 [Run]
-; ${isEn ? 'Silently pre-register Windows Defender Firewall rules for TCP 9988 & UDP 9985/9986' : '설치 중 Windows 방화벽 팝업 차단을 위해 TCP 9988 및 UDP 9985/9986 규칙을 무음 사전 등록'}
+; ${isEn ? 'Silently pre-register Windows Defender Firewall rules for TCP 9988/9989/9990 & UDP 9985/9986' : '설치 중 Windows 방화벽 팝업 차단을 위해 TCP 9988/9989/9990 및 UDP 9985/9986 규칙을 무음 사전 등록'}
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} (Inbound)"" dir=in action=allow program=""{app}\\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} (Outbound)"" dir=out action=allow program=""{app}\\{#MyAppExeName}"" enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} TCP 9988"" dir=in action=allow protocol=TCP localport=9988 enable=yes profile=any"; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} TCP 9989"" dir=in action=allow protocol=TCP localport=9989 enable=yes profile=any"; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} TCP 9990"" dir=in action=allow protocol=TCP localport=9990 enable=yes profile=any"; Flags: runhidden
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""${safeName} UDP 9986"" dir=in action=allow protocol=UDP localport=9986 enable=yes profile=any"; Flags: runhidden
 
 ; ${isEn ? 'Launch application checkbox on Finished page (postinstall)' : '설치 완료 화면에서 바로 앱 실행 체크박스 제공'}
@@ -769,6 +771,8 @@ Filename: "{app}\\{#MyAppExeName}"; Description: "{cm:LaunchProgram}"; Flags: no
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} (Inbound)"""; Flags: runhidden; RunOnceId: "DelFwRuleIn"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} (Outbound)"""; Flags: runhidden; RunOnceId: "DelFwRuleOut"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} TCP 9988"""; Flags: runhidden; RunOnceId: "DelFwRuleTCP"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} TCP 9989"""; Flags: runhidden; RunOnceId: "DelFwRuleTCP9989"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} TCP 9990"""; Flags: runhidden; RunOnceId: "DelFwRuleTCP9990"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""${safeName} UDP 9986"""; Flags: runhidden; RunOnceId: "DelFwRuleUDP"
 
 [UninstallDelete]

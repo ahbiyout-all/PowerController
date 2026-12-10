@@ -173,6 +173,7 @@ public:
         ClientSessionStateHandler on_state = nullptr
     );
     void stopSessionClient();
+    void disconnectAllSessions();
     bool sendClientSessionFrame(const std::string& plaintext_json);
     bool isSessionConnected() const;
     std::string sessionSchedulerIp() const;

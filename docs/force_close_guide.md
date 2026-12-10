@@ -27,7 +27,14 @@ PowerController는 **"설정된 시간 또는 예약된 시각에 전원 차단�
 
 ## 🛠 3. 기술 구현 아키텍처 (Technical Implementation)
 
-### 3.1 Python 데스크톱 엔진 (`main.py`)
+### 3.0 C++20 네이티브 코어 & `PowerExecNative.dll` (`power_controller_main.cpp`, v3.0.0 기본 경로)
+
+* **설정 영속화 (`agent_prefs.json`)**: `state.prefs.force_close`의 기본값은 `true`이며, `save_agent_prefs` JSON-RPC 및 원격 `sync_device_rules` 동기화 시에도 `force_close` 속성이 함께 저장·전파됩니다.
+* **서브프로세스 없는 OS 전원 집행 (`PowerExecNative.dll`)**: 종료/재시작 카운트다운 만료 시 `DiskFlushNative::NativePreShutdownSync()`로 NTFS/레지스트리 버퍼를 플러시한 뒤 `NativeExecuteSystemShutdown(reboot, force=state.prefs.force_close, 2, ...)`을 직접 호출하며, `Shutdown` 실행 파일 스폰 없이 즉시 안전하게 강제 종료합니다.
+
+---
+
+### 3.1 Python 보조 폴백 엔진 (`main.py`)
 
 #### A. 상태 선언 및 영구 보존
 ```python
@@ -53,29 +60,20 @@ elif mode in ["restart", "재부팅", "다시 시작"]:
     cmd = f"shutdown /r{force_param} /t 2"
 ```
 
-#### C. GUI 사용자 인터페이스 연동
-* **메인 하단 옵션 바 (`opt_row3`)**: 작업 시작 전 직관적인 `⚡ 강제 닫기 (/f)` 체크박스 제공.
-* **환경설정(Preferences) 대화창**: `[8. ⚡ 실행 중인 앱 강제 종료 플래그 (/f)]` 섹션에서 전역 기본 활성화 여부 설정 지원.
-* **스케줄러 & 네트워크 수신 연동**: 원격 수신 패킷(`handle_network_client`) 또는 예약 안내 카운트다운(`open_grace_popup`)에 `force_close` 옵션이 동기화됩니다.
-
 ---
 
-### 3.2 React 웹 프론트엔드 및 시뮬레이터 (`src/App.tsx`, `PowerSimulator.tsx`)
+### 3.2 React 웹 · WebView2 UI (`DesktopAppView.tsx`, `App.tsx`, `PowerSimulator.tsx`)
 
-#### A. 로컬 스토리지 연동 및 상태 관리
-* `localStorage` 키 `power_force_close_enabled`를 통해 상태를 브라우저에 지속 보존합니다.
-* 초기값이 없을 경우 기본적으로 `true`로 자동 초기화됩니다.
+#### A. 영속화 및 C++20 호스트 동기화
+* WebView2 호스트 실행 시 `save_agent_prefs` / `sync_timer_state` JSON-RPC를 통해 `force_close` 상태가 C++ 백엔드로 즉시 동기화되며, 웹 단독 실행 시에는 `localStorage` 키 `power_force_close_enabled`(기본값 `true`)에 보존됩니다.
 
 #### B. UI 접근성
-1. **타이머 탭 퀵 옵션 바**:
-   * 타이머 탭 상단에 핑크/로즈 테마의 `⚡ 실행 중인 앱 강제 종료 (/f)` 체크박스 바를 배치하여 직관성을 극대화했습니다.
-   * 현재 상태가 기본 활성화(`Default: Enabled`)인지 비활성화(`Disabled`)인지 보조 텍스트로 명확히 표시합니다.
-2. **환경설정 모달 창**:
-   * Section 6 `[실행 중인 프로그램 강제 종료 (/f 파라미터)]`에서 기능 설명과 함께 기본 적용 여부를 토글할 수 있습니다.
-   * 환경설정 트랜잭션(`Confirm / Cancel`) 파이프라인과 완벽히 동기화됩니다.
+1. **타이머 & 간편 제어 옵션**:
+   * `PowerController` 간편 제어·환경 설정 화면에서 **`실행 중인 앱 강제 종료 (/f)`** 옵션을 손쉽게 켜고 끌 수 있습니다.
+2. **환경설정 모달 & 관제 규칙 동기화**:
+   * 웹 환경설정 트랜잭션(`Confirm / Cancel`) 및 `PowerNetworkScheduler`의 원격 스케줄 규칙 동기화(`/api/fleet/rules/sync`, `sync_device_rules`) 시에도 `force_close` 옵션이 일관되게 반영됩니다.
 3. **가상 전원 시뮬레이터 (`PowerSimulator.tsx`)**:
-   * 강제 종료 옵션이 활성화된 상태에서 시뮬레이션 가동 시:
-     `⚡ 실행 중인 앱 강제 종료 플래그 (/f) 적용됨` 배지가 시각적으로 점등되어 신뢰감을 부여합니다.
+   * 강제 종료 옵션이 활성화된 상태에서 시뮬레이션 가동 시 `/f` 플래그 적용 상태가 직관적으로 표시됩니다.
 
 ---
 

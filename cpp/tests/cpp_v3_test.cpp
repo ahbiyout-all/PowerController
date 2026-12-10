@@ -545,6 +545,117 @@ static void testEcdhPairingAndPersistentSession() {
     std::cout << "[PASS] Ephemeral P-256 ECDH / 4-digit SAS / PairingHandler / Persistent TCP 9989 Bidirectional Session\n";
 }
 
+static void testDeepAuditRegressions() {
+    // 1. Depth-aware JSON key extraction must prefer top-level key over nested shadowed key
+    const std::string nested_shadow =
+        R"({"meta":{"tag_name":"v0.0.1-nested","ok":false},"tag_name":"v3.0.0","ok":true})";
+    assert(jsonExtractString(nested_shadow, "tag_name").value_or("") == "v3.0.0");
+    assert(jsonExtractBool(nested_shadow, "ok").value_or(false) == true);
+
+    // 2. Simultaneous Client (port A) + Scheduler (port B) ECDH P-256 pairing & disconnectAllSessions
+    LicenseEngine sched_lic("TestVendorSigningVector_2026");
+    LicenseEngine client_lic("TestVendorSigningVector_2026");
+    TransportConfig cfg;
+    cfg.connect_timeout_ms = 1200;
+    cfg.io_timeout_ms = 2000;
+
+    const std::string sched_secret = "SchedulerRotationSecret_2026";
+    NetV3Transport sched(sched_lic, sched_secret, cfg);
+    NetV3Transport client(client_lic, "InitialClientSecret_2026", cfg);
+
+    EcdhKeyPair client_kp;
+    EcdhKeyPair sched_kp = CryptoV3::generateEcdhP256KeyPair();
+    std::string req_id = "pair-reg-" + CryptoV3::generateNonceHex(4);
+
+    sched.setPairingHandler([&](const std::string& raw, const std::string&) -> std::string {
+        if (jsonExtractString(raw, "pairing_op").value_or("") != "pair_confirm") {
+            return "{\"ok\":false}";
+        }
+        std::string cpub = jsonExtractString(raw, "client_pubkey_hex").value_or("");
+        std::string chwid = jsonExtractString(raw, "client_hwid").value_or("");
+        std::string proof = jsonExtractString(raw, "proof_hmac").value_or("");
+        auto shared_x = CryptoV3::computeEcdhP256SharedSecretHex(sched_kp.private_key_hex, cpub);
+        assert(shared_x.has_value());
+        std::string wrap_key = CryptoV3::derivePairingWrapKey(*shared_x, sched_lic.deviceHwid(), chwid);
+        assert(CryptoV3::constantTimeEquals(proof, CryptoV3::hmacSha256Hex(wrap_key, "APPROVE:" + req_id)));
+        std::string sealed = CryptoV3::sealPayload(sched.siteSecret(), wrap_key);
+        return "{\"ok\":true,\"status\":\"completed\",\"scheduler_session_port\":" +
+               std::to_string(sched.activeSessionPort()) + ",\"sealed_secret\":\"" + jsonEscape(sealed) + "\"}";
+    });
+
+    client.setPairingHandler([&](const std::string& raw, const std::string&) -> std::string {
+        std::string op = jsonExtractString(raw, "pairing_op").value_or("");
+        if (op == "lan_discover") {
+            return "{\"ok\":true,\"pairing_op\":\"lan_discover_ack\",\"app_role\":\"client\",\"hwid\":\"" +
+                   jsonEscape(client_lic.deviceHwid()) + "\"}";
+        }
+        if (op == "pair_request") {
+            client_kp = CryptoV3::generateEcdhP256KeyPair();
+            return "{\"ok\":true,\"pairing_op\":\"pair_challenge\",\"client_hwid\":\"" +
+                   jsonEscape(client_lic.deviceHwid()) + "\",\"client_pubkey_hex\":\"" +
+                   jsonEscape(client_kp.public_key_hex) + "\"}";
+        }
+        return "{\"ok\":false}";
+    });
+
+    assert(sched.startSessionServer(nullptr, nullptr, 0));
+    assert(sched.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+        return "{\"ok\":true,\"app_role\":\"scheduler\"}";
+    }, 0));
+    assert(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+        return "{\"ok\":true,\"app_role\":\"client\"}";
+    }, 0));
+
+    uint16_t sched_pair_port = sched.activeTcpPort();
+    uint16_t client_port = client.activeTcpPort();
+    assert(sched_pair_port > 0 && client_port > 0 && sched_pair_port != client_port);
+
+    // Client acknowledges discovery as "client"
+    auto disc = NetV3Transport::sendRawTcpJson("127.0.0.1", client_port, "{\"pairing_op\":\"lan_discover\",\"proto_ver\":\"3.0\"}");
+    assert(disc.ok && jsonExtractString(disc.ack_plain_json, "app_role").value_or("") == "client");
+
+    // Full ECDH pairing handshake across distinct scheduler pairing port + client port
+    auto pr = NetV3Transport::sendRawTcpJson(
+        "127.0.0.1",
+        client_port,
+        "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_request\",\"req_id\":\"" + req_id + "\",\"pubkey_hex\":\"" + sched_kp.public_key_hex + "\"}"
+    );
+    assert(pr.ok);
+    auto shared_client = CryptoV3::computeEcdhP256SharedSecretHex(client_kp.private_key_hex, sched_kp.public_key_hex);
+    assert(shared_client.has_value());
+    std::string wrap_client = CryptoV3::derivePairingWrapKey(*shared_client, sched_lic.deviceHwid(), client_lic.deviceHwid());
+    std::string proof_c = CryptoV3::hmacSha256Hex(wrap_client, "APPROVE:" + req_id);
+
+    auto pc = NetV3Transport::sendRawTcpJson(
+        "127.0.0.1",
+        sched_pair_port,
+        "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_confirm\",\"req_id\":\"" + req_id +
+            "\",\"approved\":true,\"client_hwid\":\"" + jsonEscape(client_lic.deviceHwid()) +
+            "\",\"client_pubkey_hex\":\"" + jsonEscape(client_kp.public_key_hex) +
+            "\",\"proof_hmac\":\"" + proof_c + "\"}"
+    );
+    assert(pc.ok);
+    auto sealed_opt = jsonExtractString(pc.ack_plain_json, "sealed_secret");
+    assert(sealed_opt.has_value());
+    auto unwrapped = CryptoV3::unsealPayload(*sealed_opt, wrap_client);
+    assert(unwrapped.has_value() && *unwrapped == sched_secret);
+
+    client.setSiteSecret(*unwrapped);
+    client.startSessionClient("127.0.0.1", sched.activeSessionPort(), "RegressionClient", nullptr);
+    for (int i = 0; i < 40 && sched.connectedSessionCount() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    assert(sched.connectedSessionCount() >= 1);
+
+    // Rotating site secret disconnects all active sessions cleanly
+    sched.disconnectAllSessions();
+    assert(sched.connectedSessionCount() == 0);
+
+    client.stopAll();
+    sched.stopAll();
+    std::cout << "[PASS] Deep Audit Regressions (Depth-Aware JSON, Distinct Pairing Port, disconnectAllSessions)\n";
+}
+
 int main() {
     testCryptoVectors();
     testStrictProtocolV3AndAntiReplay();
@@ -552,6 +663,7 @@ int main() {
     testLoopbackTcpUdpTransportAndRpc();
     testSelfUpdaterAndUserConfirmation();
     testEcdhPairingAndPersistentSession();
+    testDeepAuditRegressions();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED.\n";
     return 0;
 }

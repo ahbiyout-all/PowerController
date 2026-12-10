@@ -984,8 +984,20 @@ std::string NetV3Transport::sessionSchedulerIp() const {
     return client_scheduler_ip_;
 }
 
-void NetV3Transport::stopAll() {
+void NetV3Transport::disconnectAllSessions() {
     stopSessionClient();
+    std::lock_guard<std::mutex> lk(sessions_mutex_);
+    for (auto& s : active_sessions_) {
+        s->alive.store(false);
+        if (s->sock != INVALID_SOCK) {
+            closeSocket(static_cast<NativeSocket>(s->sock));
+            s->sock = INVALID_SOCK;
+        }
+    }
+    active_sessions_.clear();
+}
+
+void NetV3Transport::stopAll() {
     running_.store(false);
     if (tcp_listen_sock_ != INVALID_SOCK) {
         closeSocket(tcp_listen_sock_);
@@ -995,17 +1007,7 @@ void NetV3Transport::stopAll() {
         closeSocket(session_listen_sock_);
         session_listen_sock_ = INVALID_SOCK;
     }
-    {
-        std::lock_guard<std::mutex> lk(sessions_mutex_);
-        for (auto& s : active_sessions_) {
-            s->alive.store(false);
-            if (s->sock != INVALID_SOCK) {
-                closeSocket(static_cast<NativeSocket>(s->sock));
-                s->sock = INVALID_SOCK;
-            }
-        }
-        active_sessions_.clear();
-    }
+    disconnectAllSessions();
     if (udp_beacon_sock_ != INVALID_SOCK) {
         closeSocket(udp_beacon_sock_);
         udp_beacon_sock_ = INVALID_SOCK;

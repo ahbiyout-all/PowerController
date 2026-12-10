@@ -193,6 +193,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   const isEn = currentLang === 'en';
   const L = (ko: string, en: string) => (isEn ? en : ko);
+  const currentLangRef = useRef<AppLang>(currentLang);
+  useEffect(() => {
+    currentLangRef.current = currentLang;
+  }, [currentLang]);
 
   const handleDesktopLangSwitch = (nextLang: AppLang) => {
     setCurrentLang(nextLang);
@@ -443,6 +447,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       return 'classic';
     }
   });
+  const currentSoundThemeRef = useRef<SoundTheme>(currentSoundTheme);
+  useEffect(() => {
+    currentSoundThemeRef.current = currentSoundTheme;
+  }, [currentSoundTheme]);
 
   const [currentSoundVolume, setCurrentSoundVolume] = useState<number>(() => {
     if (propSoundVolume !== undefined) return propSoundVolume;
@@ -842,12 +850,13 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       const res = await fetch('/api/fleet/security');
       if (res.ok) {
         const data = await res.json();
+        const linked = Boolean(data.samePcLinked ?? data.samePcAnchorActive);
         setPairingState({
-          paired: Boolean(data.samePcAnchorActive),
-          samePcLinked: Boolean(data.samePcAnchorActive),
+          paired: linked,
+          samePcLinked: linked,
           sessionConnected: false,
-          schedulerIp: data.samePcAnchorActive ? '127.0.0.1' : '',
-          schedulerHostname: data.samePcAnchorActive ? 'Local Control Tower' : '',
+          schedulerIp: linked ? '127.0.0.1' : '',
+          schedulerHostname: linked ? 'Local Control Tower' : '',
           schedulerHwid: '',
           pendingRequest: null,
         });
@@ -902,12 +911,14 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         }>;
       }>('get_rules');
       if (active && rulesResp?.ok && Array.isArray(rulesResp.rules)) {
+        const langNow = currentLangRef.current;
+        const isEnNow = langNow === 'en';
         const mapped: ScheduleRuleItem[] = rulesResp.rules.map((r, idx) => ({
           id: r.id || `rule-${idx + 1}`,
           name: r.name || r.rule_name || 'Scheduled Rule',
           mode: mapCmdToRuleMode(r.cmd || 'shutdown'),
           time: r.time || '18:00',
-          days: decodeDaysCsv(r.days_csv || '0,1,2,3,4,5,6', currentLang),
+          days: decodeDaysCsv(r.days_csv || '0,1,2,3,4,5,6', langNow),
           enabled: r.enabled !== false,
           forceClose: r.force_close !== false,
         }));
@@ -915,9 +926,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         try {
           localStorage.setItem('power_desktop_schedule_rules', JSON.stringify(mapped));
         } catch {}
-        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
         setLogs(prev => [
-          isEn
+          isEnNow
             ? `[${ts}] [Native Config] Loaded ${mapped.length} persistent rule(s) from %LOCALAPPDATA%\\PowerController.`
             : `[${ts}] [로컬 설정] %LOCALAPPDATA%\\PowerController에서 예약 규칙 ${mapped.length}건을 불러왔습니다.`,
           ...prev.slice(0, 49),
@@ -933,6 +944,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     const unsub = subscribeCppHostEvents(payload => {
       if (!active) return;
       const ev = payload.event;
+      const langNow = currentLangRef.current;
+      const isEnNow = langNow === 'en';
       if (ev === 'pairing_state') {
         setPairingState(normalizePairingPayload(payload));
       } else if (ev === 'pairing_request') {
@@ -953,25 +966,25 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             expiresUtc: Number(payload.expires_utc || 0),
           },
         }));
-        soundEngine.play(currentSoundTheme, 'warningTick');
-        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        soundEngine.play(currentSoundThemeRef.current, 'warningTick');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
         setLogs(prev => [
-          isEn
+          isEnNow
             ? `[${ts}] [Settings] Received Control Tower pairing request (${String(payload.scheduler_ip || '')}, SAS ${String(payload.sas_code || '')}).`
             : `[${ts}] [환경설정] 원격 관제 연결 승인 요청 도착 (${String(payload.scheduler_ip || '')}, 코드 ${String(payload.sas_code || '')}).`,
           ...prev.slice(0, 49),
         ]);
       } else if (ev === 'timer_control') {
         const action = String(payload.action || '').toLowerCase();
-        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
         if (action === 'pause') {
           setIsTimerPaused(true);
           if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
             setRemainingSeconds(payload.remaining_seconds);
           }
-          soundEngine.play(currentSoundTheme, 'buttonClick');
+          soundEngine.play(currentSoundThemeRef.current, 'buttonClick');
           setLogs(prev => [
-            isEn ? `[${ts}] [Remote Sync] Timer paused by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 일시 정지되었습니다.`,
+            isEnNow ? `[${ts}] [Remote Sync] Timer paused by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 일시 정지되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'resume') {
@@ -980,17 +993,17 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
             setRemainingSeconds(payload.remaining_seconds);
           }
-          soundEngine.play(currentSoundTheme, 'actionSuccess');
+          soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
           setLogs(prev => [
-            isEn ? `[${ts}] [Remote Sync] Timer resumed by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 재개되었습니다.`,
+            isEnNow ? `[${ts}] [Remote Sync] Timer resumed by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 재개되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'cancel') {
           setIsTimerRunning(false);
           setIsTimerPaused(false);
-          soundEngine.play(currentSoundTheme, 'warningTick');
+          soundEngine.play(currentSoundThemeRef.current, 'warningTick');
           setLogs(prev => [
-            isEn ? `[${ts}] [Remote Sync] Timer canceled by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 취소되었습니다.`,
+            isEnNow ? `[${ts}] [Remote Sync] Timer canceled by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 취소되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'start') {
@@ -1002,9 +1015,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           }
           setIsTimerRunning(true);
           setIsTimerPaused(false);
-          soundEngine.play(currentSoundTheme, 'actionSuccess');
+          soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
           setLogs(prev => [
-            isEn ? `[${ts}] [Remote Sync] Timer started by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 시작되었습니다.`,
+            isEnNow ? `[${ts}] [Remote Sync] Timer started by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 시작되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         }
@@ -1014,7 +1027,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           name: String(r.name || r.rule_name || 'Scheduled Rule'),
           mode: mapCmdToRuleMode(String(r.cmd || 'shutdown')),
           time: String(r.time || r.schedule_time || '18:00'),
-          days: decodeDaysCsv(String(r.days_csv || '0,1,2,3,4,5,6'), currentLang),
+          days: decodeDaysCsv(String(r.days_csv || '0,1,2,3,4,5,6'), langNow),
           enabled: r.enabled !== false,
           forceClose: r.force_close !== false,
         }));
@@ -1022,9 +1035,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         try {
           localStorage.setItem('power_desktop_schedule_rules', JSON.stringify(mapped));
         } catch {}
-        const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
         setLogs(prev => [
-          isEn
+          isEnNow
             ? `[${ts}] [Schedule Sync] Synced ${mapped.length} rule(s) from Control Tower.`
             : `[${ts}] [스케줄 동기화] 관제 타워에서 예약 규칙 ${mapped.length}건이 동기화되었습니다.`,
           ...prev.slice(0, 49),

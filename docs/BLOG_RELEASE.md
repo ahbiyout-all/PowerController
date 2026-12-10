@@ -42,9 +42,12 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
    - 구버전 v2.9.x 평문/미서명 패킷 원천 차단, `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, UTC `±60s` 및 `8,192`-슬롯 논스 리플레이 방어 적용.
 3. **HWID 바인딩 상용 라이선스 엔진 (`PCR3`) & 좌석 수 제한**
    - 장치 HWID(`PC30-...`) 기반 오프라인 서명 키 검증으로 Trial(5대) · Pro(50대) · Enterprise(무제한) 제어 쿼터 강제.
-4. **3·4차 전수 자아성찰(Deep Audit) UI 분리 · 보안 하드닝 · CI 안정화**:
-   - 일반 사용자용 `PowerController.exe`를 베이지 기본 테마 `860×630` 표준 유틸리티 창으로 정돈(이모지·네트워크·라이선스 요소 분리)하고, 관리자용 `PowerNetworkScheduler.exe`는 실제 LAN 통신 기반 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할로 구축.
-   - 헤더 로고 `naturalWidth` 폴백 및 `dist/` 번들 복사 보강, OS CSPRNG 시크릿 자동 생성, 서버/C++ 전용 라이선스 검증 분리, LAN 전용 IPv4 SSRF 가드 및 WebView2 RPC HTML 이스케이프 적용.
+4. **동일 PC 자동 연동 · LAN P-256 ECDH+SAS 페어링 · TCP `9989`/`9990` 상시 세션 & 원격 동기화**:
+   - 동일 PC에서는 `shared_local_secret.dat`로 별도 키 복사 없이 자동 연동되며, 원격 LAN PC는 **[LAN 자동 탐지]**(TCP `9990` 전용 페어링 허브) 후 `PowerController` 설정 화면의 **4자리 SAS 승인**으로 안전하게 연결·해제(해제/시크릿 회전 시 활성 세션 즉시 차단)할 수 있습니다.
+   - **TCP `9989` 상시 양방향 세션** 및 `/ws/fleet` WebSocket(CSWSH·RFC 6455 방어 적용)을 통해 **오프라인 PC 부팅 시 대기 명령 자동 전달**, **클라이언트 PC 스케줄 규칙 원격 조회·동기화**, **실시간 타이머 원격 일시정지/재개/취소**를 지원합니다.
+5. **전수 자아성찰(Deep Audit) UI 분리 · 가짜 데이터 제거 · 보안·안정화 완결**:
+   - 일반 사용자용 `PowerController.exe`를 베이지 기본 테마 `860×630` 표준 4탭 유틸리티 창으로 정돈하고, 가짜 배터리·합성 기본 규칙/즐겨찾기·모의 폴링 지연값을 전면 제거하여 OS/LAN 실측 데이터만 반영합니다.
+   - OS CSPRNG 시크릿 자동 생성, 서버/C++ 전용 `PCR3` 라이선스 검증 분리, LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`), DHCP IP 변경 추종 및 25초 무응답 오프라인 리퍼, Express/Vite 보안 패치를 완료했습니다.
 
 ---
 
@@ -120,10 +123,10 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 
 PowerController의 첫 릴리즈부터 현재까지의 전체 누적 패치 이력입니다:
 
-### [v3.0.0] - 2026-12-07 (Commercial Release · 4차 전수 감사 반영)
+### [v3.0.0] - 2026-12-10 (Commercial Release · C++20 전면 전환 · TCP `9989` 상시 세션 · 전수 감사 반영)
 - **C++20 Win32 + WebView2 하이브리드 전면 전환**: 클라이언트(`PowerController.exe`)·네트워크 관제(`PowerNetworkScheduler.exe`) 양측을 독립 인스톨러와 초경량 C++20 네이티브 바이너리로 완전 분리.
-- **일반 사용자 UX 개편 & 실구동 50대 관제**: 일반 사용자 앱 베이지 기본 `860×630` 4탭 유틸리티(이모지·관리자 요소 제거) 및 50대 네트워크 관제 2단 분할·실제 LAN 통신 전환.
-- **Commercial Protocol v3.0 & 보안 하드닝**: v2.9.x 거부, Canonical HMAC-SHA256, `ReplayGuard`, OS CSPRNG 시크릿 저장소, 서버/C++ 전용 `PCR3` 라이선스 검증, LAN IPv4 SSRF 가드 및 WebView2 RPC HTML 이스케이프 적용.
+- **동일 PC 자동 연동 · LAN P-256 ECDH+SAS 페어링 · TCP `9989` 상시 세션**: 별도 키 복사 없는 동일 PC 자동 연동 및 원격 4자리 SAS 승인, 오프라인 대기 명령 자동 전달, 원격 규칙 조회·동기화 및 실시간 타이머 원격 제어 구축.
+- **일반 사용자 UX 개편 · 실측 데이터 완결 · 보안 하드닝**: 일반 사용자 앱 베이지 기본 `860×630` 4탭 유틸리티, 50대 네트워크 관제 2단 분할, 가짜 데이터/모의 지연 전면 제거, Canonical HMAC-SHA256, `ReplayGuard`, OS CSPRNG 시크릿 저장소, 서버/C++ 전용 `PCR3` 라이선스 검증, LAN IPv4 SSRF 가드 및 `/ws/fleet` CSWSH 방어 적용.
 
 ### [v2.9.2] - 2026-11-26
 - **50대 컴퓨터실 통합 원격 제어 타워 & 개별 디바이스 제어판**: 5/8/10열 좌석 배치 그리드/목록 뷰 전환, IP 대역 스캔, RFC-4180 CSV 일괄 매핑, 24스레드 병렬 전송 및 실패 재시도, 교시별 프로필 배포, 순차 WOL, OS 언어 자동 감지(`KO`/`EN`) 구축.

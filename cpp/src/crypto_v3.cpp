@@ -930,25 +930,56 @@ namespace {
 std::optional<size_t> findJsonKeyValuePos(const std::string& json, const std::string& key) {
     std::string needle = "\"" + key + "\"";
     bool in_str = false;
+    int obj_depth = 0;
+    int arr_depth = 0;
+    std::optional<size_t> nested_fallback;
+
+    bool seen_first_token = false;
+    bool is_root_object = false;
+
     for (size_t i = 0; i < json.size(); ++i) {
-        if (json[i] == '\\' && in_str) {
-            ++i;
+        char ch = json[i];
+        if (!seen_first_token && !std::isspace(static_cast<unsigned char>(ch))) {
+            seen_first_token = true;
+            is_root_object = (ch == '{');
+        }
+        if (in_str) {
+            if (ch == '\\') {
+                ++i;
+            } else if (ch == '\"') {
+                in_str = false;
+            }
             continue;
         }
-        if (json[i] == '\"') {
-            if (!in_str && json.compare(i, needle.size(), needle) == 0) {
+        if (ch == '\"') {
+            if (json.compare(i, needle.size(), needle) == 0) {
                 size_t p = i + needle.size();
                 while (p < json.size() && std::isspace(static_cast<unsigned char>(json[p]))) ++p;
                 if (p < json.size() && json[p] == ':') {
                     ++p;
                     while (p < json.size() && std::isspace(static_cast<unsigned char>(json[p]))) ++p;
-                    return p;
+                    if (is_root_object && obj_depth == 1 && arr_depth == 0) {
+                        return p;
+                    }
+                    if (!nested_fallback.has_value()) {
+                        nested_fallback = p;
+                    }
                 }
             }
-            in_str = !in_str;
+            in_str = true;
+            continue;
+        }
+        if (ch == '{') {
+            ++obj_depth;
+        } else if (ch == '}') {
+            if (obj_depth > 0) --obj_depth;
+        } else if (ch == '[') {
+            ++arr_depth;
+        } else if (ch == ']') {
+            if (arr_depth > 0) --arr_depth;
         }
     }
-    return std::nullopt;
+    return nested_fallback;
 }
 
 }  // namespace

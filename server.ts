@@ -20,6 +20,7 @@ app.use(express.json({ limit: '256kb' }));
 const PORT = process.env.CUSTOM_PORT ? parseInt(process.env.CUSTOM_PORT, 10) : 3000;
 const DEFAULT_TCP_PORT = 9988;
 const DEFAULT_SESSION_PORT = 9989;
+const DEFAULT_PAIRING_PORT = 9990;
 const DEFAULT_BEACON_PORT = 9986;
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -141,6 +142,16 @@ function updateRuntimeSiteSecret(nextSecret: string): void {
   store.siteSecret = nextSecret;
   cachedSecurityStore = store;
   writeSharedSuiteAnchor(nextSecret);
+  for (const [ip, sess] of activeSessions.entries()) {
+    try { sess.socket.destroy(); } catch {}
+    activeSessions.delete(ip);
+    const host = fleetRoster.get(ip);
+    if (host) {
+      host.sessionConnected = false;
+      host.lastAck = 'Secret Rotated';
+    }
+  }
+  broadcastWsEvent({ event: 'fleet_update' });
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(SECURITY_FILE, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -838,7 +849,7 @@ const activeSessions = new Map<string, { socket: net.Socket; peerIp: string; pee
 
 let beaconListenerActive = false;
 let activeSessionPort = DEFAULT_SESSION_PORT;
-let activePairingPort = DEFAULT_TCP_PORT;
+let activePairingPort = DEFAULT_PAIRING_PORT;
 
 // RFC 6455 native WebSocket subscriber set (/ws/fleet)
 const wsSubscribers = new Set<net.Socket>();
@@ -1032,6 +1043,9 @@ async function flushPendingQueueForHost(ip: string, hwid = '') {
       const matches = q.targetIp === ip || (hwid && q.targetHwid && q.targetHwid === hwid);
       if (!matches) continue;
 
+      if (ip && q.targetIp !== ip) {
+        q.targetIp = ip;
+      }
       q.attempts += 1;
       dirty = true;
       if (sendSessionFrame(ip, q.payloadObj)) {
@@ -1046,7 +1060,7 @@ async function flushPendingQueueForHost(ip: string, hwid = '') {
           q.lastError = res.message;
         }
       }
-      const hostRec = fleetRoster.get(q.targetIp) || fleetRoster.get(ip);
+      const hostRec = fleetRoster.get(ip) || fleetRoster.get(q.targetIp);
       if (hostRec) {
         if (q.status === 'delivered') {
           hostRec.status = 'online';
@@ -1111,6 +1125,31 @@ function loadRosterFromDisk() {
     }
   } catch {
     // Ignore malformed saved file cleanly
+  }
+}
+
+function migrateHostByHwid(newIp: string, hwid: string): void {
+  if (!hwid || !newIp || newIp === '127.0.0.1' || fleetRoster.has(newIp)) return;
+  for (const [oldIp, oldRec] of fleetRoster.entries()) {
+    if (oldIp !== newIp && oldIp !== '127.0.0.1' && oldRec.hwid === hwid) {
+      fleetRoster.delete(oldIp);
+      fleetRoster.set(newIp, {
+        ...oldRec,
+        ip: newIp,
+        sessionConnected: activeSessions.has(newIp),
+      });
+      const cached = cachedRulesByIp.get(oldIp);
+      if (cached) {
+        cachedRulesByIp.set(newIp, cached);
+        cachedRulesByIp.delete(oldIp);
+      }
+      for (const q of pendingQueue) {
+        if (q.status === 'queued' && (q.targetIp === oldIp || q.targetHwid === hwid)) {
+          q.targetIp = newIp;
+        }
+      }
+      return;
+    }
   }
 }
 
@@ -1243,7 +1282,7 @@ function startPairingTcpListener() {
 
     srv.once('error', err => {
       const code = (err as NodeJS.ErrnoException).code;
-      if (port === DEFAULT_TCP_PORT && (code === 'EADDRINUSE' || code === 'EACCES')) {
+      if (port === DEFAULT_PAIRING_PORT && (code === 'EADDRINUSE' || code === 'EACCES')) {
         tryListen(0);
       }
     });
@@ -1254,7 +1293,7 @@ function startPairingTcpListener() {
       }
     });
   };
-  tryListen(DEFAULT_TCP_PORT);
+  tryListen(DEFAULT_PAIRING_PORT);
 }
 
 function startSessionServer() {
@@ -1328,6 +1367,7 @@ function startSessionServer() {
               authed = true;
               peerHwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || '');
               peerTcpPort = parsePort(parsed.tcp_port ?? parsed.port, DEFAULT_TCP_PORT);
+              migrateHostByHwid(peerIp, peerHwid);
               activeSessions.set(peerIp, {
                 socket,
                 peerIp,
@@ -1359,6 +1399,7 @@ function startSessionServer() {
               continue;
             }
 
+            migrateHostByHwid(peerIp, peerHwid);
             const existing = fleetRoster.get(peerIp);
             const isNew = !existing;
             const countAfter = fleetRoster.size + (isNew ? 1 : 0);
@@ -1439,6 +1480,8 @@ function startUdpBeaconReceiver() {
       if (!vr.ok || !vr.plaintext) return;
       try {
         const parsed = JSON.parse(vr.plaintext) as Record<string, unknown>;
+        const rawHwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || '');
+        migrateHostByHwid(rinfo.address, rawHwid);
         const existing = fleetRoster.get(rinfo.address);
         let mac = normalizeMac(parsed.mac) || existing?.mac || '';
         if (!mac) {
@@ -1447,7 +1490,7 @@ function startUdpBeaconReceiver() {
         }
         const isNew = !existing;
         const countAfter = fleetRoster.size + (isNew ? 1 : 0);
-        const hwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || existing?.hwid || '');
+        const hwid = rawHwid || existing?.hwid || '';
         const rec: ServerFleetHost = {
           ip: rinfo.address,
           port: parsePort(parsed.port ?? parsed.tcp_port, existing?.port || DEFAULT_TCP_PORT),
@@ -1479,7 +1522,7 @@ function startUdpBeaconReceiver() {
         fleetRoster.set(rinfo.address, rec);
         if (isNew) saveRosterToDisk();
         broadcastWsEvent({ event: 'fleet_update' });
-        if (pendingQueue.some(q => q.status === 'queued' && q.targetIp === rinfo.address)) {
+        if (pendingQueue.some(q => q.status === 'queued' && (q.targetIp === rinfo.address || (hwid && q.targetHwid === hwid)))) {
           void flushPendingQueueForHost(rinfo.address, hwid);
         }
       } catch {
@@ -1500,6 +1543,23 @@ refreshQueuedCounts();
 startPairingTcpListener();
 startSessionServer();
 startUdpBeaconReceiver();
+
+setInterval(() => {
+  const now = Math.floor(Date.now() / 1000);
+  let changed = false;
+  for (const host of fleetRoster.values()) {
+    if (!host.sessionConnected && host.status === 'online' && host.lastSeenUtc && now - host.lastSeenUtc > 25) {
+      host.status = 'offline';
+      host.latencyMs = undefined;
+      host.lastAck = 'Heartbeat Timeout';
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveRosterToDisk();
+    broadcastWsEvent({ event: 'fleet_update' });
+  }
+}, 5000).unref();
 
 // ---------------------------------------------------------------------------
 // Fleet Control Tower REST API (100% Real Sockets, ARP/DNS & Persistence)
@@ -1531,9 +1591,53 @@ app.post('/api/fleet/discover', async (req, res) => {
     scheduler_hwid: serverHwid(),
   };
 
-  for (const sn of enumerateSubnetBroadcasts()) {
-    void sendUdpRaw(sn.broadcastIp, DEFAULT_BEACON_PORT, JSON.stringify(probePayload));
-  }
+  const udpFound = new Map<string, Record<string, unknown>>();
+  await new Promise<void>(resolve => {
+    let sock: dgram.Socket | null = null;
+    try {
+      sock = dgram.createSocket('udp4');
+      sock.on('error', () => {
+        try { sock?.close(); } catch {}
+        resolve();
+      });
+      sock.on('message', (msg, rinfo) => {
+        if (!isAllowedLanIpv4(rinfo.address)) return;
+        try {
+          const ackJson = JSON.parse(msg.toString('utf8')) as Record<string, unknown>;
+          if (ackJson.pairing_op !== 'lan_discover_ack') return;
+          const appRole = sanitizeText(ackJson.app_role, 24, '');
+          const hwid = sanitizeText(ackJson.hwid, 32, '');
+          if (appRole === 'scheduler') return;
+          if (appRole !== 'client' && hwid === serverHwid() && rinfo.address !== '127.0.0.1') return;
+          udpFound.set(rinfo.address, {
+            ip: rinfo.address,
+            port: parsePort(ackJson.tcp_port, port),
+            hwid,
+            hostname: sanitizeText(ackJson.hostname, 64, rinfo.address),
+            mac: normalizeMac(ackJson.mac) || '',
+            paired: Boolean(ackJson.paired),
+            same_pc_linked: Boolean(ackJson.same_pc_linked),
+            latency_ms: 1,
+          });
+        } catch {
+          // Ignore malformed UDP ACK
+        }
+      });
+      sock.bind(0, () => {
+        try { sock?.setBroadcast(true); } catch {}
+        const buf = Buffer.from(JSON.stringify(probePayload), 'utf8');
+        for (const sn of enumerateSubnetBroadcasts()) {
+          sock?.send(buf, DEFAULT_BEACON_PORT, sn.broadcastIp);
+        }
+        setTimeout(() => {
+          try { sock?.close(); } catch {}
+          resolve();
+        }, 320);
+      });
+    } catch {
+      resolve();
+    }
+  });
 
   const candidateSet = new Set<string>(['127.0.0.1']);
   if (isAllowedLanIpv4(nic.ip) && nic.ip !== '127.0.0.1') {
@@ -1548,15 +1652,20 @@ app.post('/api/fleet/discover', async (req, res) => {
 
   const candidates = Array.from(candidateSet);
   const arp = await lookupArpTable();
-  const found: Record<string, unknown>[] = [];
+  const foundMap = new Map<string, Record<string, unknown>>();
+  for (const [ip, item] of udpFound.entries()) {
+    foundMap.set(ip, { ...item, mac: item.mac || arp.get(ip) || '' });
+  }
   await runPool(candidates, 32, async ip => {
     const probe = await probeTcpPort(ip, port, 280);
     if (!probe.reachable) return;
     const ack = await sendRawTcpJson(ip, port, probePayload, 900);
     if (ack.ok && ack.ackJson && ack.ackJson.pairing_op === 'lan_discover_ack') {
+      const appRole = sanitizeText(ack.ackJson.app_role, 24, '');
       const hwid = sanitizeText(ack.ackJson.hwid, 32, '');
-      if (hwid === serverHwid() && ip !== '127.0.0.1') return;
-      found.push({
+      if (appRole === 'scheduler') return;
+      if (appRole !== 'client' && hwid === serverHwid() && ip !== '127.0.0.1') return;
+      foundMap.set(ip, {
         ip,
         port: parsePort(ack.ackJson.tcp_port, port),
         hwid,
@@ -1569,7 +1678,7 @@ app.post('/api/fleet/discover', async (req, res) => {
     }
   });
 
-  res.json({ ok: true, agents: found });
+  res.json({ ok: true, agents: Array.from(foundMap.values()) });
 });
 
 app.post('/api/fleet/pair', async (req, res) => {
@@ -1722,6 +1831,12 @@ app.post('/api/fleet/rules/sync', async (req, res) => {
     ...(body.ruleName ? { rule_name: sanitizeText(body.ruleName, 64, '') } : {}),
     ...(body.cmd ? { cmd: sanitizeText(body.cmd, 24, 'alarm') } : {}),
     ...(body.time ? { time: sanitizeText(body.time, 8, '18:00') } : {}),
+    ...(typeof body.days_csv === 'string' || typeof body.daysCsv === 'string'
+      ? { days_csv: sanitizeText(body.days_csv ?? body.daysCsv, 32, '0,1,2,3,4,5,6') }
+      : {}),
+    ...(typeof body.force_close === 'boolean' || typeof body.forceClose === 'boolean'
+      ? { force_close: Boolean(body.force_close ?? body.forceClose) }
+      : {}),
   };
 
   if (sendSessionFrame(ip, payloadObj)) {
@@ -1748,9 +1863,9 @@ app.post('/api/fleet/rules/sync', async (req, res) => {
           ruleName: String(payloadObj.rule_name),
           cmd: String(payloadObj.cmd || 'alarm'),
           scheduleTime: String(payloadObj.time || '18:00'),
-          daysCsv: '0,1,2,3,4,5,6',
+          daysCsv: sanitizeText(payloadObj.days_csv, 32, '0,1,2,3,4,5,6'),
           enabled,
-          forceClose: true,
+          forceClose: typeof payloadObj.force_close === 'boolean' ? payloadObj.force_close : true,
         };
         updatedRules = [...updatedRules, nr];
       }
@@ -1773,7 +1888,7 @@ app.post('/api/fleet/rules/sync', async (req, res) => {
     if (outRules.length === 0 && op === 'replace' && Array.isArray(wireRules)) {
       outRules = normalizeRemoteRulesArray(wireRules);
     }
-    if (outRules.length > 0 || op === 'replace') {
+    if (outRules.length > 0 || op === 'replace' || op === 'delete') {
       cachedRulesByIp.set(ip, outRules);
     }
     const existing = fleetRoster.get(ip);
@@ -1786,6 +1901,7 @@ app.post('/api/fleet/rules/sync', async (req, res) => {
       existing.lastAck = 'Rules Synced';
       fleetRoster.set(ip, existing);
       saveRosterToDisk();
+      broadcastWsEvent({ event: 'device_rules', ip, rules: outRules });
       broadcastWsEvent({ event: 'fleet_update' });
     }
     res.json({ ok: true, queued: false, via: 'tcp', rules: outRules });
@@ -1893,6 +2009,7 @@ app.get('/api/fleet/security', (_req, res) => {
     fingerprint,
     receiverEnabled: getReceiverEnabled(),
     samePcLinked: samePcAnchorActive,
+    samePcAnchorActive,
   });
 });
 
@@ -1928,6 +2045,7 @@ app.post('/api/fleet/security', (req, res) => {
     fingerprint,
     receiverEnabled: getReceiverEnabled(),
     samePcLinked: samePcAnchorActive,
+    samePcAnchorActive,
   });
 });
 
@@ -2193,7 +2311,10 @@ app.post('/api/fleet/import', async (req, res) => {
   const body = (req.body || {}) as Record<string, unknown>;
   const rawList = Array.isArray(body.hosts) ? body.hosts : [];
   const replace = Boolean(body.replace);
-  if (replace) fleetRoster.clear();
+  if (replace) {
+    fleetRoster.clear();
+    cachedRulesByIp.clear();
+  }
 
   const arp = await lookupArpTable();
   const imported: ServerFleetHost[] = [];
@@ -2238,6 +2359,7 @@ app.delete('/api/fleet/host', (req, res) => {
   const body = (req.body || {}) as Record<string, unknown>;
   if (body.clearAll === true) {
     fleetRoster.clear();
+    cachedRulesByIp.clear();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
     res.json({ ok: true, removed: -1, count: 0 });
@@ -2246,8 +2368,12 @@ app.delete('/api/fleet/host', (req, res) => {
   const ips = Array.isArray(body.ips) ? body.ips : [];
   let removed = 0;
   for (const ip of ips) {
-    if (isValidIpv4(ip) && fleetRoster.delete(ip.trim())) {
-      removed += 1;
+    if (isValidIpv4(ip)) {
+      const cleanIp = ip.trim();
+      if (fleetRoster.delete(cleanIp)) {
+        cachedRulesByIp.delete(cleanIp);
+        removed += 1;
+      }
     }
   }
   saveRosterToDisk();
@@ -2309,8 +2435,12 @@ app.post('/api/fleet/scan', async (req, res) => {
         if (typeof qres.ackJson.tier === 'string') rec.tier = qres.ackJson.tier;
         if (typeof qres.ackJson.rules_count === 'number') rec.rulesCount = qres.ackJson.rules_count;
         if (typeof qres.ackJson.timer_running === 'boolean') rec.timerRunning = qres.ackJson.timer_running;
+        if (typeof qres.ackJson.timer_paused === 'boolean') rec.timerPaused = qres.ackJson.timer_paused;
         if (typeof qres.ackJson.remaining_seconds === 'number') rec.remainingSeconds = qres.ackJson.remaining_seconds;
         if (typeof qres.ackJson.active_mode === 'string') rec.activeMode = qres.ackJson.active_mode;
+        if (typeof qres.ackJson.paired === 'boolean') rec.paired = qres.ackJson.paired;
+        if (typeof qres.ackJson.same_pc_linked === 'boolean') rec.samePcLinked = qres.ackJson.same_pc_linked;
+        if (typeof qres.ackJson.session_connected === 'boolean') rec.sessionConnected = qres.ackJson.session_connected;
         rec.lastAck = 'Agent v3.0 Ready';
       }
     }
@@ -2422,9 +2552,17 @@ app.post('/api/fleet/poll', async (req, res) => {
         ack.ackJson && typeof ack.ackJson.active_mode === 'string'
           ? ack.ackJson.active_mode
           : existing?.activeMode,
-      paired: existing?.paired,
-      samePcLinked: existing?.samePcLinked,
-      sessionConnected: activeSessions.has(ip) || existing?.sessionConnected,
+      paired:
+        ack.ackJson && typeof ack.ackJson.paired === 'boolean'
+          ? ack.ackJson.paired
+          : existing?.paired,
+      samePcLinked:
+        ack.ackJson && typeof ack.ackJson.same_pc_linked === 'boolean'
+          ? ack.ackJson.same_pc_linked
+          : existing?.samePcLinked,
+      sessionConnected:
+        activeSessions.has(ip) ||
+        Boolean(ack.ackJson && typeof ack.ackJson.session_connected === 'boolean' ? ack.ackJson.session_connected : existing?.sessionConnected),
       queuedCount: existing?.queuedCount || 0,
       lastAck: ack.ok ? 'Poll OK' : 'Offline',
       lastError: ack.ok ? undefined : ack.message,
@@ -2433,8 +2571,9 @@ app.post('/api/fleet/poll', async (req, res) => {
     fleetRoster.set(ip, next);
     if (ack.ok) {
       online += 1;
-      if (pendingQueue.some(q => q.status === 'queued' && q.targetIp === ip)) {
-        void flushPendingQueueForHost(ip, next.hwid || '');
+      const nhwid = next.hwid || '';
+      if (pendingQueue.some(q => q.status === 'queued' && (q.targetIp === ip || (nhwid && q.targetHwid === nhwid)))) {
+        void flushPendingQueueForHost(ip, nhwid);
       }
     } else {
       offline += 1;
@@ -2557,7 +2696,7 @@ app.post('/api/fleet/dispatch', async (req, res) => {
       isSelf: existing?.isSelf || false,
       hwid: (ack.ackJson && typeof ack.ackJson.hwid === 'string' && ack.ackJson.hwid) || existing?.hwid,
       tier: (ack.ackJson && typeof ack.ackJson.tier === 'string' && ack.ackJson.tier) || existing?.tier,
-      status: ack.ok ? (powersOff ? 'offline' : 'online') : 'failed',
+      status: ack.ok ? (powersOff ? 'offline' : 'online') : queueIfOffline ? 'offline' : 'failed',
       latencyMs: ack.ok && !powersOff ? ack.latencyMs : undefined,
       rulesCount:
         ack.ackJson && typeof ack.ackJson.rules_count === 'number'
@@ -2592,7 +2731,7 @@ app.post('/api/fleet/dispatch', async (req, res) => {
       sessionConnected: activeSessions.has(ip) || existing?.sessionConnected,
       queuedCount: existing?.queuedCount || 0,
       lastAck: ack.ok ? ack.message : queueIfOffline ? 'Queued' : 'ERR',
-      lastError: ack.ok ? undefined : ack.message,
+      lastError: ack.ok ? undefined : queueIfOffline ? 'Offline (Queued for boot auto-delivery)' : ack.message,
       lastSeenUtc: ack.ok ? Math.floor(Date.now() / 1000) : existing?.lastSeenUtc,
     };
     fleetRoster.set(ip, next);
@@ -2883,16 +3022,29 @@ async function startServer() {
     if (head && head.length > 0) netSocket.unshift(head);
     wsSubscribers.add(netSocket);
 
-    // Handle minimal control frames (ping -> pong, close -> destroy)
+    // Handle control frames per RFC 6455 (close -> echo close & destroy, ping -> unmask & echo pong payload)
     netSocket.on('data', buf => {
       if (buf.length < 2) return;
       const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      const len = buf[1] & 0x7f;
       if (opcode === 0x08) {
         wsSubscribers.delete(netSocket);
+        try { netSocket.write(Buffer.from([0x88, 0x00])); } catch {}
         netSocket.destroy();
-      } else if (opcode === 0x09) {
-        const pong = Buffer.from([0x8a, 0x00]);
-        try { netSocket.write(pong); } catch {}
+      } else if (opcode === 0x09 && len < 126) {
+        const maskOffset = 2;
+        const dataOffset = masked ? maskOffset + 4 : maskOffset;
+        if (buf.length >= dataOffset + len) {
+          const pong = Buffer.allocUnsafe(2 + len);
+          pong[0] = 0x8a;
+          pong[1] = len;
+          for (let i = 0; i < len; i++) {
+            const b = buf[dataOffset + i];
+            pong[2 + i] = masked ? b ^ buf[maskOffset + (i % 4)] : b;
+          }
+          try { netSocket.write(pong); } catch {}
+        }
       }
     });
     const removeWs = () => wsSubscribers.delete(netSocket);

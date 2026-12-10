@@ -42,12 +42,12 @@ PowerController Suite는 윈도우 단일 PC 제어(`PowerController.exe`)부터
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│                      PowerController Suite (Python / Web / UI)                    │
-│        main.py  ·  network_scheduler.py  ·  apply_shared_schedules.py  ·  setup   │
+│        PowerController Commercial Suite (C++20 Win32 + WebView2 / Python)         │
+│   power_controller_main.cpp · network_scheduler_main.cpp · main.py (Fallback)     │
 └─────────────────────────────────────────┬─────────────────────────────────────────┘
-                                          │ ctypes C ABI
+                                          │ C++20 LoadLibraryW / ctypes C ABI
 ┌─────────────────────────────────────────▼─────────────────────────────────────────┐
-│                                 native_bridge.py                                  │
+│               NativeHardwareSuite (C++20)  /  native_bridge.py (Fallback)         │
 │      Dynamic Path Locator · C Signature Validation · Graceful Fallback Engine     │
 └──┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬───┘
    │          │          │          │          │          │          │          │
@@ -97,8 +97,8 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 4. **정식 C ABI 절전/최대 절전 (`NativeExecuteSuspendState`)**
    - `SetSuspendState(hibernate, force_critical, FALSE)`를 **정식 `__stdcall` 함수 포인터 C ABI**로 직접 호출.
    - 세 번째 인자 `DisableWakeEvent`를 명시적으로 `FALSE`로 전달하여, `PowerCoreNative.dll`이 예약해 둔 **하드웨어 RTC 웨이크업 타이머(`WaitableTimer`)가 절전 중에도 정상 작동하여 PC를 다시 깨울 수 있도록 보장**.
-5. **실행 직전 디스크·레지스트리 무결성 연계 (`main.py` 통합)**
-   - `execute_power_action()` 및 원격 `immediate_power` 워커가 `PowerExecNative` 호출 직전에 `DiskFlushNative.dll`의 `pre_shutdown_sync()`를 먼저 실행하여 미기록 파일시스템 버퍼 및 HKCU 설정 손실을 원천 차단.
+5. **실행 직전 디스크·레지스트리 무결성 연계 (`power_controller_main.cpp` & `main.py` 통합)**
+   - C++20 `NativeHardwareSuite` 및 레거시 Python 전원 실행 워커가 `PowerExecNative` 호출 직전에 `DiskFlushNative.dll`의 `preShutdownSync()`를 먼저 실행하여 미기록 파일시스템 버퍼 및 HKCU 설정 손실을 원천 차단.
 
 ---
 
@@ -126,7 +126,7 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 | :--- | :--- | :--- |
 | **`schedule_crypto.c`** | ① Base64 디코드 테이블 `memset(dtable, 0x80, 256)`이 `int dtable[256]`(1024바이트)의 첫 64개 원소만 초기화하여 ASCII `>= 64` 문자의 스택 쓰레기값 참조 버그 존재<br>② 미시드 `rand() % 256` 예측 가능 Salt 사용 및 `memcmp` 타이밍 누출<br>③ 비최종 4문자 블록 내 `'='` 포함 등 잘못된 Base64 패딩 허용 가능성 | ① 256개 원소 전체를 `-1`로 초기화 + `len % 4 == 0` 검증 + `'='` 패딩 위치/개수 엄격 검증<br>② OS CSPRNG `RtlGenRandom`(`advapi32!SystemFunction036`) + QPC/PID/TID SHA-256 엔트로피 폴백 적용<br>③ `constant_time_compare()` 도입 및 빈 평문 방어 |
 | **`commander_tcp_dispatcher.cpp`** | ① 블로킹 `connect()`가 `SO_SNDTIMEO`를 무시해 최대 21초 대기하는 동안 호출 함수의 `WaitForSingleObject(2000)`이 먼저 리턴하여 워커 스레드가 해제된 스택 변수(`job`)에 쓰는 **Use-After-Return 메모리 손상 위험** 존재<br>② `inet_addr()` 비표준 처리 및 `WSACleanup()` 누락 | ① 비동기 `FIONBIO` + `connect()` + `select()` 정밀 타임아웃 동기 호출로 구조 전면 개선(스택 UAF 원천 제거)<br>② `inet_pton(AF_INET, ...)` 및 `DLL_PROCESS_DETACH` `WSACleanup()` 추가<br>③ JSON ACK 동시 수신 API `NativeSendRuleCommandWithAck` 신설 |
-| **`firewall_native.cpp`** | ① **커스텀 COM GUID 불일치 (`IID_INetFwPolicy2`, `CLSID_NetFwRule`, `IID_INetFwRule`)로 `CoCreateInstance`/`QueryInterface` 실패 가능성**<br>② `DllMain` 내부 전역 COM 초기화(Loader Lock 데드락 위험) 및 `SysAllocString` NULL 체크 누락 | ① **Windows SDK 공식 GUID(`{98325047-...}`, `{2C5BC43E-...}`, `{AF230D27-...}`)로 정밀 복원**<br>② `DllMain` COM 호출 제거, 호출 스레드별 RAII `ScopedComInit` 적용<br>③ `SysAllocString` NULL 검사, 강제 NUL 종단, 기본 버전 `L"2.9.2"` 반영 |
+| **`firewall_native.cpp`** | ① **커스텀 COM GUID 불일치 (`IID_INetFwPolicy2`, `CLSID_NetFwRule`, `IID_INetFwRule`)로 `CoCreateInstance`/`QueryInterface` 실패 가능성**<br>② `DllMain` 내부 전역 COM 초기화(Loader Lock 데드락 위험) 및 `SysAllocString` NULL 체크 누락 | ① **Windows SDK 공식 GUID(`{98325047-...}`, `{2C5BC43E-...}`, `{AF230D27-...}`)로 정밀 복원**<br>② `DllMain` COM 호출 제거, 호출 스레드별 RAII `ScopedComInit` 적용<br>③ `SysAllocString` NULL 검사, 강제 NUL 종단, **TCP `9989` 규칙 추가 및 기본 버전 `L"3.0.0"` 일괄 동기화** |
 | **`audio_dimmer_native.cpp`** | ① **커스텀 `CLSID_MMDeviceEnumerator` 마지막 바이트 불일치 (`0xBCDE0380` 등)로 `REGDB_E_CLASSNOTREG` 실패**<br>② `DllMain` 전역 COM 초기화 문제 및 150회 루프 COM 반복 생성 | ① **공식 SDK `CLSID_MMDeviceEnumerator` (`{BCDE0395-E52F-467C-8E3D-C4579291692E}`) 복원**<br>② per-call RAII `ScopedAudioCom` 전환 및 단일 엔드포인트 재사용 + QPC 코사인 커브 페이드 |
 | **`net_beacon_engine.c`** | ① `NativeSendDirect`에서 deprecated `inet_addr()` 사용 시 잘못된 IP가 `INADDR_NONE`(`255.255.255.255` 브로드캐스트)으로 오인 전송되는 버그<br>② 리스너 스레드 포트 바인드 실패 시에도 `NativeStartBeaconListener`가 `TRUE` 반환<br>③ 512 슬롯 초과 시 최신 비콘 패킷 드롭 | ① `inet_pton` 엄격 검증 및 포트 범위(`1..65535`) 체크<br>② `g_hBindEvent` 수동 리셋 이벤트로 바인드 성패 동기 검증<br>③ 링버퍼 포화 시 가장 오래된 슬롯을 덮어쓰고 최신 비콘 유지 + `WSACleanup()` 추가 |
 | **`sys_power_hook.c`** | ① `NativeTurnOffMonitor`의 `SendMessage(HWND_BROADCAST, ...)` 영구 블로킹(데드락) 위험<br>② `NativeStartSessionHook()` 초기화 실패/타임아웃 시 `g_hWorkerThread` 핸들 및 `g_WorkerThreadId` 누수 가능성 | ① `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, ...)` + `SendNotifyMessageW` 폴백 적용<br>② `g_HookRunning == FALSE` 실패 경로 핸들/스레드 ID 정리 및 `lpvReserved == NULL` 가드, 64슬롯 큐 덮어쓰기 적용 |
@@ -141,12 +141,12 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 ## 6. C ABI 연동 및 Graceful Fallback 이중화 정책
 
-1. **`native_bridge.py` 탐색 우선순위**
-   - PyInstaller 실행 디렉터리(`sys.executable` / `_MEIPASS`) ➔ 스크립트 루트 ➔ `native/` ➔ `dist/PowerController/` ➔ `%LOCALAPPDATA%\PowerController` ➔ `%APPDATA%\PowerController` 순서로 DLL 탐색.
-2. **상태 자가 진단 (`native_bridge.get_native_modules_status()`)**
-   - 런타임에서 12대 DLL 각각의 실제 로드 여부를 `{ "PowerExecNative.dll": True, ... }` 딕셔너리로 즉시 점검 가능.
+1. **C++20 `NativeHardwareSuite` & `native_bridge.py` 탐색 우선순위**
+   - 실행 디렉터리(`Win32WebView2Host::executableDirectory()` / `sys.executable` / `_MEIPASS`) ➔ 스크립트 루트 ➔ `native/` ➔ `dist/PowerController/` ➔ `%LOCALAPPDATA%\PowerController` 순서로 DLL 탐색.
+2. **상태 자가 진단 (`NativeHardwareSuite::loadedCount()` / `get_native_modules_status()`)**
+   - 런타임에서 12대 DLL 각각의 실제 로드 여부를 즉시 진단하고 `get_host_info` RPC로 보고.
 3. **무중단 이중화 (Graceful Fallback)**
-   - 예: Linux 테스트 환경이거나 Windows에서 특정 DLL 파일이 누락된 경우에도 `main.py`와 `network_scheduler.py`는 예외를 삼키고 즉시 Python 소켓 / `ctypes.windll` / CLI 폴백 경로로 작동하여 서비스 중단을 0%로 유지합니다.
+   - 예: Linux 테스트 환경이거나 Windows에서 특정 DLL 파일이 누락된 경우에도 C++20 코어와 보조 스크립트는 즉시 표준 Win32 API / POSIX 소켓 / CLI 폴백 경로로 투명 전환되어 서비스 중단을 0%로 유지합니다.
 
 ---
 

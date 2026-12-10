@@ -4,7 +4,9 @@
 #include "pc_v3/self_updater.hpp"
 #include "pc_v3/win32_webview2_host.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -66,7 +68,7 @@ struct PendingPairRequest {
     bool active = false;
     std::string req_id;
     std::string scheduler_ip;
-    uint16_t scheduler_port = 9988;
+    uint16_t scheduler_port = 9990;
     uint16_t scheduler_session_port = 9989;
     std::string scheduler_hwid;
     std::string scheduler_hostname;
@@ -82,7 +84,7 @@ struct PairingRecord {
     bool same_pc_linked = false;
     bool allow_same_pc_auto = true;
     std::string scheduler_ip;
-    uint16_t scheduler_port = 9988;
+    uint16_t scheduler_port = 9990;
     uint16_t scheduler_session_port = 9989;
     std::string scheduler_hwid;
     std::string scheduler_hostname;
@@ -274,7 +276,7 @@ void loadPairingFromFile(ClientAgentState& state) {
     state.pairing.same_pc_linked = pc_v3::jsonExtractBool(content, "same_pc_linked").value_or(false);
     state.pairing.allow_same_pc_auto = pc_v3::jsonExtractBool(content, "allow_same_pc_auto").value_or(true);
     state.pairing.scheduler_ip = pc_v3::jsonExtractString(content, "scheduler_ip").value_or("");
-    state.pairing.scheduler_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(content, "scheduler_port").value_or(9988));
+    state.pairing.scheduler_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(content, "scheduler_port").value_or(9990));
     state.pairing.scheduler_session_port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(content, "scheduler_session_port").value_or(9989));
     state.pairing.scheduler_hwid = pc_v3::jsonExtractString(content, "scheduler_hwid").value_or("");
     state.pairing.scheduler_hostname = pc_v3::jsonExtractString(content, "scheduler_hostname").value_or("");
@@ -306,6 +308,7 @@ std::string buildPairingStateJson(
         << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ", ";
     if (has_pending) {
         oss << "\"pending_request\": {"
+            << "\"active\": true, "
             << "\"req_id\": \"" << pc_v3::jsonEscape(state.pairing.pending.req_id) << "\", "
             << "\"scheduler_ip\": \"" << pc_v3::jsonEscape(state.pairing.pending.scheduler_ip) << "\", "
             << "\"scheduler_port\": " << state.pairing.pending.scheduler_port << ", "
@@ -326,8 +329,31 @@ bool dayMatchesCsv(const std::string& days_csv, int wday) {
     std::stringstream ss(days_csv);
     std::string tok;
     while (std::getline(ss, tok, ',')) {
+        size_t s = tok.find_first_not_of(" \t\r\n");
+        if (s == std::string::npos) continue;
+        size_t e = tok.find_last_not_of(" \t\r\n");
+        std::string clean = tok.substr(s, e - s + 1);
+        std::string lower = clean;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower == "*" || lower == "daily" || lower == "everyday" || clean == "매일") return true;
+        if (lower == "weekdays" || clean == "평일") {
+            if (wday >= 1 && wday <= 5) return true;
+            continue;
+        }
+        if (lower == "weekends" || clean == "주말") {
+            if (wday == 0 || wday == 6) return true;
+            continue;
+        }
+        if (lower == "sun" || lower == "sunday" || clean == "일") { if (wday == 0) return true; continue; }
+        if (lower == "mon" || lower == "monday" || clean == "월") { if (wday == 1) return true; continue; }
+        if (lower == "tue" || lower == "tuesday" || clean == "화") { if (wday == 2) return true; continue; }
+        if (lower == "wed" || lower == "wednesday" || clean == "수") { if (wday == 3) return true; continue; }
+        if (lower == "thu" || lower == "thursday" || clean == "목") { if (wday == 4) return true; continue; }
+        if (lower == "fri" || lower == "friday" || clean == "금") { if (wday == 5) return true; continue; }
+        if (lower == "sat" || lower == "saturday" || clean == "토") { if (wday == 6) return true; continue; }
         try {
-            if (std::stoi(tok) == wday) return true;
+            if (std::stoi(clean) == wday) return true;
         } catch (...) {
         }
     }
@@ -443,7 +469,7 @@ int main(int argc, char** argv) {
         if (state.pairing.scheduler_ip.empty()) {
             state.pairing.scheduler_ip = "127.0.0.1";
             state.pairing.scheduler_hostname = "이 PC (자동 연동)";
-            state.pairing.scheduler_port = 9988;
+            state.pairing.scheduler_port = 9990;
             state.pairing.scheduler_session_port = 9989;
         }
         savePairingToFile(state);
@@ -529,7 +555,8 @@ int main(int argc, char** argv) {
                             .value_or(jsonExtractString(plaintext_json, "kind").value_or("command"));
         auto action = jsonExtractString(plaintext_json, "cmd")
                           .value_or(jsonExtractString(plaintext_json, "action").value_or("alarm"));
-        auto rule_name = jsonExtractString(plaintext_json, "rule_name").value_or("Network Scheduled Rule");
+        auto rule_name = jsonExtractString(plaintext_json, "rule_name")
+                             .value_or(jsonExtractString(plaintext_json, "name").value_or("Network Scheduled Rule"));
         auto sched_time = jsonExtractString(plaintext_json, "time")
                               .value_or(jsonExtractString(plaintext_json, "schedule_time").value_or("00:00"));
         auto days_csv = jsonExtractString(plaintext_json, "days_csv").value_or("0,1,2,3,4,5,6");
@@ -636,7 +663,8 @@ int main(int argc, char** argv) {
                     for (const auto& nr : *structured) {
                         bool updated = false;
                         for (auto& er : state.rules) {
-                            if (er.rule_name == nr.rule_name && er.schedule_time == nr.schedule_time) {
+                            if ((!nr.id.empty() && er.id == nr.id) ||
+                                (er.rule_name == nr.rule_name && er.schedule_time == nr.schedule_time)) {
                                 er = nr;
                                 updated = true;
                                 break;
@@ -736,6 +764,7 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(state.mtx);
             std::ostringstream oss;
             oss << "{\"ok\": true, \"proto_ver\": \"3.0\", \"pairing_op\": \"lan_discover_ack\", "
+                << "\"app_role\": \"client\", "
                 << "\"hwid\": \"" << jsonEscape(license.deviceHwid()) << "\", "
                 << "\"hostname\": \"" << jsonEscape(nic.hostname) << "\", "
                 << "\"mac\": \"" << jsonEscape(nic.mac) << "\", "
@@ -749,7 +778,7 @@ int main(int argc, char** argv) {
         if (op == "pair_request") {
             std::string req_id = jsonExtractString(raw_json, "req_id").value_or("");
             std::string sched_ip = jsonExtractString(raw_json, "scheduler_ip").value_or(peer_ip);
-            uint16_t sched_port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(raw_json, "scheduler_port").value_or(9988), 1, 65535));
+            uint16_t sched_port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(raw_json, "scheduler_port").value_or(9990), 1, 65535));
             uint16_t sched_sess_port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(raw_json, "scheduler_session_port").value_or(9989), 1, 65535));
             std::string sched_hwid = jsonExtractString(raw_json, "scheduler_hwid").value_or("");
             std::string sched_host = jsonExtractString(raw_json, "scheduler_hostname").value_or(sched_ip);
@@ -906,7 +935,15 @@ int main(int argc, char** argv) {
             std::string cur_hhmm(hhmm);
             std::string cur_min(minute_key);
 
+            bool has_ui = false;
+            {
+                std::lock_guard<std::mutex> hlk(host_ptr_mtx);
+                has_ui = (active_host_ptr != nullptr);
+            }
+
             std::vector<ClientRule> to_trigger;
+            std::string headless_timer_action;
+            bool headless_force_close = true;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 for (const auto& r : state.rules) {
@@ -918,6 +955,17 @@ int main(int argc, char** argv) {
                     if (it != last_fired.end() && it->second == cur_min) continue;
                     last_fired[rkey] = cur_min;
                     to_trigger.push_back(r);
+                }
+                if (!has_ui && state.timer_running && !state.timer_paused) {
+                    if (state.remaining_seconds > 1) {
+                        state.remaining_seconds -= 1;
+                    } else {
+                        state.remaining_seconds = 0;
+                        state.timer_running = false;
+                        state.timer_paused = false;
+                        headless_timer_action = state.active_mode.empty() ? "alarm" : state.active_mode;
+                        headless_force_close = state.prefs.force_close;
+                    }
                 }
             }
 
@@ -934,6 +982,18 @@ int main(int argc, char** argv) {
                     Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 15);
                     int grace = (r.cmd == "shutdown" || r.cmd == "restart" || r.cmd == "reboot") ? 15 : 0;
                     hardware.executePowerAction(r.cmd, grace, r.force_close);
+                }
+            }
+
+            if (!headless_timer_action.empty()) {
+                if (headless_timer_action == "alarm" || headless_timer_action == "notify") {
+                    Win32WebView2Host::showRuleNotificationModal30s("Remote Countdown Timer", headless_timer_action, 30);
+                } else {
+                    int grace = (headless_timer_action == "shutdown" || headless_timer_action == "restart" || headless_timer_action == "reboot") ? 15 : 0;
+                    hardware.executePowerAction(headless_timer_action, grace, headless_force_close);
+                }
+                if (transport.isSessionConnected()) {
+                    transport.sendClientSessionFrame(buildTelemetryPayload());
                 }
             }
 

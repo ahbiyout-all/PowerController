@@ -8,7 +8,7 @@
 
 PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
 * **`PowerController.exe` (`PowerController_Setup_v3.0.0.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
-* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.0.0.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP 9988/UDP 9985·9986/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
+* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.0.0.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP `9988`/`9989`/`9990`·UDP `9985`/`9986`/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
 
 ### 1. ⏱ 실시간 간편 제어 및 시간 타이머 (Timer)
 *   **지연 타이머 예약**: "몇 시간, 몇 분, 몇 초 후에 컴퓨터를 꺼줘"와 같은 시간 차원 지연을 세밀하게 제어할 수 있습니다.
@@ -68,17 +68,12 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
     *   `CUSTOM_PORT=xxxx npm run dev`: 원하는 포트로 자유롭게 지정
 *   AI Studio 클라우드 환경(포트 3000)과의 100% 호환성을 유지합니다.
 
-### 11. 📐 2열 대칭 옵션 체크박스 및 10pt 고해상도 가독성 최적화 (v2.8.1)
-*   **2열 대칭 레이아웃**: 메인 창 상단의 핵심 옵션 체크박스가 좌우 2열 대칭 구조로 정돈되어, 텍스트가 겹치거나 우측으로 잘리는 현상이 완벽히 해소되었습니다:
-    *   `[📌 상단 고정]` | `[🖥️ 스케줄러 팝업창 열기]`
-    *   `[⚙️ 시작 시 자동 실행]` | `[📥 부팅 시 트레이]`
-    *   `[📁 최소화 시 트레이]` | `[⚡ 강제 닫기 (/f)]`
-    *   `[📡 원격 예약 수신 허용 (포트 9988)]` (전체 가로폭 확보)
-*   **10pt 시인성 하한선**: 모든 라벨, 버튼, 안내 문구의 글꼴 크기를 최하 10pt로 상향하여 고해상도(QHD, 4K) 모니터에서도 선명하게 읽을 수 있습니다.
-*   **팝업창 자동 크기 맞춤(Auto-fit)**: 안내 메시지 내용의 길이에 따라 창 크기가 자동으로 유연하게 조절됩니다.
+### 11. 📐 일반 사용자용 표준 4탭 레이아웃 & 환경 설정 연결 관리 (v3.0.0)
+*   **목적별 깔끔한 화면 분리**: 일반 사용자용 `PowerController.exe`는 최초 실행 시 **베이지(Beige) 테마 · 860×630** 크기의 간결한 4탭(`간편 제어`, `반복 스케줄`, `동작 기록`, `환경 설정`) 유틸리티로 동작합니다.
+*   **간단한 원격 연결 승인 및 해제**: 복잡한 IP·방화벽·라이선스 UI를 메인 화면에 노출하지 않고, **`[환경 설정]` 탭 내부에만** 동일 PC 자동 연동 상태 표시와 원격 관리자의 P-256 ECDH 연결 요청 시 4자리 SAS 코드 **[승인 / 거절]** 및 **[연결 해제]** 카드만 깔끔하게 제공합니다.
 
-### 12. 🛡️ Windows Defender 방화벽 무음 통과 및 조직 관리 차단 해소 (v2.8.1)
-*   메인 및 커맨더 프로그램이 설치 프로그램(`PowerController.iss`) 또는 기동 시 방화벽 규칙을 자동으로 사전 등록하여, 공용 네트워크 접속 시에도 "이 설정은 조직에서 관리합니다" 보안 팝업이 일절 발생하지 않습니다.
+### 12. 🛡️ Windows Defender 방화벽 무음 통과 및 조직 관리 차단 해소
+*   `PowerController_Setup_v3.0.0.exe` 및 `PowerNetworkScheduler_Setup_v3.0.0.exe` 설치 시 또는 앱 기동 시 `FirewallNative.dll` COM 엔진이 두 앱 및 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**) 규칙을 자동 등록하여 "이 설정은 조직에서 관리합니다" 보안 팝업을 방지합니다.
 *   포터블 사용자는 프로그램 폴더의 `Register_Firewall_Rules.bat` 파일을 마우스 우클릭 후 **[관리자 권한으로 실행]**하여 원클릭으로 방화벽을 영구 승인할 수 있습니다.
 
 ### 13. 🎯 10대 인기 스케줄 프리셋 원클릭 자동 완성 (v2.9.0)
@@ -95,15 +90,12 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
     10. `🚨 긴급 정지 비상 알람`: 지정 시각 비프 경고 및 작업자 호출
 *   프리셋을 선택하면 규칙명, 전원 모드, 시각, 요일, 경고문, 강제 종료 플래그(`/f`)가 즉시 최적의 값으로 자동 채워집니다.
 
-### 14. 🛑 원격 대상 PC 즉시 전원 제어 (Immediate Power Actions) (v2.9.0)
-*   독립형 네트워크 스케줄러(`PowerNetworkScheduler.exe`)에서 특정 원격 PC를 선택한 후, 대기 시간 없이 즉시 원격 제어할 수 있는 긴급 제어 명령을 지원합니다:
-    *   `🛑 대상 PC 즉시 종료 (Shutdown Now)`: 대상 컴퓨터를 즉각 안전하게 전원 종료.
-    *   `🔄 대상 PC 즉시 다시시작 (Reboot Now)`: 원격 업데이트 적용 또는 시스템 리셋을 위해 즉시 재부팅.
+### 14. 🛑 원격 대상 PC 즉시 전원 제어 및 실시간 타이머 원격 제어 (v3.0.0)
+*   `PowerNetworkScheduler.exe` 또는 웹 관제 타워에서 선택된 원격 PC에 대해 대기 시간 없이 즉시 전원 명령(**종료 / 재시작 / 절전 / 화면 끄기 / 잠금 / 알람**)을 실행할 수 있습니다.
+*   또한 클라이언트 PC에서 카운트다운 중인 타이머를 관제 타워에서 실시간으로 **원격 일시정지(Pause) · 재개(Resume) · 취소(Cancel)**할 수 있으며, 대상 PC가 꺼져 있을 경우 대기 큐에 저장되었다가 부팅 시 자동 전달됩니다.
 
-### 15. 📜 라이선스 및 약관 고지서 한국어/영어 2종류 실시간 전환 열람 (v2.9.1)
-*   메인 창 하단의 **[📄 라이선스 및 약관 동의 고지서]**를 클릭하면 오픈소스 및 사용권 계약서 전문 팝업이 나타납니다.
-*   팝업 상단의 **`[ 🇰🇷 KO ]` / `[ 🇺🇸 EN ]`** 버튼을 클릭하여 한국어 및 영어 2종류의 표준 MIT 라이선스 및 서드파티 라이브러리(pystray, Pillow, PyInstaller, Tkinter) 고지사항을 자유롭게 전환하여 열람할 수 있습니다.
-*   안전 수칙: 라이선스 고지서 열람 시 실행 중이던 예약 타이머는 오작동 방지를 위해 즉시 안전 정지됩니다.
+### 15. 📜 한/영 사용권 계약 및 오픈소스 고지서 열람
+*   설치 마법사(`PowerController.iss`, `PowerNetworkScheduler.iss`) 및 앱 내 정보/라이선스 안내에서 한국어(`LICENSE_ko.txt`)·영어(`LICENSE_en.txt`) 표준 MIT 라이선스와 WebView2 SDK·프론트엔드(React/Tailwind/Lucide/Motion)·보조 오픈소스 고지사항을 언제든지 확인할 수 있습니다.
 
 ### 16. 🔑 상용 HWID 라이선스 인증 센터 (`PCR3`, v3.0.0)
 * 상단 배지 또는 설정 메뉴에서 **상용 라이선스 모달**을 열어 현재 PC의 하드웨어 ID(`PC30-XXXX-XXXX-XXXX`)와 활성 등급을 확인할 수 있습니다:
@@ -159,46 +151,43 @@ PowerController v3.0.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 *   **지속형 경고 토스트 (<15%)**: 전원 제어 타이머 동작 중 배터리가 15% 이하로 떨어지면 AC 어댑터 연결을 유도하는 persistent 토스트 알림 표출.
 *   **스마트 절전 모드 (<20%)**: 배터리 20% 이하 감지 시 상단 고정 위젯 투명도를 45% 이하로 자동 낮추고 배경 애니메이션을 감쇠시켜 배터리 소모 차단.
 
-### 28. 🛠️ 12대 순수 창작 C/C++ 네이티브 DLL 시스템 (v2.9.2)
-*   **PowerCoreNative, NetBeaconEngine, FirewallNative, SysPowerHook, ScheduleCrypto, DiskFlushNative, AudioDimmerNative, DisplayDdcNative, LowLevelInputIdleNative, CommanderTcpDispatcherNative, CommanderPingScannerNative, PowerExecNative** 등 12개 순수 C/C++ 네이티브 DLL이 탑재되어, 외부 라이브러리 설치나 CLI 콘솔 깜빡임 없이 초고속(0.0001초~0.05초) OS 전원·네트워크·디스크·오디오·방화벽 제어를 수행합니다.
+### 28. 🛠️ 12대 순수 창작 C/C++ 네이티브 DLL 시스템 (v3.0.0)
+*   **PowerCoreNative, NetBeaconEngine, FirewallNative, SysPowerHook, ScheduleCrypto, DiskFlushNative, AudioDimmerNative, DisplayDdcNative, LowLevelInputIdleNative, CommanderTcpDispatcherNative, CommanderPingScannerNative, PowerExecNative** 등 12개 순수 C/C++ 네이티브 DLL이 `NativeHardwareSuite`를 통해 로드되어, 외부 라이브러리 설치나 CLI 콘솔 깜빡임 없이 초고속(0.0001초~0.05초) OS 전원·네트워크·디스크·오디오·방화벽 제어를 수행합니다.
 *   자세한 아키텍처 및 C ABI 명세는 [`pure_custom_dll_architecture.md`](./pure_custom_dll_architecture.md) 및 [`dll_specification.md`](./dll_specification.md) 문서를 참고하십시오.
 
-### 29. 🎛️ 개별 디바이스 원격 제어판 (`DeviceController`) (v2.9.2)
-*   웹 대시보드 사이드바/모달 및 데스크톱 시뮬레이터 4번째 창(`DeviceController.exe`)에서 동일 LAN 상에 스캔된 PC들을 디바이스 카드 단위로 한눈에 확인할 수 있습니다.
-*   각 디바이스마다 개별 **⚡ 즉시 종료(Shutdown)**, **🔄 즉시 재시작(Restart)**, **🌙 즉시 절전(Sleep)** 버튼을 원클릭으로 실행할 수 있으며, 브로드캐스트 공유 기능과 함께 안전하게 동작합니다.
+### 29. 🔗 동일 PC 자동 연동 · LAN 자동 탐지 & P-256 ECDH 4자리 SAS 승인 페어링 (v3.0.0)
+*   **동일 PC 자동 연동**: 같은 Windows PC에 `PowerController.exe`와 `PowerNetworkScheduler.exe`가 함께 설치되어 있으면 별도의 시크릿 입력이나 복사 없이 즉시 자동 연동됩니다.
+*   **LAN 자동 탐지 및 4자리 SAS 보안 페어링**: 원격 PC는 관제 타워에서 **[LAN 자동 탐지]**를 누르면 자동으로 탐색되며, **[연결 요청]** 시 클라이언트 `PowerController` **[환경 설정]** 탭에 4자리 확인 코드(SAS)가 표시됩니다. 코드 일치 확인 후 **[승인]**하면 ECDH P-256 키 교환으로 안전하게 연동되고, **[연결 해제]** 시 시크릿이 즉시 재발급되어 연결이 끊어집니다.
 
-### 30. 🌐 브라우저/OS 언어 자동 감지(`KO`/`EN`) 및 동적 다국어 스크립트 생성 (v2.9.2)
+### 30. 🌐 브라우저/OS 언어 자동 감지(`KO`/`EN`) 및 동적 다국어 지원 (v3.0.0)
 *   최초 접속 시 사용자의 브라우저 및 OS 기본 언어(`navigator.language`)를 자동 감지하여 한국어(`KO`) 또는 영어(`EN`)로 UI 전체를 즉시 표시합니다.
-*   상단 언어 토글로 언제든 수동 전환할 수 있으며, **`Auto Reset`** 버튼을 누르면 수동 고정(`Manual`)을 해제하고 브라우저 자동 감지 상태로 복원됩니다.
-*   선택된 언어에 따라 웹 대시보드·데스크톱 네이티브 뷰 레이블뿐만 아니라, 내장 **Python 및 Inno Setup 스크립트 생성기**가 출력하는 코드 주석까지 실시간 번역됩니다.
+*   상단 언어 토글로 언제든 수동 전환할 수 있으며, **`Auto Reset`** 버튼을 누르면 브라우저 자동 감지 상태로 복원됩니다.
 
-### 31. 🎨 4대 테마 라이트 모드(`White`/`Beige`) 고대비 가독성 최적화 (v2.9.2)
-*   밝은 테마(화이트·베이지) 사용 시 웹 상단 고정 컴팩트 위젯(`CompactWidget`)과 데스크톱 네이티브 4개 창·환경설정 모달의 모든 텍스트·입력창·배지가 고대비 팔레트로 자동 전환되어 선명한 가독성을 제공합니다.
+### 31. 🎨 4대 테마 라이트 모드(`White`/`Beige`) 고대비 가독성 최적화 (v3.0.0)
+*   최초 시작 테마인 베이지(`Beige`)를 포함한 4대 테마(베이지·화이트·그레이·다크) 전환 시 웹 상단 고정 컴팩트 위젯(`CompactWidget`)과 데스크톱 WebView2 화면·모달의 모든 텍스트·입력창·배지가 고대비 팔레트로 자동 전환되어 선명한 가독성을 제공합니다.
 
 ---
 
 ## 🎵 사운드 & 오디오 테마 가이드
 
-*   **클래식 비프 (Classic Beep)**: 원초적이고 명료한 표준 주파수 시그널 사운드.
-*   **SF 신스 (Sci-Fi Synth)**: 주파수 램핑 변조가 가미된 미래지향적 테크 음향.
-*   **아늑한 멜로디 (Cozy Chime)**: 피로감을 덜어주는 부드러운 오르골/화음 멜로디.
+*   **7대 프리미엄 사운드 테마**: 클래식 벨(`classic`), 마림바(`marimba`), 크리스탈 차임(`crystal`), SF 신스(`scifi`), 웨스트민스터 차임(`westminster`), 긴급 경보(`urgent`), 버블 팝(`bubble`) 사운드를 지원하며 상단 헤더/툴바 Mute All 토글로 즉시 음소거할 수 있습니다.
 
 ---
 
-## 🌐 50대 컴퓨터실 원격 스케줄 전송기 (Network Remote Scheduler & Lab Fleet)
+## 🌐 50대 컴퓨터실 원격 통합 관제 타워 (`PowerNetworkScheduler.exe`)
 
-*   **좌석 배치 그리드 & 상세 목록 듀얼 뷰**: `PowerNetworkScheduler.exe` 및 웹 대시보드 `[50대 관제]` 탭에서 `5열/8열/10열` 교실 좌석 배치 그리드와 정렬 가능한 상세 테이블을 실시간 전환하며 50대 PC의 온라인·오프라인·활성 타이머 카운트다운 상태를 한눈에 파악합니다.
-*   **IP 대역 스캔 & CSV 좌석 일괄 등록**: 시작 IP~끝 IP 대역 스캔으로 50석을 한 번에 등록하거나, `seat_no,ip,mac,hostname,group,row,col,memo` 형식의 CSV 파일로 좌석표를 일괄 가져오기/내보내기할 수 있습니다.
-*   **병렬 전송(24 워커) & 실패 PC 원클릭 재시도**: 스케줄 배포·즉시 전원 제어(종료/재시작/절전/화면끔/알람)·규칙 초기화를 병렬 스레드로 고속 실행하며, 실패한 PC가 있으면 `[Retry Failed (N)]` 버튼으로 실패 대상만 즉시 재전송합니다.
-*   **교시·일과별 프로필 배포 & 순차 WOL 기상**: 정규 일과, 야간 절전, 실기시험 집중 통제, 주말 점검 프로필을 원클릭 일괄 배포하고, 꺼진 PC들은 `100ms~1000ms` 간격 순차 Wake-on-LAN으로 전원 스파이크 없이 기상시킵니다.
-*   **Receiver (수신)**: 클라이언트 PC가 `TCP 9988` 수신 대기 상태에서 전송된 규칙·프로필·즉시 전원 명령을 받아 `power_scheduler_rules.json` 및 실시간 타이머 폴링 응답(`query_status` / `poll_packet`)을 처리합니다.
+*   **좌석 배치 그리드 & 상세 목록 듀얼 뷰**: `PowerNetworkScheduler.exe` 및 웹 대시보드 `[50대 관제]` 탭에서 `5열/8열/10열` 교실 좌석 배치 그리드와 정렬 가능한 상세 테이블을 실시간 전환하며 50대 PC의 온라인·오프라인·세션 연결·페어링 상태·활성 타이머 카운트다운을 한눈에 파악합니다.
+*   **TCP `9989` 상시 양방향 세션 & 실시간 이벤트 동기화**: 페어링된 클라이언트 PC는 TCP `9989` 상시 세션을 유지하며, 타이머 시작·일시정지·재개·종료 및 스케줄 규칙 변경이 지연 없이 실시간으로 관제 타워에 동기화됩니다.
+*   **오프라인 PC 대기 명령 자동 전달 (Offline Queue)**: 전원이 꺼져 있거나 오프라인인 PC에 전원 제어·규칙 동기화·타이머 명령을 예약해 두면 대기 큐에 보관되며, 해당 PC가 부팅되거나 세션이 복귀할 때 자동으로 전달됩니다.
+*   **클라이언트 PC 스케줄 규칙 원격 조회·동기화 & 타이머 원격 제어**: 관제 타워 우측 제어 패널에서 각 PC에 저장된 스케줄 규칙을 원격으로 조회·수정·삭제 동기화할 수 있으며, 실행 중인 카운트다운 타이머도 원격으로 일시정지·재개·취소할 수 있습니다.
+*   **IP 대역 스캔 · CSV 좌석 일괄 등록 · 병렬 전송 & 순차 WOL**: 시작 IP~끝 IP 대역 스캔으로 50석을 한 번에 등록하거나 RFC-4180 CSV 파일로 좌석표를 가져오기/내보내기할 수 있으며, 최대 24스레드 병렬 전송(`Retry Failed` 지원)과 교시별 프로필 배포, `100ms~1000ms` 순차 Wake-on-LAN 기상을 지원합니다.
+*   **Receiver (수신)**: 클라이언트 PC는 `TCP 9988`/`9989` · `UDP 9985`/`9986` 채널로 수신된 규칙·프로필·타이머 제어·즉시 전원 명령을 `EnvelopeV3` + `ReplayGuard` 검증 후 `%LOCALAPPDATA%\PowerController\power_scheduler_rules.json`에 반영합니다.
 
 ---
 
-## 💾 원클릭 스케줄 복사 배포기 (Schedule Share Injector)
+## 💾 오프라인 스케줄 배포 파일 및 스크립트 생성기
 
-*   폐쇄망 및 다이렉트 소켓 통신이 불가능한 환경을 위해, 마스터 규칙이 포함된 단일 실행 파일(`ApplySharedSchedules.exe`)을 원클릭으로 생성하여 USB 등으로 배포 및 자동 동기화할 수 있습니다.
-*   스케줄 변경 시 `schedule_share_builder.py`가 실시간으로 자동 갱신됩니다.
+*   폐쇄망 또는 다이렉트 소켓 통신이 불가능한 환경에서는 웹 대시보드의 **[스크립트 생성]** 도구 또는 교시별 프로필 JSON 내보내기 기능을 활용해 일괄 배포용 스케줄 설정을 생성할 수 있습니다. *(레거시 Python 보조 스크립트 `schedule_share_builder.py` / `ApplySharedSchedules.exe` 역시 동등한 HMAC 무결성 검증을 지원합니다.)*
 
 ---
 

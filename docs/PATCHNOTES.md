@@ -58,6 +58,18 @@
 - **상시 양방향 TCP `9989` 세션 & `/ws/fleet` 실시간 이벤트 허브**: C++20 `startSessionServer`/`startSessionClient`(TCP `9989`), `subscribeCppHostEvents`, Express RFC 6455 `/ws/fleet` WebSocket(CSWSH 가드 포함)을 통합해 실시간 상태·타이머·규칙·대기 큐 변경을 즉시 반영합니다.
 - **오프라인 대기 명령 큐, 원격 규칙 조회·동기화 & 실시간 타이머 제어**: 오프라인 PC로 보낸 제어/규칙/타이머 명령은 TTL 큐에 보존되었다가 부팅·재접속 시 자동 전달되며, 관제 타워에서 클라이언트 PC의 스케줄 규칙 조회·편집 동기화 및 실행 중인 타이머의 원격 일시정지/재개/취소를 실시간 수행할 수 있습니다.
 
+### 🛡️ 8. 전수 자아성찰(Deep Audit) 6차 런타임·세션·동기화 결함 수정 & SSOT v3.0.0 문서 완결 (2026-12-10)
+- **DHCP IP 변경 대응 오프라인 대기 큐 HWID 매칭 보강 (`network_scheduler_main.cpp`, `server.ts`)**: 오프라인 PC가 재부팅 중 DHCP로 IP가 변경되더라도 `flushPendingQueueForHost`·UDP `9986` 비콘·`/api/fleet/poll`이 IP뿐 아니라 `hwid` 기준으로 대기 명령을 자동 전달하고 호스트 상태를 정밀 갱신하도록 수정.
+- **`--headless` CLI 타이머 집행 및 페어링 UI 상태 보강 (`power_controller_main.cpp`)**: `--headless` 모드에서도 `scheduler_thread`가 1초 주기로 `remaining_seconds`를 감소시켜 `0`초 도달 시 `active_mode`(`force_close` 포함)를 실제 실행하고 연결 세션에 전파하며, `buildPairingStateJson`의 `pending_request.active` 플래그 누락 수정.
+- **원격 규칙 동기화(`days_csv` / `force_close`) & 실시간 ACK 전파 완성 (`network_scheduler_main.cpp`, `server.ts`, `DesktopAppView.tsx`)**: `sync_device_rules` 및 `/api/fleet/rules/sync`가 `days_csv`·`force_close` 옵션과 빈 `replace("[]")`/`delete` 캐시 정리를 누락 없이 반영하도록 수정하고, `/api/fleet/scan`·`/api/fleet/poll`·`/api/fleet/security`의 `timerPaused`/`paired`/`samePcLinked`/`sessionConnected` 동기화 누락 교정.
+- **SSOT 버전 스크립트 보존 및 방화벽·릴리스 동기화 (`native/firewall_native.cpp`, `build_all_platforms.bat`, `sync_version.py`, `release.yml`, `docs/*`)**: `FirewallNative` 기본 버전 `L"3.0.0"` 승격, 배치 스크립트 동적 루프 변수(`%%i`) 보존, TCP `9989` 릴리스 노트 및 `/docs/` 20종·`README.md`·`walkthrough.md` 전면 현행화 완료.
+
+### 🔍 9. 전수 자아성찰(Deep Audit) 7차 동시 실행 포트 충돌 · 세션 무효화 · 실데이터 · WebSocket 제어 프레임 완성 (2026-12-10)
+- **동일 PC 페어링 포트 충돌 해소 (`TCP 9990` 전용 분리 & 방화벽 통합)**: `PowerNetworkScheduler.exe` 및 `server.ts`의 P-256 ECDH 페어링 리스너를 전용 `TCP 9990`으로 분리해 동일 PC의 `PowerController.exe`(`TCP 9988`)와 동시 기동·페어링이 가능하도록 개선하고, `FirewallNative`·`win32_webview2_host.cpp`·`PowerNetworkScheduler.iss`·`Register_Firewall_Rules.bat`·`scriptGenerators.ts`에 `TCP 9989/9990` 규칙 반영.
+- **시크릿 회전/연결 해제 시 활성 세션 즉시 차단 (`disconnectAllSessions`)**: `NetV3Transport::disconnectAllSessions()` 신설 및 `set_site_secret`·`updateRuntimeSiteSecret` 연동으로 키 회전 시 기존 TCP `9989` 세션 소켓을 즉시 닫고 상태를 초기화하도록 강화.
+- **네이티브/서버 심층 엔진 보강 (`crypto_v3`, `self_updater`, `network_scheduler_main`, `power_controller_main`, `server.ts`)**: 깊이 인식(`obj_depth == 1`) JSON 키 탐색기 적용, `SelfUpdater` UTF-8 멀티바이트 경계 클리핑 적용, `stale_reaper_thread` 및 5초 주기 25초 무응답 오프라인 리퍼 추가, `discover_lan_agents`·`/api/fleet/discover` UDP `lan_discover_ack` 수신 및 `app_role` 구분, `migrateHostByHwid` DHCP IP 이관·대기 큐 오프라인 상태 정정 및 `/ws/fleet` RFC 6455 Ping/Pong·Close 에코 구현.
+- **프론트엔드 가짜 기본값 제거 및 상태 동기화 (`AdvancedScheduler`, `FavoritesManager`, `DesktopAppView`, `LabNetworkFleetPanel`)**: 첫 로드 가짜 기본 스케줄·즐겨찾기 주입 제거, 일회성(`once`) 스케줄 날짜(`YYYY-MM-DD`) 매칭 및 불변 갱신 전환, `DesktopAppView` `currentLangRef`/`currentSoundThemeRef` 기반 이벤트 로그/요일 디코딩 최신화, `hibernate` 전원 오프라인 반영.
+
 ---
 
 ## [v2.9.2] - 2026-10-17 (개별 디바이스 제어판, 자동 언어 감지, 4대 테마 고대비 및 전수 감사 픽스)

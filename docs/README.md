@@ -9,19 +9,22 @@
 | 문서명 | 파일 링크 | 주요 내용 및 대상 |
 | :--- | :--- | :--- |
 | **버전 관리 정책 (Versioning Policy)** | [`versioning_policy.md`](./versioning_policy.md) | **Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH) 3단계 원칙** 및 Single Source of Truth 동기화 규칙 |
-| **패치 노트 (Patch Notes)** | [`patch_notes.md`](./patch_notes.md) | 버전별 변경 이력, 신규 기능(Features) 및 버그 수정(Fixes) 상세 기록 |
+| **패치 노트 (핵심 요약)** | [`PATCHNOTES.md`](./PATCHNOTES.md) | v2.9.0~v3.0.0 Commercial 주요 릴리즈 핵심 변경 사항 및 감사 패치 요약 |
+| **패치 노트 (전체 이력)** | [`patch_notes.md`](./patch_notes.md) | v1.0.0부터 최신 v3.0.0까지 전체 버전별 기능 추가 및 버그 수정 상세 기록 |
+| **실행 로드맵 & 검증 게이트** | [`ROADMAP.md`](./ROADMAP.md) | v3.0.0 Commercial 구현 인벤토리(`TSK-*`), 전수 감사 이력 및 6대 검증 게이트 현황 |
+| **공식 릴리스 블로그 가이드** | [`BLOG_RELEASE.md`](./BLOG_RELEASE.md) | 공식 Blogger 배포용 10단계 표준 릴리즈 포스트 및 다운로드 안내 |
 | **GitHub 배포 & CI/CD 가이드** | [`GITHUB_GUIDE.md`](./GITHUB_GUIDE.md) | GitHub 원클릭 업로드(`push_to_github.bat`), 동적 버전 연동, GitHub Actions CI/CD 자동 릴리즈 |
-| **사용자 가이드 (User Manual)** | [`user_guide.md`](./user_guide.md) | 일반 사용자를 위한 기능 안내 (타이머, 스케줄러, 위젯 커스터마이징, 네트워크 전송, 모바일 원격 제어 등) |
-| **설치 및 패키징 가이드 (Installation)** | [`installation_guide.md`](./installation_guide.md) | CMake + Inno Setup 6 배포용 인스톨러 컴파일, WebView2 SDK 번들링, 무인 설치/제거 안내 |
-| **개발자 가이드 (Development)** | [`development.md`](./development.md) | C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어, 양방향 JSON-RPC 브리지 및 Vite 개발 환경 |
-| **순수 창작 DLL 명세서 (DLL Specification)** | [`dll_specification.md`](./dll_specification.md) | 12대 순수 창작 DLL C ABI 인터페이스, `PowerExecNative` 및 C++/Python 바인딩 명세 |
+| **사용자 가이드 (User Manual)** | [`user_guide.md`](./user_guide.md) | 일반·관리자 사용자를 위한 기능 안내 (타이머, 스케줄러, 위젯, 동일 PC 연동/SAS 페어링, 원격 동기화, PWA) |
+| **설치 및 패키징 가이드 (Installation)** | [`installation_guide.md`](./installation_guide.md) | CMake + Inno Setup 6 이중 인스톨러 컴파일, WebView2 SDK 번들링, 방화벽·무인 설치/제거 안내 |
+| **개발자 가이드 (Development)** | [`development.md`](./development.md) | C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어, JSON-RPC·`/ws/fleet` 브리지 및 Vite 개발 환경 |
+| **순수 창작 DLL 명세서 (DLL Specification)** | [`dll_specification.md`](./dll_specification.md) | 12대 순수 창작 DLL C ABI 인터페이스, `PowerExecNative` 및 C++20/Python 바인딩 명세 |
 | **순수 창작 DLL 아키텍처 (DLL Architecture)** | [`pure_custom_dll_architecture.md`](./pure_custom_dll_architecture.md) | 12대 순수 창작 네이티브 C/C++ DLL 아키텍처, 동작 원리, 전수 감사 수정 및 컴파일 매트릭스 |
-| **보안 가이드라인 (Security Guidelines)** | [`security_guidelines.md`](./security_guidelines.md) | Commercial v3.0 HMAC-SHA256 봉투 암호화, ReplayGuard, v2.9.x 차단 및 HWID 라이선스 보안 지침 |
-| **네트워크 스케줄러 프로토콜 명세 (AI-Ready)** | [`network_scheduler_protocol.md`](./network_scheduler_protocol.md) | Commercial Protocol v3.0 (`proto_ver: "3.0"`), TCP 9988·UDP 9986/9985·WOL, 봉투 암호화 및 TS/C++ 참조 구현 |
-| **작업 로그 및 로드맵 (WorkLog)** | [`WorkLog.md`](./WorkLog.md) | C++20 Commercial v3.0.0 전환·전수 자아성찰(Deep Audit) 작업 기록 및 로드맵 완수 이력 |
+| **보안 가이드라인 (Security Guidelines)** | [`security_guidelines.md`](./security_guidelines.md) | Commercial v3.0 HMAC-SHA256 봉투, P-256 ECDH+SAS 페어링, ReplayGuard, CSWSH/SSRF 방어 및 HWID 라이선스 지침 |
+| **네트워크 스케줄러 프로토콜 명세 (AI-Ready)** | [`network_scheduler_protocol.md`](./network_scheduler_protocol.md) | Commercial Protocol v3.0 (`proto_ver: "3.0"`), TCP `9988`/`9989`·UDP `9986`/`9985`·WOL, P-256 페어링·큐 동기화 명세 |
+| **작업 로그 및 로드맵 (WorkLog)** | [`WorkLog.md`](./WorkLog.md) | C++20 Commercial v3.0.0 전환·전수 자아성찰(Deep Audit) 작업 기록 및 12대 DLL 로드맵 완수 이력 |
 | **데스크톱 문제 해결 가이드** | [`desktop_troubleshooting_guide.md`](./desktop_troubleshooting_guide.md) | WebView2 런타임/캐시 UAC 문제 해결, `%LOCALAPPDATA%` 격리, CMake/`build_cpp.bat` 재컴파일 절차 |
-| **강제 종료 가이드 (Force Close Guide)** | [`force_close_guide.md`](./force_close_guide.md) | 실행 중인 프로그램 강제 종료 플래그(`/f`) 동작 원리, 기본 활성화 정책 및 안전 수칙 |
-| **오픈소스 라이선스 (License)** | [`LICENSE.md`](./LICENSE.md) | MIT 라이선스 및 법적 저작권 고지 (Copyright (c) 2026 AhBiYout) |
+| **강제 종료 가이드 (Force Close Guide)** | [`force_close_guide.md`](./force_close_guide.md) | C++20 `PowerExecNative`/React/폴백 강제 종료 플래그(`/f`) 동작 원리, 기본 활성화 정책 및 안전 수칙 |
+| **오픈소스 라이선스 (License)** | [`LICENSE.md`](./LICENSE.md) | MIT 라이선스 및 WebView2·프론트엔드·보조 오픈소스 법적 고지 (`LICENSE_ko.txt`, `LICENSE_en.txt`) |
 
 ---
 

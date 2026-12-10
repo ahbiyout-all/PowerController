@@ -264,6 +264,8 @@ bool NativeHardwareSuite::ensureFirewallPorts(uint16_t tcp_port, uint16_t udp_by
             fn_port(L"PowerController TCP Custom Port", 6, port_buf, 1);
             _snwprintf(port_buf, 15, L"%d", 9989);
             fn_port(L"PowerController TCP Session Hub", 6, port_buf, 1);
+            _snwprintf(port_buf, 15, L"%d", 9990);
+            fn_port(L"PowerController TCP Pairing", 6, port_buf, 1);
             _snwprintf(port_buf, 15, L"%d", udp_beacon);
             fn_port(L"PowerController UDP Beacon", 17, port_buf, 1);
             _snwprintf(port_buf, 15, L"%d", udp_bypass);
@@ -1516,6 +1518,7 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
             return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Site secret must be at least 8 characters\"}";
         }
         transport_.setSiteSecret(next_secret);
+        transport_.disconnectAllSessions();
         saveSiteSecret(dataDirName(), next_secret);
         std::string fp = CryptoV3::sha256Hex("fp:" + next_secret).substr(0, 12);
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"fingerprint\": \"" + jsonEscape(fp) + "\", \"message\": \"Site secret updated\"}";
