@@ -70,6 +70,12 @@
 - **네이티브/서버 심층 엔진 보강 (`crypto_v3`, `self_updater`, `network_scheduler_main`, `power_controller_main`, `server.ts`)**: 깊이 인식(`obj_depth == 1`) JSON 키 탐색기 적용, `SelfUpdater` UTF-8 멀티바이트 경계 클리핑 적용, `stale_reaper_thread` 및 5초 주기 25초 무응답 오프라인 리퍼 추가, `discover_lan_agents`·`/api/fleet/discover` UDP `lan_discover_ack` 수신 및 `app_role` 구분, `migrateHostByHwid` DHCP IP 이관·대기 큐 오프라인 상태 정정 및 `/ws/fleet` RFC 6455 Ping/Pong·Close 에코 구현.
 - **프론트엔드 가짜 기본값 제거 및 상태 동기화 (`AdvancedScheduler`, `FavoritesManager`, `DesktopAppView`, `LabNetworkFleetPanel`)**: 첫 로드 가짜 기본 스케줄·즐겨찾기 주입 제거, 일회성(`once`) 스케줄 날짜(`YYYY-MM-DD`) 매칭 및 불변 갱신 전환, `DesktopAppView` `currentLangRef`/`currentSoundThemeRef` 기반 이벤트 로그/요일 디코딩 최신화, `hibernate` 전원 오프라인 반영.
 
+### 🛠️ 10. 전수 자아성찰(Deep Audit) 8차 C++20 Release 빌드 안정화 · 스레드/소켓 안전성 · 전원 취소/HWID/방화벽 정합화 (2026-12-11)
+- **MSVC Release(`-DNDEBUG`) `cpp_v3_test.exe` `__fastfail(0xC0000409)` 크래시 수정 (`cpp_v3_test.cpp`)**: `<cassert>` `assert(...)`가 Release 빌드에서 소거되어 부수효과가 생략되던 문제를 `PC_REQUIRE(cond)` 상시 검증 매크로로 교체하고 취소 회귀 테스트 추가.
+- **소켓·워커 스레드 수명 & 이중 닫힘 방지 (`net_v3_transport.hpp/.cpp`)**: `WorkerGuard` 워커 드레인, 리스너 소켓 값 캡처, `send_mutex` 하 소켓 1회 정리 적용.
+- **HWID MAC 열거 버퍼 재할당 & 전원 취소·DHCP 세션 정합 (`license_engine.cpp`, `win32_webview2_host.cpp`, `power_controller_main.cpp`, `network_scheduler_main.cpp`, `server.ts`)**: `GetAdaptersAddresses` 오버플로 재할당, `"cancel"` 전원 취소 실동작 연결, `rules_list`/세션 종료 HWID 폴백 매칭 보강.
+- **스크립트·UI·인스톨러·방화벽·SSOT 보완 (`scriptGenerators.ts`, `FavoritesManager.tsx`, `PowerNetworkScheduler.iss`, `native_bridge.py`, `sync_version.py`, `release.yml`)**: Python f-string 포맷 수정, 즐겨찾기 입력 클램핑, `TCP 9989/9990` 방화벽 규칙 및 `v3.0.0` SSOT 동기화.
+
 ---
 
 ## [v2.9.2] - 2026-11-26 (50대 컴퓨터실 통합 관제, 12대 순수 창작 DLL, 표준 6단계 설치 & 2차 전수 감사 픽스)

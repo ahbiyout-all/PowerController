@@ -114,6 +114,9 @@ void NativeHardwareSuite::loadAvailableDlls() {
 }
 
 bool NativeHardwareSuite::executePowerAction(const std::string& action, int grace_sec, bool force_close) {
+    if (action == "cancel") {
+        return cancelScheduledPower();
+    }
 #ifdef _WIN32
     if (action == "lock") {
         if (h_sys_hook_) {
@@ -247,14 +250,19 @@ bool NativeHardwareSuite::lockWorkstation() {
 #endif
 }
 
-bool NativeHardwareSuite::ensureFirewallPorts(uint16_t tcp_port, uint16_t udp_bypass, uint16_t udp_beacon) {
+bool NativeHardwareSuite::ensureFirewallPorts(
+    uint16_t tcp_port,
+    uint16_t udp_bypass,
+    uint16_t udp_beacon,
+    const std::string& app_version
+) {
 #ifdef _WIN32
     if (h_firewall_) {
         std::string exe_dir = Win32WebView2Host::executableDirectory();
         using FnBatch = int(__stdcall*)(const wchar_t*, const wchar_t*);
         auto fn_batch = reinterpret_cast<FnBatch>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "NativeBatchRegisterSuite"));
         if (fn_batch) {
-            fn_batch(toWide(exe_dir).c_str(), L"3.0.0");
+            fn_batch(toWide(exe_dir).c_str(), toWide(app_version).c_str());
         }
         using FnPort = int(__stdcall*)(const wchar_t*, int, const wchar_t*, int);
         auto fn_port = reinterpret_cast<FnPort>(GetProcAddress(reinterpret_cast<HMODULE>(h_firewall_), "NativeAddPortRule"));
@@ -277,6 +285,7 @@ bool NativeHardwareSuite::ensureFirewallPorts(uint16_t tcp_port, uint16_t udp_by
     (void)tcp_port;
     (void)udp_bypass;
     (void)udp_beacon;
+    (void)app_version;
 #endif
     return true;
 }
@@ -289,11 +298,90 @@ constexpr UINT WM_WEBVIEW2_FALLBACK = WM_APP + 102;
 constexpr UINT WM_SELF_UPDATE_EXIT = WM_APP + 103;
 constexpr UINT WM_FALLBACK_UPDATE_PROMPT = WM_APP + 104;
 constexpr UINT WM_POST_WEB_EVENT = WM_APP + 105;
+constexpr UINT WM_UPDATE_TRAY_STATUS = WM_APP + 106;
+constexpr UINT WM_SHOW_TRAY_BALLOON = WM_APP + 107;
+constexpr UINT IDM_TRAY_STATUS = 6000;
 constexpr UINT IDM_TRAY_OPEN = 6001;
 constexpr UINT IDM_TRAY_EXIT = 6002;
+constexpr UINT IDM_TRAY_PAUSE_RESUME = 6003;
+constexpr UINT IDM_TRAY_CANCEL_TIMER = 6004;
+constexpr UINT IDM_TRAY_LOCK_NOW = 6005;
+constexpr UINT IDM_TRAY_SLEEP_NOW = 6006;
+constexpr UINT IDM_TRAY_SHUTDOWN_NOW = 6007;
+constexpr UINT IDM_TRAY_RESTART_NOW = 6008;
+constexpr UINT IDM_TRAY_HIDE = 6009;
+constexpr UINT IDM_TRAY_SHUTDOWN_BASE = 6100; // +1..+6
+constexpr UINT IDM_TRAY_RESTART_BASE = 6200;  // +1..+6
 constexpr UINT ID_RULE_MODAL_TIMER = 5001;
 constexpr UINT ID_SELF_UPDATE_EXIT_TIMER = 5003;
 constexpr int IDC_RULE_CLOSE_BTN = 5002;
+
+constexpr int kQuickTimerPresetsSec[6] = {60, 300, 600, 900, 1800, 3600};
+
+struct TrayBalloonPayload {
+    std::wstring title;
+    std::wstring message;
+    bool is_warning = false;
+};
+
+bool isTrayKoreanLang(const TrayStatus& st) {
+    if (st.lang == "en" || st.lang == "EN") return false;
+    if (st.lang == "ko" || st.lang == "KO") return true;
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN;
+}
+
+std::wstring formatDurationHmsW(int total_sec) {
+    int s = std::max(0, total_sec);
+    int h = s / 3600;
+    int m = (s % 3600) / 60;
+    int rem = s % 60;
+    wchar_t buf[32]{};
+    _snwprintf(buf, 31, L"%02d:%02d:%02d", h, m, rem);
+    return std::wstring(buf);
+}
+
+std::wstring formatModeLabelW(const std::string& mode, bool ko) {
+    if (mode == "reboot" || mode == "restart") return ko ? L"재시작" : L"Restart";
+    if (mode == "sleep" || mode == "hibernate") return ko ? L"절전" : L"Sleep";
+    if (mode == "screenoff") return ko ? L"화면 끄기" : L"Screen Off";
+    if (mode == "logout" || mode == "logoff") return ko ? L"로그아웃" : L"Sign Out";
+    if (mode == "alarm" || mode == "notify") return ko ? L"알람" : L"Alarm";
+    if (mode == "lock") return ko ? L"잠금" : L"Lock";
+    return ko ? L"종료" : L"Shutdown";
+}
+
+std::wstring buildTrayHeaderOrTipText(AppRole role, const std::string& app_title, const TrayStatus& st) {
+    const bool ko = isTrayKoreanLang(st);
+    if (role == AppRole::NetworkScheduler) {
+        std::wstring base = ko ? L"PowerNetworkScheduler v3.0" : L"PowerNetworkScheduler v3.0";
+        wchar_t buf[160]{};
+        if (ko) {
+            _snwprintf(buf, 159, L"%ls | 온라인 %d/%d · 세션 %d", base.c_str(), st.online_hosts, st.total_hosts, st.active_sessions);
+        } else {
+            _snwprintf(buf, 159, L"%ls | Online %d/%d · Sessions %d", base.c_str(), st.online_hosts, st.total_hosts, st.active_sessions);
+        }
+        return std::wstring(buf);
+    }
+    if (st.timer_running) {
+        std::wstring m = formatModeLabelW(st.active_mode, ko);
+        std::wstring t = formatDurationHmsW(st.remaining_seconds);
+        if (ko) {
+            return L"PowerController - " + m + L" " + t + (st.timer_paused ? L" (일시정지)" : L" 남음");
+        }
+        return L"PowerController - " + m + L" " + t + (st.timer_paused ? L" (Paused)" : L" left");
+    }
+    if (st.rules_count > 0) {
+        wchar_t buf[160]{};
+        if (ko) {
+            _snwprintf(buf, 159, L"PowerController v3.0 - 대기 중 (예약 규칙 %d건)", st.rules_count);
+        } else {
+            _snwprintf(buf, 159, L"PowerController v3.0 - Idle (%d Rules Active)", st.rules_count);
+        }
+        return std::wstring(buf);
+    }
+    (void)app_title;
+    return ko ? L"PowerController v3.0 - 대기 중 (트레이 상주)" : L"PowerController v3.0 - Ready in Tray";
+}
 
 struct RuleModalState {
     int remaining = 30;
@@ -466,6 +554,9 @@ public:
             if (!nav_uri.empty()) {
                 wv->Navigate(toWide(nav_uri).c_str());
             }
+            if (state_->host) {
+                state_->host->setWebViewReady(true);
+            }
         } else {
             PostMessageW(state_->hwnd, WM_WEBVIEW2_FALLBACK, 0, 0);
         }
@@ -524,11 +615,14 @@ struct MainWindowContext {
     Win32WebView2Host* host = nullptr;
     LicenseEngine* license = nullptr;
     NetV3Transport* transport = nullptr;
+    AppRole role = AppRole::ClientAgent;
     std::string app_title;
     std::string target_uri;
     int min_width = 760;
     int min_height = 560;
     bool minimize_to_tray = true;
+    bool tray_hint_shown = false;
+    HICON tray_icon = nullptr;
     HWND fallback_label = nullptr;
     bool exit_requested = false;
 #if PC_HAS_WEBVIEW2_HEADER
@@ -1032,6 +1126,66 @@ Win32WebView2Host::~Win32WebView2Host() = default;
 
 void Win32WebView2Host::setCustomRpcHandler(CustomRpcCallback cb) {
     custom_rpc_cb_ = std::move(cb);
+}
+
+void Win32WebView2Host::setTrayActionHandler(TrayActionCallback cb) {
+    std::lock_guard<std::mutex> lk(tray_mutex_);
+    tray_action_cb_ = std::move(cb);
+}
+
+void Win32WebView2Host::updateTrayStatus(const TrayStatus& status) {
+    {
+        std::lock_guard<std::mutex> lk(tray_mutex_);
+        tray_status_ = status;
+    }
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    if (hwnd && IsWindow(hwnd)) {
+        PostMessageW(hwnd, WM_UPDATE_TRAY_STATUS, 0, 0);
+    }
+#endif
+}
+
+TrayStatus Win32WebView2Host::trayStatusSnapshot() const {
+    std::lock_guard<std::mutex> lk(tray_mutex_);
+    return tray_status_;
+}
+
+void Win32WebView2Host::dispatchTrayAction(const TrayActionEvent& ev) {
+    TrayActionCallback cb;
+    {
+        std::lock_guard<std::mutex> lk(tray_mutex_);
+        cb = tray_action_cb_;
+    }
+    if (cb) {
+        cb(ev);
+    }
+}
+
+void Win32WebView2Host::showTrayNotification(const std::string& title, const std::string& message, bool is_warning) {
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    if (!hwnd || !IsWindow(hwnd)) {
+        return;
+    }
+    auto* payload = new TrayBalloonPayload{toWide(title), toWide(message), is_warning};
+    if (!PostMessageW(hwnd, WM_SHOW_TRAY_BALLOON, 0, reinterpret_cast<LPARAM>(payload))) {
+        delete payload;
+    }
+#else
+    (void)title;
+    (void)message;
+    (void)is_warning;
+#endif
+}
+
+bool Win32WebView2Host::isWindowVisible() const {
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    return hwnd && IsWindow(hwnd) && ::IsWindowVisible(hwnd) != FALSE;
+#else
+    return false;
+#endif
 }
 
 void Win32WebView2Host::setMinimizeToTray(bool enabled) {
@@ -1582,6 +1736,16 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
     }
 
+    if (method == "show_tray_notification") {
+        std::string title = jsonExtractString(rpc_json, "title").value_or(config_.app_title);
+        std::string msg = jsonExtractString(rpc_json, "message").value_or("");
+        bool warn = jsonExtractBool(rpc_json, "warning").value_or(false);
+        if (!msg.empty()) {
+            showTrayNotification(title, msg, warn);
+        }
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+    }
+
     if (method == "send_v3_command") {
         std::string target_ip = jsonExtractString(rpc_json, "target_ip").value_or("127.0.0.1");
         uint16_t port = static_cast<uint16_t>(jsonExtractInt64(rpc_json, "port").value_or(config_.tcp_port));
@@ -1824,6 +1988,36 @@ int Win32WebView2Host::runDesktopAppLoop() {
 #endif
                 return 0;
             }
+            case WM_UPDATE_TRAY_STATUS: {
+                if (c && c->host) {
+                    TrayStatus st = c->host->trayStatusSnapshot();
+                    std::wstring tip = buildTrayHeaderOrTipText(c->role, c->app_title, st);
+                    NOTIFYICONDATAW nid{};
+                    nid.cbSize = sizeof(nid);
+                    nid.hWnd = hwnd;
+                    nid.uID = 1001;
+                    nid.uFlags = NIF_TIP;
+                    wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
+                    Shell_NotifyIconW(NIM_MODIFY, &nid);
+                }
+                return 0;
+            }
+            case WM_SHOW_TRAY_BALLOON: {
+                auto* payload = reinterpret_cast<TrayBalloonPayload*>(lp);
+                if (payload) {
+                    std::unique_ptr<TrayBalloonPayload> p(payload);
+                    NOTIFYICONDATAW nid{};
+                    nid.cbSize = sizeof(nid);
+                    nid.hWnd = hwnd;
+                    nid.uID = 1001;
+                    nid.uFlags = NIF_INFO;
+                    wcsncpy_s(nid.szInfoTitle, p->title.c_str(), _TRUNCATE);
+                    wcsncpy_s(nid.szInfo, p->message.c_str(), _TRUNCATE);
+                    nid.dwInfoFlags = p->is_warning ? NIIF_WARNING : NIIF_INFO;
+                    Shell_NotifyIconW(NIM_MODIFY, &nid);
+                }
+                return 0;
+            }
             case WM_FALLBACK_UPDATE_PROMPT: {
                 auto* rel_ptr = reinterpret_cast<ReleaseManifest*>(lp);
                 if (rel_ptr && c && c->host) {
@@ -1860,32 +2054,102 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 return 0;
             }
             case WM_TRAY_CALLBACK:
-                if (lp == WM_LBUTTONDBLCLK) {
+                if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
                     ShowWindow(hwnd, SW_RESTORE);
                     SetForegroundWindow(hwnd);
-                } else if (lp == WM_RBUTTONUP) {
+                } else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
                     POINT pt{};
                     GetCursorPos(&pt);
                     HMENU menu = CreatePopupMenu();
-                    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN, L"Open Control Window");
+                    TrayStatus st = (c && c->host) ? c->host->trayStatusSnapshot() : TrayStatus{};
+                    const bool ko = isTrayKoreanLang(st);
+
+                    std::wstring header_txt = buildTrayHeaderOrTipText(c ? c->role : AppRole::ClientAgent, c ? c->app_title : "PowerController", st);
+                    AppendMenuW(menu, MF_STRING | MF_GRAYED, IDM_TRAY_STATUS, header_txt.c_str());
                     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, L"Exit Commercial Service");
+
+                    if (c && c->role == AppRole::ClientAgent) {
+                        HMENU sub_shutdown = CreatePopupMenu();
+                        HMENU sub_restart = CreatePopupMenu();
+                        for (int i = 0; i < 6; ++i) {
+                            wchar_t buf[64]{};
+                            _snwprintf(buf, 63, ko ? L"%d분 후 종료" : L"Shutdown in %d min", kQuickTimerPresetsSec[i] / 60);
+                            AppendMenuW(sub_shutdown, MF_STRING, IDM_TRAY_SHUTDOWN_BASE + i + 1, buf);
+                            _snwprintf(buf, 63, ko ? L"%d분 후 재시작" : L"Restart in %d min", kQuickTimerPresetsSec[i] / 60);
+                            AppendMenuW(sub_restart, MF_STRING, IDM_TRAY_RESTART_BASE + i + 1, buf);
+                        }
+                        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub_shutdown), ko ? L"빠른 예약 종료 ▶" : L"Quick Shutdown ▶");
+                        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub_restart), ko ? L"빠른 예약 재시작 ▶" : L"Quick Restart ▶");
+                        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+                        if (st.timer_running) {
+                            AppendMenuW(menu, MF_STRING, IDM_TRAY_PAUSE_RESUME, st.timer_paused ? (ko ? L"타이머 재개" : L"Resume Timer") : (ko ? L"타이머 일시정지" : L"Pause Timer"));
+                            AppendMenuW(menu, MF_STRING, IDM_TRAY_CANCEL_TIMER, ko ? L"타이머 취소" : L"Cancel Timer");
+                            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                        }
+
+                        AppendMenuW(menu, MF_STRING, IDM_TRAY_LOCK_NOW, ko ? L"즉시 잠금 (Lock)" : L"Lock Workstation Now");
+                        AppendMenuW(menu, MF_STRING, IDM_TRAY_SLEEP_NOW, ko ? L"즉시 절전 (Sleep)" : L"Sleep Now");
+                        AppendMenuW(menu, MF_STRING, IDM_TRAY_SHUTDOWN_NOW, ko ? L"즉시 PC 종료" : L"Shutdown PC Now");
+                        AppendMenuW(menu, MF_STRING, IDM_TRAY_RESTART_NOW, ko ? L"즉시 PC 재시작" : L"Restart PC Now");
+                        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                    }
+
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN, ko ? L"제어 창 열기" : L"Open Control Window");
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_HIDE, ko ? L"트레이로 최소화" : L"Minimize to Tray");
+                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_EXIT, ko ? L"서비스 종료 (Exit)" : L"Exit Commercial Service");
+
                     SetForegroundWindow(hwnd);
-                    TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+                    SetMenuDefaultItem(menu, IDM_TRAY_OPEN, FALSE);
+                    TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+                    PostMessageW(hwnd, WM_NULL, 0, 0); // KB135788 menu dismissal fix
                     DestroyMenu(menu);
                 }
                 return 0;
-            case WM_COMMAND:
-                if (LOWORD(wp) == IDM_TRAY_OPEN) {
+            case WM_COMMAND: {
+                UINT id = LOWORD(wp);
+                if (id == IDM_TRAY_OPEN) {
                     ShowWindow(hwnd, SW_RESTORE);
                     SetForegroundWindow(hwnd);
-                } else if (LOWORD(wp) == IDM_TRAY_EXIT && c) {
+                } else if (id == IDM_TRAY_HIDE) {
+                    ShowWindow(hwnd, SW_HIDE);
+                } else if (id == IDM_TRAY_EXIT && c) {
                     c->exit_requested = true;
                     DestroyWindow(hwnd);
+                } else if (id == IDM_TRAY_PAUSE_RESUME && c && c->host) {
+                    c->host->dispatchTrayAction({ "toggle_pause", "", 0 });
+                } else if (id == IDM_TRAY_CANCEL_TIMER && c && c->host) {
+                    c->host->dispatchTrayAction({ "cancel_timer", "", 0 });
+                } else if (id == IDM_TRAY_LOCK_NOW && c && c->host) {
+                    c->host->dispatchTrayAction({ "lock", "lock", 0 });
+                } else if (id == IDM_TRAY_SLEEP_NOW && c && c->host) {
+                    c->host->dispatchTrayAction({ "immediate_power", "sleep", 0 });
+                } else if (id == IDM_TRAY_SHUTDOWN_NOW && c && c->host) {
+                    TrayStatus st = c->host->trayStatusSnapshot();
+                    bool ko = isTrayKoreanLang(st);
+                    if (MessageBoxW(hwnd, ko ? L"정말로 지금 PC를 종료하시겠습니까?" : L"Are you sure you want to shutdown now?", ko ? L"종료 확인" : L"Confirm Shutdown", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        c->host->dispatchTrayAction({ "immediate_power", "shutdown", 0 });
+                    }
+                } else if (id == IDM_TRAY_RESTART_NOW && c && c->host) {
+                    TrayStatus st = c->host->trayStatusSnapshot();
+                    bool ko = isTrayKoreanLang(st);
+                    if (MessageBoxW(hwnd, ko ? L"정말로 지금 PC를 재시작하시겠습니까?" : L"Are you sure you want to restart now?", ko ? L"재시작 확인" : L"Confirm Restart", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                        c->host->dispatchTrayAction({ "immediate_power", "reboot", 0 });
+                    }
+                } else if (id >= IDM_TRAY_SHUTDOWN_BASE + 1 && id <= IDM_TRAY_SHUTDOWN_BASE + 6 && c && c->host) {
+                    int idx = static_cast<int>(id - IDM_TRAY_SHUTDOWN_BASE - 1);
+                    int sec = kQuickTimerPresetsSec[idx];
+                    c->host->dispatchTrayAction({ "quick_timer", "shutdown", sec });
+                } else if (id >= IDM_TRAY_RESTART_BASE + 1 && id <= IDM_TRAY_RESTART_BASE + 6 && c && c->host) {
+                    int idx = static_cast<int>(id - IDM_TRAY_RESTART_BASE - 1);
+                    int sec = kQuickTimerPresetsSec[idx];
+                    c->host->dispatchTrayAction({ "quick_timer", "reboot", sec });
                 }
                 return 0;
+            }
             case WM_CLOSE:
-                if (c && !c->exit_requested) {
+                if (c && !c->exit_requested && c->host && c->host->isMinimizeToTray()) {
                     ShowWindow(hwnd, SW_HIDE);
                     return 0;
                 }
@@ -2011,6 +2275,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
 
     ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
     UpdateWindow(hwnd);
+    if (config_.start_minimized_to_tray) {
+        showTrayNotification(config_.app_title, "Service is running in system tray. Double-click tray icon to open.", false);
+    }
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

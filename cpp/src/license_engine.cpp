@@ -178,7 +178,13 @@ std::string LicenseEngine::computeSystemHwid() {
     ULONG bufLen = 15000;
     std::vector<uint8_t> adaptBuf(bufLen);
     auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
-    if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST, nullptr, addrs, &bufLen) == NO_ERROR) {
+    ULONG gaRc = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST, nullptr, addrs, &bufLen);
+    if (gaRc == ERROR_BUFFER_OVERFLOW && bufLen > 0 && bufLen <= 1048576) {
+        adaptBuf.resize(bufLen);
+        addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
+        gaRc = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST, nullptr, addrs, &bufLen);
+    }
+    if (gaRc == NO_ERROR) {
         for (auto* p = addrs; p != nullptr; p = p->Next) {
             if (p->IfType != IF_TYPE_SOFTWARE_LOOPBACK && p->PhysicalAddressLength == 6) {
                 char mac[24];

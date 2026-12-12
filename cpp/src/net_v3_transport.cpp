@@ -200,6 +200,17 @@ struct NetV3Transport::ActiveSession {
     std::atomic<bool> alive{true};
 };
 
+struct NetV3Transport::WorkerGuard {
+    NetV3Transport& owner;
+    explicit WorkerGuard(NetV3Transport& o) : owner(o) {}
+    ~WorkerGuard() {
+        if (owner.active_worker_threads_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::lock_guard<std::mutex> lk(owner.worker_mutex_);
+            owner.worker_cv_.notify_all();
+        }
+    }
+};
+
 void NetV3Transport::ensureSocketsInit() {
 #ifdef _WIN32
     static std::once_flag flag;
@@ -328,24 +339,28 @@ bool NetV3Transport::startTcpServer(CommandHandler handler, int32_t override_por
         bound_tcp_port_.store(port);
     }
 
-    tcp_listen_sock_ = static_cast<SocketHandle>(sock);
+    SocketHandle listen_sock = static_cast<SocketHandle>(sock);
+    tcp_listen_sock_ = listen_sock;
     running_.store(true);
 
     auto shared_handler = std::make_shared<CommandHandler>(std::move(handler));
-    tcp_thread_ = std::thread([this, shared_handler]() {
+    tcp_thread_ = std::thread([this, listen_sock, shared_handler]() {
         while (running_.load()) {
             sockaddr_in peer{};
 #ifdef _WIN32
             int plen = sizeof(peer);
-            NativeSocket client = ::accept(static_cast<SOCKET>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&peer), &plen);
+            NativeSocket client = ::accept(static_cast<SOCKET>(listen_sock), reinterpret_cast<sockaddr*>(&peer), &plen);
             if (client == INVALID_SOCKET) break;
 #else
             socklen_t plen = sizeof(peer);
-            NativeSocket client = ::accept(tcp_listen_sock_, reinterpret_cast<sockaddr*>(&peer), &plen);
+            NativeSocket client = ::accept(listen_sock, reinterpret_cast<sockaddr*>(&peer), &plen);
             if (client < 0) break;
 #endif
-            std::thread([this, client, peer, shared_handler]() {
-                setSocketTimeouts(client, config_.io_timeout_ms);
+            active_worker_threads_.fetch_add(1, std::memory_order_acq_rel);
+            try {
+                std::thread([this, client, peer, shared_handler]() {
+                    WorkerGuard worker_guard(*this);
+                    setSocketTimeouts(client, config_.io_timeout_ms);
                 std::string peer_ip = ipToString(peer);
                 std::string raw = recvUntilCloseOrNewline(client);
 
@@ -388,7 +403,14 @@ bool NetV3Transport::startTcpServer(CommandHandler handler, int32_t override_por
                 std::string ack_wire = CryptoV3::serializeEnvelopeJson(ack_env) + "\n";
                 sendAll(client, ack_wire.data(), ack_wire.size());
                 closeSocket(client);
-            }).detach();
+                }).detach();
+            } catch (...) {
+                closeSocket(client);
+                if (active_worker_threads_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    std::lock_guard<std::mutex> lk(worker_mutex_);
+                    worker_cv_.notify_all();
+                }
+            }
         }
     });
     return true;
@@ -427,20 +449,21 @@ bool NetV3Transport::startUdpBeaconListener(BeaconHandler handler, int32_t overr
         bound_udp_beacon_port_.store(port);
     }
 
-    udp_beacon_sock_ = static_cast<SocketHandle>(sock);
+    SocketHandle listen_sock = static_cast<SocketHandle>(sock);
+    udp_beacon_sock_ = listen_sock;
     running_.store(true);
 
-    udp_beacon_thread_ = std::thread([this, handler = std::move(handler)]() {
+    udp_beacon_thread_ = std::thread([this, listen_sock, handler = std::move(handler)]() {
         char buf[8192];
         while (running_.load()) {
             sockaddr_in peer{};
 #ifdef _WIN32
             int plen = sizeof(peer);
-            int n = ::recvfrom(static_cast<SOCKET>(udp_beacon_sock_), buf, sizeof(buf) - 1, 0,
+            int n = ::recvfrom(static_cast<SOCKET>(listen_sock), buf, sizeof(buf) - 1, 0,
                                reinterpret_cast<sockaddr*>(&peer), &plen);
 #else
             socklen_t plen = sizeof(peer);
-            ssize_t n = ::recvfrom(udp_beacon_sock_, buf, sizeof(buf) - 1, 0,
+            ssize_t n = ::recvfrom(listen_sock, buf, sizeof(buf) - 1, 0,
                                    reinterpret_cast<sockaddr*>(&peer), &plen);
 #endif
             if (n <= 0) break;
@@ -511,20 +534,21 @@ bool NetV3Transport::startUdpBypassListener(CommandHandler handler, int32_t over
         bound_udp_bypass_port_.store(port);
     }
 
-    udp_bypass_sock_ = static_cast<SocketHandle>(sock);
+    SocketHandle listen_sock = static_cast<SocketHandle>(sock);
+    udp_bypass_sock_ = listen_sock;
     running_.store(true);
 
-    udp_bypass_thread_ = std::thread([this, handler = std::move(handler)]() {
+    udp_bypass_thread_ = std::thread([this, listen_sock, handler = std::move(handler)]() {
         char buf[8192];
         while (running_.load()) {
             sockaddr_in peer{};
 #ifdef _WIN32
             int plen = sizeof(peer);
-            int n = ::recvfrom(static_cast<SOCKET>(udp_bypass_sock_), buf, sizeof(buf) - 1, 0,
+            int n = ::recvfrom(static_cast<SOCKET>(listen_sock), buf, sizeof(buf) - 1, 0,
                                reinterpret_cast<sockaddr*>(&peer), &plen);
 #else
             socklen_t plen = sizeof(peer);
-            ssize_t n = ::recvfrom(udp_bypass_sock_, buf, sizeof(buf) - 1, 0,
+            ssize_t n = ::recvfrom(listen_sock, buf, sizeof(buf) - 1, 0,
                                    reinterpret_cast<sockaddr*>(&peer), &plen);
 #endif
             if (n <= 0) break;
@@ -587,24 +611,28 @@ bool NetV3Transport::startSessionServer(
         session_event_handler_ = std::move(on_state_change);
     }
 
-    session_listen_sock_ = static_cast<SocketHandle>(sock);
+    SocketHandle listen_sock = static_cast<SocketHandle>(sock);
+    session_listen_sock_ = listen_sock;
     running_.store(true);
 
-    session_accept_thread_ = std::thread([this]() {
+    session_accept_thread_ = std::thread([this, listen_sock]() {
         while (running_.load()) {
             sockaddr_in peer{};
 #ifdef _WIN32
             int plen = sizeof(peer);
-            NativeSocket client = ::accept(static_cast<SOCKET>(session_listen_sock_), reinterpret_cast<sockaddr*>(&peer), &plen);
+            NativeSocket client = ::accept(static_cast<SOCKET>(listen_sock), reinterpret_cast<sockaddr*>(&peer), &plen);
             if (client == INVALID_SOCKET) break;
 #else
             socklen_t plen = sizeof(peer);
-            NativeSocket client = ::accept(session_listen_sock_, reinterpret_cast<sockaddr*>(&peer), &plen);
+            NativeSocket client = ::accept(listen_sock, reinterpret_cast<sockaddr*>(&peer), &plen);
             if (client < 0) break;
 #endif
             enableTcpKeepAliveAndNoDelay(client);
-            std::thread([this, client, peer]() {
-                std::string peer_ip = ipToString(peer);
+            active_worker_threads_.fetch_add(1, std::memory_order_acq_rel);
+            try {
+                std::thread([this, client, peer]() {
+                    WorkerGuard worker_guard(*this);
+                    std::string peer_ip = ipToString(peer);
                 setSocketTimeouts(client, 15000);
                 // First frame MUST be an authenticated v3.0 envelope with type=session_auth
                 std::string auth_line = recvUntilCloseOrNewline(client, 65536);
@@ -639,6 +667,7 @@ bool NetV3Transport::startSessionServer(
                     for (auto& existing : active_sessions_) {
                         if (!sess->peer_hwid.empty() && existing->peer_hwid == sess->peer_hwid) {
                             existing->alive.store(false);
+                            std::lock_guard<std::mutex> slk(existing->send_mutex);
                             if (existing->sock != INVALID_SOCK) {
                                 closeSocket(static_cast<NativeSocket>(existing->sock));
                                 existing->sock = INVALID_SOCK;
@@ -713,11 +742,24 @@ bool NetV3Transport::startSessionServer(
                         active_sessions_.end()
                     );
                 }
-                closeSocket(client);
+                {
+                    std::lock_guard<std::mutex> slk(sess->send_mutex);
+                    if (sess->sock != INVALID_SOCK) {
+                        closeSocket(static_cast<NativeSocket>(sess->sock));
+                        sess->sock = INVALID_SOCK;
+                    }
+                }
                 if (evt_cb) {
                     evt_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, false);
                 }
-            }).detach();
+                }).detach();
+            } catch (...) {
+                closeSocket(client);
+                if (active_worker_threads_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    std::lock_guard<std::mutex> lk(worker_mutex_);
+                    worker_cv_.notify_all();
+                }
+            }
         }
     });
     return true;
@@ -989,6 +1031,7 @@ void NetV3Transport::disconnectAllSessions() {
     std::lock_guard<std::mutex> lk(sessions_mutex_);
     for (auto& s : active_sessions_) {
         s->alive.store(false);
+        std::lock_guard<std::mutex> slk(s->send_mutex);
         if (s->sock != INVALID_SOCK) {
             closeSocket(static_cast<NativeSocket>(s->sock));
             s->sock = INVALID_SOCK;
@@ -1020,6 +1063,12 @@ void NetV3Transport::stopAll() {
     if (session_accept_thread_.joinable()) session_accept_thread_.join();
     if (udp_beacon_thread_.joinable()) udp_beacon_thread_.join();
     if (udp_bypass_thread_.joinable()) udp_bypass_thread_.join();
+    {
+        std::unique_lock<std::mutex> lk(worker_mutex_);
+        worker_cv_.wait_for(lk, std::chrono::milliseconds(2000), [this]() {
+            return active_worker_threads_.load(std::memory_order_acquire) <= 0;
+        });
+    }
 }
 
 uint16_t NetV3Transport::activeTcpPort() const {

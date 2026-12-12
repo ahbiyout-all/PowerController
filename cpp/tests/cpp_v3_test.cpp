@@ -5,8 +5,8 @@
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <atomic>
-#include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -14,28 +14,37 @@
 #include <thread>
 #include <vector>
 
+#define PC_REQUIRE(cond)                                                                           \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::cerr << "[FAIL] Assertion failed: " << #cond << " (" << __FILE__ << ":"           \
+                      << __LINE__ << ")" << std::endl;                                             \
+            std::abort();                                                                          \
+        }                                                                                          \
+    } while (0)
+
 using namespace pc_v3;
 
 static void testCryptoVectors() {
     // NIST SHA-256("abc")
-    assert(CryptoV3::sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    PC_REQUIRE(CryptoV3::sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
     // RFC 4231 Test Case 2 HMAC-SHA256
     std::string h = CryptoV3::hmacSha256Hex("Jefe", "what do ya want for nothing?");
-    assert(h == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    PC_REQUIRE(h == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 
     // Seal + Unseal round trip & wrong key rejection
     std::string secret = "TestVectorSiteSecret_01";
     std::string msg = "{\"type\":\"command\",\"cmd\":\"shutdown\"}";
     std::string sealed = CryptoV3::sealPayload(msg, secret);
     auto opened = CryptoV3::unsealPayload(sealed, secret);
-    assert(opened.has_value() && *opened == msg);
-    assert(!CryptoV3::unsealPayload(sealed, "WrongKey").has_value());
+    PC_REQUIRE(opened.has_value() && *opened == msg);
+    PC_REQUIRE(!CryptoV3::unsealPayload(sealed, "WrongKey").has_value());
     // jsonExtractBool identifier boundary hardening
-    assert(jsonExtractBool("{\"enabled\": true}", "enabled").value_or(false) == true);
-    assert(jsonExtractBool("{\"enabled\": false}", "enabled").value_or(true) == false);
-    assert(!jsonExtractBool("{\"enabled\": true_foo}", "enabled").has_value());
-    assert(!jsonExtractBool("{\"enabled\": false_bar}", "enabled").has_value());
+    PC_REQUIRE(jsonExtractBool("{\"enabled\": true}", "enabled").value_or(false) == true);
+    PC_REQUIRE(jsonExtractBool("{\"enabled\": false}", "enabled").value_or(true) == false);
+    PC_REQUIRE(!jsonExtractBool("{\"enabled\": true_foo}", "enabled").has_value());
+    PC_REQUIRE(!jsonExtractBool("{\"enabled\": false_bar}", "enabled").has_value());
     std::cout << "[PASS] SHA-256 / HMAC-SHA256 / Authenticated Seal-Unseal / JSON Boundary vectors\n";
 }
 
@@ -49,81 +58,81 @@ static void testStrictProtocolV3AndAntiReplay() {
                             std::to_string(now) + ",\"cipher_payload\":\"abcd\",\"hmac\":\"" +
                             std::string(64, 'a') + "\"}";
     auto r_v2 = guard.verifyAndUnseal(legacy_v2, secret, &now);
-    assert(!r_v2.ok && r_v2.status == VerifyStatus::UnsupportedProtocolVersion);
+    PC_REQUIRE(!r_v2.ok && r_v2.status == VerifyStatus::UnsupportedProtocolVersion);
 
     // 2. Reject unsigned packet
     std::string unsigned_v3 = "{\"proto_ver\":\"3.0\",\"msg_id\":\"1234567890abcdef\",\"timestamp\":" +
                               std::to_string(now) + ",\"cipher_payload\":\"abcd\"}";
     auto r_unsig = guard.verifyAndUnseal(unsigned_v3, secret, &now);
-    assert(!r_unsig.ok && r_unsig.status == VerifyStatus::MissingSignature);
+    PC_REQUIRE(!r_unsig.ok && r_unsig.status == VerifyStatus::MissingSignature);
 
     // 3. Reject stale timestamp (> 60s skew)
     auto stale_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now - 61);
     auto r_stale = guard.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(stale_env), secret, &now);
-    assert(!r_stale.ok && r_stale.status == VerifyStatus::TimestampOutOfWindow);
+    PC_REQUIRE(!r_stale.ok && r_stale.status == VerifyStatus::TimestampOutOfWindow);
 
     // 4. Valid packet succeeds once, then exact replay is blocked
     auto valid_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now);
     std::string valid_wire = CryptoV3::serializeEnvelopeJson(valid_env);
     auto r_ok = guard.verifyAndUnseal(valid_wire, secret, &now);
-    assert(r_ok.ok && r_ok.plaintext_json == "{\"cmd\":\"alarm\"}");
+    PC_REQUIRE(r_ok.ok && r_ok.plaintext_json == "{\"cmd\":\"alarm\"}");
 
     auto r_replay = guard.verifyAndUnseal(valid_wire, secret, &now);
-    assert(!r_replay.ok && r_replay.status == VerifyStatus::ReplayDetected);
-    assert(guard.blockedReplayCount() >= 2);
+    PC_REQUIRE(!r_replay.ok && r_replay.status == VerifyStatus::ReplayDetected);
+    PC_REQUIRE(guard.blockedReplayCount() >= 2);
 
     // 5. Tampered HMAC rejected
     std::string tampered_wire = valid_wire;
     size_t pos = tampered_wire.find("\"hmac\": \"");
-    assert(pos != std::string::npos);
+    PC_REQUIRE(pos != std::string::npos);
     tampered_wire[pos + 9] = (tampered_wire[pos + 9] == 'a') ? 'b' : 'a';
     auto r_tamper = guard.verifyAndUnseal(tampered_wire, secret, &now);
-    assert(!r_tamper.ok && r_tamper.status == VerifyStatus::InvalidHmac);
+    PC_REQUIRE(!r_tamper.ok && r_tamper.status == VerifyStatus::InvalidHmac);
 
     std::cout << "[PASS] Protocol v3.0 / v2.9.2 rejection / +/-60s Timestamp / Nonce Anti-Replay\n";
 }
 
 static void testHwidLicensingAndQuotas() {
     LicenseEngine eng;
-    assert(eng.currentLicense().tier == LicenseTier::Trial);
-    assert(eng.enforceSeatQuota(5).allowed);
-    assert(!eng.enforceSeatQuota(6).allowed);  // Trial blocked above 5 seats
+    PC_REQUIRE(eng.currentLicense().tier == LicenseTier::Trial);
+    PC_REQUIRE(eng.enforceSeatQuota(5).allowed);
+    PC_REQUIRE(!eng.enforceSeatQuota(6).allowed);  // Trial blocked above 5 seats
 
     std::string local_hwid = eng.deviceHwid();
-    assert(local_hwid.rfind("PC30-", 0) == 0);
+    PC_REQUIRE(local_hwid.rfind("PC30-", 0) == 0);
 
     // Pro key for local HWID -> allows 50 seats, blocks 51
     std::string pro_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", local_hwid);
     auto pro_info = eng.activateLicenseKey(pro_key, 20261201);
-    assert(pro_info.valid && pro_info.tier == LicenseTier::Pro && pro_info.max_seats == 50);
-    assert(eng.enforceSeatQuota(50).allowed);
-    assert(!eng.enforceSeatQuota(51).allowed);
+    PC_REQUIRE(pro_info.valid && pro_info.tier == LicenseTier::Pro && pro_info.max_seats == 50);
+    PC_REQUIRE(eng.enforceSeatQuota(50).allowed);
+    PC_REQUIRE(!eng.enforceSeatQuota(51).allowed);
 
     // Wrong HWID must fail
     std::string foreign_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", "PC30-FFFF-EEEE-DDDD");
     auto foreign_res = eng.validateLicenseKey(foreign_key, 20261201);
-    assert(!foreign_res.valid);
+    PC_REQUIRE(!foreign_res.valid);
 
     // Tampered signature must fail
     std::string tampered = pro_key;
     tampered.back() = (tampered.back() == 'A') ? 'B' : 'A';
-    assert(!eng.validateLicenseKey(tampered, 20261201).valid);
+    PC_REQUIRE(!eng.validateLicenseKey(tampered, 20261201).valid);
 
     // Expired key must fail
     std::string expired_key = eng.generateSignedLicenseKey(LicenseTier::Pro, 50, "20250101", local_hwid);
-    assert(!eng.validateLicenseKey(expired_key, 20261201).valid);
+    PC_REQUIRE(!eng.validateLicenseKey(expired_key, 20261201).valid);
 
     // Enterprise unlimited seats
     std::string ent_key = eng.generateSignedLicenseKey(LicenseTier::Enterprise, 0, "PERPETUAL", local_hwid);
     auto ent_info = eng.activateLicenseKey(ent_key, 20261201);
-    assert(ent_info.valid && ent_info.tier == LicenseTier::Enterprise && eng.enforceSeatQuota(500).allowed);
+    PC_REQUIRE(ent_info.valid && ent_info.tier == LicenseTier::Enterprise && eng.enforceSeatQuota(500).allowed);
 
     // Persisted signing key survives LicenseEngine restart (save -> reload in fresh instance)
     std::filesystem::path tmp_lic = std::filesystem::temp_directory_path() / "pc_v3_lic_persist_test.lic";
-    assert(eng.saveToFile(tmp_lic.string()));
+    PC_REQUIRE(eng.saveToFile(tmp_lic.string()));
     LicenseEngine restarted_eng;
-    assert(restarted_eng.loadFromFile(tmp_lic.string()));
-    assert(restarted_eng.currentLicense().valid && restarted_eng.currentLicense().tier == LicenseTier::Enterprise);
+    PC_REQUIRE(restarted_eng.loadFromFile(tmp_lic.string()));
+    PC_REQUIRE(restarted_eng.currentLicense().valid && restarted_eng.currentLicense().tier == LicenseTier::Enterprise);
     std::error_code ec;
     std::filesystem::remove(tmp_lic, ec);
 
@@ -145,17 +154,17 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     std::atomic<int> udp_beacons{0};
     std::atomic<int> udp_bypasses{0};
 
-    assert(server.startTcpServer([](const std::string& pt, const EnvelopeV3&, const std::string&) {
+    PC_REQUIRE(server.startTcpServer([](const std::string& pt, const EnvelopeV3&, const std::string&) {
         auto cmd = jsonExtractString(pt, "cmd").value_or("unknown");
         return "{\"ok\": true, \"message\": \"Executed " + cmd + "\"}";
     }, 0));
 
-    assert(server.startUdpBeaconListener([&](const std::string&, const EnvelopeV3&, const std::string&) {
+    PC_REQUIRE(server.startUdpBeaconListener([&](const std::string&, const EnvelopeV3&, const std::string&) {
         ++udp_beacons;
     }, 0));
 
     server.setLocalBindIp("127.0.0.1");
-    assert(server.startUdpBypassListener([&](const std::string&, const EnvelopeV3&, const std::string&) -> std::string {
+    PC_REQUIRE(server.startUdpBypassListener([&](const std::string&, const EnvelopeV3&, const std::string&) -> std::string {
         ++udp_bypasses;
         return "";
     }, 0));
@@ -163,59 +172,59 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     uint16_t tcp_port = server.activeTcpPort();
     uint16_t beacon_port = server.activeUdpBeaconPort();
     uint16_t bypass_port = server.activeUdpBypassPort();
-    assert(tcp_port > 0 && beacon_port > 0 && bypass_port > 0);
+    PC_REQUIRE(tcp_port > 0 && beacon_port > 0 && bypass_port > 0);
 
     // Trial quota rejection on batch of 6 targets
     std::vector<DispatchTarget> six_targets(6, DispatchTarget{"127.0.0.1", tcp_port, "00:11:22:33:44:55"});
     auto blocked_batch = client.dispatchBatchV3(six_targets, "{\"cmd\":\"alarm\"}");
-    assert(!blocked_batch.quota_allowed && blocked_batch.failed == 6);
+    PC_REQUIRE(!blocked_batch.quota_allowed && blocked_batch.failed == 6);
 
     // Single verified TCP 9988 command round-trip + encrypted ACK + plain JSON check
     auto res = client.sendTcpCommandV3("127.0.0.1", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}");
-    assert(res.ok && res.message == "Executed alarm");
-    assert(res.ack_plain_json.find("Executed alarm") != std::string::npos);
+    PC_REQUIRE(res.ok && res.message == "Executed alarm");
+    PC_REQUIRE(res.ack_plain_json.find("Executed alarm") != std::string::npos);
 
     // Genuine network discovery, SSRF LAN boundary & loopback TCP probe tests
-    assert(NetV3Transport::isValidIpv4("127.0.0.1"));
-    assert(!NetV3Transport::isValidIpv4("999.1.2.3"));
-    assert(!NetV3Transport::isAllowedLanIpv4("169.254.169.254"));
-    assert(!NetV3Transport::isAllowedLanIpv4("8.8.8.8"));
-    assert(NetV3Transport::isAllowedLanIpv4("192.168.10.25"));
-    assert(!NetV3Transport::probeTcpHost("169.254.169.254", 80, 100).reachable);
-    assert(!client.sendTcpCommandV3("8.8.8.8", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}").ok);
+    PC_REQUIRE(NetV3Transport::isValidIpv4("127.0.0.1"));
+    PC_REQUIRE(!NetV3Transport::isValidIpv4("999.1.2.3"));
+    PC_REQUIRE(!NetV3Transport::isAllowedLanIpv4("169.254.169.254"));
+    PC_REQUIRE(!NetV3Transport::isAllowedLanIpv4("8.8.8.8"));
+    PC_REQUIRE(NetV3Transport::isAllowedLanIpv4("192.168.10.25"));
+    PC_REQUIRE(!NetV3Transport::probeTcpHost("169.254.169.254", 80, 100).reachable);
+    PC_REQUIRE(!client.sendTcpCommandV3("8.8.8.8", tcp_port, "{\"type\":\"command\",\"cmd\":\"alarm\"}").ok);
     auto range_ips = NetV3Transport::expandIpv4Range("127.0.0.1", "127.0.0.3", 254);
-    assert(range_ips.size() == 3 && range_ips[0] == "127.0.0.1" && range_ips[2] == "127.0.0.3");
+    PC_REQUIRE(range_ips.size() == 3 && range_ips[0] == "127.0.0.1" && range_ips[2] == "127.0.0.3");
     auto probe_ok = NetV3Transport::probeTcpHost("127.0.0.1", tcp_port, 500);
-    assert(probe_ok.reachable && probe_ok.latency_ms >= 0.0);
+    PC_REQUIRE(probe_ok.reachable && probe_ok.latency_ms >= 0.0);
     auto range_scan = NetV3Transport::scanIpv4Range("127.0.0.1", "127.0.0.1", tcp_port, 500, 4);
-    assert(range_scan.size() == 1 && range_scan[0].reachable);
+    PC_REQUIRE(range_scan.size() == 1 && range_scan[0].reachable);
     auto nic = NetV3Transport::detectPrimaryInterface();
-    assert(!nic.hostname.empty());
+    PC_REQUIRE(!nic.hostname.empty());
 
     // Upgrade client to Pro (50 seats) and run multi-target batch over loopback TCP
     std::string pro_key = client_lic.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", client_lic.deviceHwid());
-    assert(client_lic.activateLicenseKey(pro_key, 20261201).valid);
+    PC_REQUIRE(client_lic.activateLicenseKey(pro_key, 20261201).valid);
     auto ok_batch = client.dispatchBatchV3(six_targets, "{\"type\":\"command\",\"cmd\":\"reboot\"}");
-    assert(ok_batch.quota_allowed && ok_batch.succeeded == 6 && ok_batch.failed == 0);
+    PC_REQUIRE(ok_batch.quota_allowed && ok_batch.succeeded == 6 && ok_batch.failed == 0);
 
     // Send UDP beacon + UDP bypass
-    assert(client.sendUdpBeaconV3("127.0.0.1", beacon_port, "{\"type\":\"beacon\"}"));
-    assert(client.sendUdpBypassV3("127.0.0.1", bypass_port, "{\"type\":\"bypass\",\"cmd\":\"screenoff\"}"));
+    PC_REQUIRE(client.sendUdpBeaconV3("127.0.0.1", beacon_port, "{\"type\":\"beacon\"}"));
+    PC_REQUIRE(client.sendUdpBypassV3("127.0.0.1", bypass_port, "{\"type\":\"bypass\",\"cmd\":\"screenoff\"}"));
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
-    assert(udp_beacons.load() >= 1);
-    assert(udp_bypasses.load() >= 1);
+    PC_REQUIRE(udp_beacons.load() >= 1);
+    PC_REQUIRE(udp_bypasses.load() >= 1);
 
     // WOL 102-byte magic packet validation & invalid broadcast IP check
     auto wol = NetV3Transport::buildWolMagicPacket("00:E0:4C:10:A0:01");
-    assert(wol.size() == 102 && wol[0] == 0xFF && wol[5] == 0xFF && wol[6] == 0x00 && wol[7] == 0xE0);
-    assert(!NetV3Transport::sendWolMagicPacket("00:E0:4C:10:A0:01", "999.999.999.999"));
+    PC_REQUIRE(wol.size() == 102 && wol[0] == 0xFF && wol[5] == 0xFF && wol[6] == 0x00 && wol[7] == 0xE0);
+    PC_REQUIRE(!NetV3Transport::sendWolMagicPacket("00:E0:4C:10:A0:01", "999.999.999.999"));
 
     // UDP 9985 target IP filter: strict local bind vs auto-detect
-    assert(server.isLocalTargetMatch("127.0.0.1"));
-    assert(!server.isLocalTargetMatch("192.0.2.55"));
+    PC_REQUIRE(server.isLocalTargetMatch("127.0.0.1"));
+    PC_REQUIRE(!server.isLocalTargetMatch("192.0.2.55"));
     server.setLocalBindIp("auto");
-    assert(server.isLocalTargetMatch("127.0.0.1"));
-    assert(server.isLocalTargetMatch("255.255.255.255"));
+    PC_REQUIRE(server.isLocalTargetMatch("127.0.0.1"));
+    PC_REQUIRE(server.isLocalTargetMatch("255.255.255.255"));
 
     // WebView2 JSON-RPC handler test (standard + custom extension + replay test + license reset + live loopback TCP send)
     NativeHardwareSuite hw;
@@ -227,51 +236,51 @@ static void testLoopbackTcpUdpTransportAndRpc() {
         return std::nullopt;
     });
     std::string lic_rpc = host.handleWebRpcMessage("{\"id\":\"1\",\"method\":\"get_license_state\"}");
-    assert(lic_rpc.find("\"tier\": \"PRO\"") != std::string::npos);
+    PC_REQUIRE(lic_rpc.find("\"tier\": \"PRO\"") != std::string::npos);
 
     std::string host_rpc = host.handleWebRpcMessage("{\"id\":\"2\",\"method\":\"get_host_info\"}");
-    assert(host_rpc.find("\"proto_ver\": \"3.0\"") != std::string::npos);
+    PC_REQUIRE(host_rpc.find("\"proto_ver\": \"3.0\"") != std::string::npos);
 
     std::string custom_rpc = host.handleWebRpcMessage("{\"id\":\"3\",\"method\":\"query_host_status\"}");
-    assert(custom_rpc.find("\"rules_count\": 3") != std::string::npos);
+    PC_REQUIRE(custom_rpc.find("\"rules_count\": 3") != std::string::npos);
 
     std::string send_rpc = host.handleWebRpcMessage(
         "{\"id\":\"4\",\"method\":\"send_v3_command\",\"target_ip\":\"127.0.0.1\",\"port\":" +
         std::to_string(tcp_port) + ",\"action\":\"lock\"}"
     );
-    assert(send_rpc.find("\"ok\": true") != std::string::npos && send_rpc.find("Executed lock") != std::string::npos);
+    PC_REQUIRE(send_rpc.find("\"ok\": true") != std::string::npos && send_rpc.find("Executed lock") != std::string::npos);
 
     std::string sim_v2 = host.handleWebRpcMessage("{\"id\":\"5\",\"method\":\"simulate_replay_test\",\"scenario\":\"downgrade_v2\"}");
-    assert(sim_v2.find("\"ok\": true") != std::string::npos);
+    PC_REQUIRE(sim_v2.find("\"ok\": true") != std::string::npos);
 
     std::string reset_rpc = host.handleWebRpcMessage("{\"id\":\"6\",\"method\":\"reset_to_trial\"}");
-    assert(reset_rpc.find("\"tier\": \"TRIAL\"") != std::string::npos);
-    assert(client_lic.currentLicense().tier == LicenseTier::Trial);
+    PC_REQUIRE(reset_rpc.find("\"tier\": \"TRIAL\"") != std::string::npos);
+    PC_REQUIRE(client_lic.currentLicense().tier == LicenseTier::Trial);
 
     std::string tel_rpc = host.handleWebRpcMessage("{\"id\":\"7\",\"method\":\"get_system_telemetry\"}");
-    assert(tel_rpc.find("\"ok\": true") != std::string::npos);
-    assert(tel_rpc.find("\"cpu_pct\"") != std::string::npos);
-    assert(tel_rpc.find("\"mem_total\"") != std::string::npos);
-    assert(tel_rpc.find("\"has_battery\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"ok\": true") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"cpu_pct\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"mem_total\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"has_battery\"") != std::string::npos);
 
     std::string sec_status = host.handleWebRpcMessage("{\"id\":\"8\",\"method\":\"get_site_secret_status\"}");
-    assert(sec_status.find("\"ok\": true") != std::string::npos);
-    assert(sec_status.find("\"configured\": true") != std::string::npos);
-    assert(sec_status.find(secret) == std::string::npos);  // Must not leak plaintext site secret
+    PC_REQUIRE(sec_status.find("\"ok\": true") != std::string::npos);
+    PC_REQUIRE(sec_status.find("\"configured\": true") != std::string::npos);
+    PC_REQUIRE(sec_status.find(secret) == std::string::npos);  // Must not leak plaintext site secret
 
     std::string pin_rpc = host.handleWebRpcMessage("{\"id\":\"9\",\"method\":\"set_always_on_top\",\"enabled\":true}");
-    assert(pin_rpc.find("\"ok\": true") != std::string::npos && host.isAlwaysOnTop());
+    PC_REQUIRE(pin_rpc.find("\"ok\": true") != std::string::npos && host.isAlwaysOnTop());
 
     std::string astart_rpc = host.handleWebRpcMessage("{\"id\":\"10\",\"method\":\"get_auto_start\"}");
-    assert(astart_rpc.find("\"ok\": true") != std::string::npos && astart_rpc.find("\"enabled\"") != std::string::npos);
+    PC_REQUIRE(astart_rpc.find("\"ok\": true") != std::string::npos && astart_rpc.find("\"enabled\"") != std::string::npos);
 
     std::string pwr_rpc = host.handleWebRpcMessage("{\"id\":\"11\",\"method\":\"native_power_action\",\"action\":\"alarm\",\"force_close\":false}");
-    assert(pwr_rpc.find("\"ok\": true") != std::string::npos);
+    PC_REQUIRE(pwr_rpc.find("\"ok\": true") != std::string::npos);
 
     std::string uri = Win32WebView2Host::resolveUiTargetUri("http://127.0.0.1:3000");
-    assert(uri == "http://127.0.0.1:3000");
+    PC_REQUIRE(uri == "http://127.0.0.1:3000");
     std::string file_uri = Win32WebView2Host::resolveUiTargetUri("dist/index.html");
-    assert(file_uri.rfind("file://", 0) == 0);
+    PC_REQUIRE(file_uri.rfind("file://", 0) == 0);
 
     server.stopAll();
     client.stopAll();
@@ -280,32 +289,32 @@ static void testLoopbackTcpUdpTransportAndRpc() {
 
 static void testSelfUpdaterAndUserConfirmation() {
     // 1. SemVer comparison
-    assert(SelfUpdater::isNewerVersion("v3.0.1", "3.0.0"));
-    assert(SelfUpdater::isNewerVersion("3.1.0", "v3.0.9"));
-    assert(!SelfUpdater::isNewerVersion("v3.0.0", "3.0.0"));
-    assert(!SelfUpdater::isNewerVersion("2.9.9", "3.0.0"));
+    PC_REQUIRE(SelfUpdater::isNewerVersion("v3.0.1", "3.0.0"));
+    PC_REQUIRE(SelfUpdater::isNewerVersion("3.1.0", "v3.0.9"));
+    PC_REQUIRE(!SelfUpdater::isNewerVersion("v3.0.0", "3.0.0"));
+    PC_REQUIRE(!SelfUpdater::isNewerVersion("2.9.9", "3.0.0"));
 
     // 2. Trusted HTTPS GitHub Release URL allowlist & injection defense
-    assert(SelfUpdater::isTrustedReleaseUrl(
+    PC_REQUIRE(SelfUpdater::isTrustedReleaseUrl(
         "https://github.com/AhBiYout-all/PowerController/releases/download/v3.0.1/PowerController_Setup_v3.0.1.exe"));
-    assert(SelfUpdater::isTrustedReleaseUrl(
+    PC_REQUIRE(SelfUpdater::isTrustedReleaseUrl(
         "https://release-assets.githubusercontent.com/github-production-release-asset/foo.exe"));
-    assert(!SelfUpdater::isTrustedReleaseUrl("http://github.com/AhBiYout-all/PowerController/releases/download/v3.0.1/setup.exe"));
-    assert(!SelfUpdater::isTrustedReleaseUrl("https://evil.example.com/PowerController_Setup_v3.0.1.exe"));
-    assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com@evil.com/a.exe"));
-    assert(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/a.exe&calc.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("http://github.com/AhBiYout-all/PowerController/releases/download/v3.0.1/setup.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://evil.example.com/PowerController_Setup_v3.0.1.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://github.com@evil.com/a.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/a.exe&calc.exe"));
 
     // 3. Installer filename, prefix & relaunch target sanitization
-    assert(SelfUpdater::sanitizeAssetPrefix("PowerController_Setup_") == "PowerController_Setup_");
-    assert(SelfUpdater::sanitizeAssetPrefix("PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_");
-    assert(SelfUpdater::sanitizeAssetPrefix("Evil_Setup_") == "PowerController_Setup_");
+    PC_REQUIRE(SelfUpdater::sanitizeAssetPrefix("PowerController_Setup_") == "PowerController_Setup_");
+    PC_REQUIRE(SelfUpdater::sanitizeAssetPrefix("PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_");
+    PC_REQUIRE(SelfUpdater::sanitizeAssetPrefix("Evil_Setup_") == "PowerController_Setup_");
 
-    assert(SelfUpdater::sanitizeInstallerFilename("PowerController_Setup_v3.1.0.exe", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
-    assert(SelfUpdater::sanitizeInstallerFilename("PowerNetworkScheduler_Setup_v3.1.0.exe", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
-    assert(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
-    assert(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
-    assert(SelfUpdater::sanitizeRelaunchApp("PowerNetworkScheduler.exe") == "PowerNetworkScheduler.exe");
-    assert(SelfUpdater::sanitizeRelaunchApp("cmd.exe") == "PowerController.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeInstallerFilename("PowerController_Setup_v3.1.0.exe", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeInstallerFilename("PowerNetworkScheduler_Setup_v3.1.0.exe", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0") == "PowerController_Setup_v3.1.0.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeInstallerFilename("../../evil.bat", "v3.1.0", "PowerNetworkScheduler_Setup_") == "PowerNetworkScheduler_Setup_v3.1.0.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeRelaunchApp("PowerNetworkScheduler.exe") == "PowerNetworkScheduler.exe");
+    PC_REQUIRE(SelfUpdater::sanitizeRelaunchApp("cmd.exe") == "PowerController.exe");
 
     // 4. GitHub Release JSON manifest parsing with dual-app assets + SHA-256 extraction
     std::vector<uint8_t> fake_pe(256, 0x90);
@@ -325,17 +334,17 @@ static void testSelfUpdaterAndUserConfirmation() {
         "]}";
 
     auto manifest_client = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerController_Setup_");
-    assert(manifest_client.ok && manifest_client.update_available);
-    assert(manifest_client.latest_tag == "v3.1.0");
-    assert(manifest_client.installer_filename == "PowerController_Setup_v3.1.0.exe");
-    assert(manifest_client.download_url.find("PowerController_Setup_v3.1.0.exe") != std::string::npos);
-    assert(manifest_client.expected_sha256 == expected_sha);
+    PC_REQUIRE(manifest_client.ok && manifest_client.update_available);
+    PC_REQUIRE(manifest_client.latest_tag == "v3.1.0");
+    PC_REQUIRE(manifest_client.installer_filename == "PowerController_Setup_v3.1.0.exe");
+    PC_REQUIRE(manifest_client.download_url.find("PowerController_Setup_v3.1.0.exe") != std::string::npos);
+    PC_REQUIRE(manifest_client.expected_sha256 == expected_sha);
 
     auto manifest_sched = SelfUpdater::parseReleaseApiJson(mock_api_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerNetworkScheduler_Setup_");
-    assert(manifest_sched.ok && manifest_sched.update_available);
-    assert(manifest_sched.latest_tag == "v3.1.0");
-    assert(manifest_sched.installer_filename == "PowerNetworkScheduler_Setup_v3.1.0.exe");
-    assert(manifest_sched.download_url.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
+    PC_REQUIRE(manifest_sched.ok && manifest_sched.update_available);
+    PC_REQUIRE(manifest_sched.latest_tag == "v3.1.0");
+    PC_REQUIRE(manifest_sched.installer_filename == "PowerNetworkScheduler_Setup_v3.1.0.exe");
+    PC_REQUIRE(manifest_sched.download_url.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
 
     // 5. Strict User Confirmation enforcement + PE MZ & SHA-256 integrity verification via Win32WebView2Host RPC
     std::filesystem::path tmp_updates = std::filesystem::temp_directory_path() / "pc_v3_self_update_test";
@@ -365,8 +374,8 @@ static void testSelfUpdaterAndUserConfirmation() {
         "\"expected_sha256\":\"" + expected_sha + "\","
         "\"user_confirmed\":false}"
     );
-    assert(denied.find("\"ok\": false") != std::string::npos);
-    assert(denied.find("\"user_declined\": true") != std::string::npos);
+    PC_REQUIRE(denied.find("\"ok\": false") != std::string::npos);
+    PC_REQUIRE(denied.find("\"user_declined\": true") != std::string::npos);
 
     // 5b) With user_confirmed=true & matching PE+SHA256, succeeds verification & staging
     SelfUpdateRequest req_ok;
@@ -381,7 +390,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     req_ok.silent_install = true;
     req_ok.skip_launch_for_test = true;
     auto approved = SelfUpdater::performSelfUpdate(req_ok, tmp_updates.string());
-    assert(approved.ok && approved.restarted_to_installer && approved.sha256_hex == expected_sha);
+    PC_REQUIRE(approved.ok && approved.restarted_to_installer && approved.sha256_hex == expected_sha);
 
     // 5c) Bad SHA-256 rejected
     std::string bad_sha = expected_sha;
@@ -389,26 +398,26 @@ static void testSelfUpdaterAndUserConfirmation() {
     SelfUpdateRequest req_bad = req_ok;
     req_bad.expected_sha256 = bad_sha;
     auto rejected_hash = SelfUpdater::performSelfUpdate(req_bad, tmp_updates.string());
-    assert(!rejected_hash.ok && rejected_hash.stage == "verify");
+    PC_REQUIRE(!rejected_hash.ok && rejected_hash.stage == "verify");
 
     // 6. Role isolation checks for ClientAgent vs NetworkScheduler
     std::string client_info = host.handleWebRpcMessage("{\"id\":\"r1\",\"method\":\"get_host_info\"}");
-    assert(client_info.find("\"role\": \"client\"") != std::string::npos);
-    assert(client_info.find("\"data_dir\": \"PowerController\"") != std::string::npos);
-    assert(client_info.find("\"virtual_host\": \"powercontroller.local\"") != std::string::npos);
-    assert(client_info.find("\"installer_prefix\": \"PowerController_Setup_\"") != std::string::npos);
-    assert(client_info.find("\"relaunch_exe\": \"PowerController.exe\"") != std::string::npos);
+    PC_REQUIRE(client_info.find("\"role\": \"client\"") != std::string::npos);
+    PC_REQUIRE(client_info.find("\"data_dir\": \"PowerController\"") != std::string::npos);
+    PC_REQUIRE(client_info.find("\"virtual_host\": \"powercontroller.local\"") != std::string::npos);
+    PC_REQUIRE(client_info.find("\"installer_prefix\": \"PowerController_Setup_\"") != std::string::npos);
+    PC_REQUIRE(client_info.find("\"relaunch_exe\": \"PowerController.exe\"") != std::string::npos);
 
     WebHostConfig sched_cfg;
     sched_cfg.role = AppRole::NetworkScheduler;
     sched_cfg.app_title = "PowerNetworkScheduler v3.0.0";
     Win32WebView2Host sched_host(sched_cfg, lic, tr, hw);
     std::string sched_info = sched_host.handleWebRpcMessage("{\"id\":\"r2\",\"method\":\"get_host_info\"}");
-    assert(sched_info.find("\"role\": \"scheduler\"") != std::string::npos);
-    assert(sched_info.find("\"data_dir\": \"PowerNetworkScheduler\"") != std::string::npos);
-    assert(sched_info.find("\"virtual_host\": \"powernetworkscheduler.local\"") != std::string::npos);
-    assert(sched_info.find("\"installer_prefix\": \"PowerNetworkScheduler_Setup_\"") != std::string::npos);
-    assert(sched_info.find("\"relaunch_exe\": \"PowerNetworkScheduler.exe\"") != std::string::npos);
+    PC_REQUIRE(sched_info.find("\"role\": \"scheduler\"") != std::string::npos);
+    PC_REQUIRE(sched_info.find("\"data_dir\": \"PowerNetworkScheduler\"") != std::string::npos);
+    PC_REQUIRE(sched_info.find("\"virtual_host\": \"powernetworkscheduler.local\"") != std::string::npos);
+    PC_REQUIRE(sched_info.find("\"installer_prefix\": \"PowerNetworkScheduler_Setup_\"") != std::string::npos);
+    PC_REQUIRE(sched_info.find("\"relaunch_exe\": \"PowerNetworkScheduler.exe\"") != std::string::npos);
 
     SelfUpdateRequest sched_req;
     sched_req.tag_name = "v3.1.0";
@@ -422,7 +431,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     sched_req.silent_install = true;
     sched_req.skip_launch_for_test = true;
     auto sched_approved = SelfUpdater::performSelfUpdate(sched_req, tmp_updates.string());
-    assert(sched_approved.ok && sched_approved.downloaded_path.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
+    PC_REQUIRE(sched_approved.ok && sched_approved.downloaded_path.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
 
     std::error_code ec;
     std::filesystem::remove_all(tmp_updates, ec);
@@ -433,30 +442,30 @@ static void testEcdhPairingAndPersistentSession() {
     // 1. NIST P-256 ECDH key exchange symmetry + invalid/off-curve rejection + SAS + Secret Wrap
     auto alice = CryptoV3::generateEcdhP256KeyPair();
     auto bob = CryptoV3::generateEcdhP256KeyPair();
-    assert(alice.public_key_hex.size() == 130 && alice.private_key_hex.size() == 64);
-    assert(bob.public_key_hex.size() == 130 && bob.private_key_hex.size() == 64);
+    PC_REQUIRE(alice.public_key_hex.size() == 130 && alice.private_key_hex.size() == 64);
+    PC_REQUIRE(bob.public_key_hex.size() == 130 && bob.private_key_hex.size() == 64);
 
     auto shared_ab = CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, bob.public_key_hex);
     auto shared_ba = CryptoV3::computeEcdhP256SharedSecretHex(bob.private_key_hex, alice.public_key_hex);
-    assert(shared_ab.has_value() && shared_ba.has_value() && *shared_ab == *shared_ba);
+    PC_REQUIRE(shared_ab.has_value() && shared_ba.has_value() && *shared_ab == *shared_ba);
 
     // Reject invalid / off-curve public point and malformed hex
     std::string off_curve = "04" + std::string(128, '1');
-    assert(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, off_curve).has_value());
-    assert(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, "deadbeef").has_value());
+    PC_REQUIRE(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, off_curve).has_value());
+    PC_REQUIRE(!CryptoV3::computeEcdhP256SharedSecretHex(alice.private_key_hex, "deadbeef").has_value());
 
     std::string sas_a = CryptoV3::computePairingSasCode(alice.public_key_hex, bob.public_key_hex, "PC30-SCHED", "PC30-CLIENT");
     std::string sas_b = CryptoV3::computePairingSasCode(alice.public_key_hex, bob.public_key_hex, "PC30-SCHED", "PC30-CLIENT");
-    assert(sas_a.size() == 4 && sas_a == sas_b);
+    PC_REQUIRE(sas_a.size() == 4 && sas_a == sas_b);
 
     std::string wrap_a = CryptoV3::derivePairingWrapKey(*shared_ab, "PC30-SCHED", "PC30-CLIENT");
     std::string wrap_b = CryptoV3::derivePairingWrapKey(*shared_ba, "PC30-SCHED", "PC30-CLIENT");
-    assert(wrap_a == wrap_b && wrap_a.size() == 64);
+    PC_REQUIRE(wrap_a == wrap_b && wrap_a.size() == 64);
 
     std::string secret_to_share = "SiteSecretSharedOverP256_9989";
     std::string wrapped_secret = CryptoV3::sealPayload("{\"site_secret\":\"" + secret_to_share + "\"}", wrap_a);
     auto unwrapped = CryptoV3::unsealPayload(wrapped_secret, wrap_b);
-    assert(unwrapped.has_value() && unwrapped->find(secret_to_share) != std::string::npos);
+    PC_REQUIRE(unwrapped.has_value() && unwrapped->find(secret_to_share) != std::string::npos);
 
     // 2. Persistent TCP 9989 Session Server + Session Client bidirectional messaging & PairingHandler
     LicenseEngine server_lic("TestVendorSigningVector_2026");
@@ -475,18 +484,18 @@ static void testEcdhPairingAndPersistentSession() {
         }
         return "";
     });
-    assert(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+    PC_REQUIRE(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
         return "{\"ok\":true}";
     }, 0));
     uint16_t client_tcp = client.activeTcpPort();
-    assert(client_tcp > 0);
+    PC_REQUIRE(client_tcp > 0);
 
     auto disc_res = NetV3Transport::sendRawTcpJson("127.0.0.1", client_tcp, "{\"pairing_op\":\"lan_discover\",\"proto_ver\":\"3.0\"}");
-    assert(disc_res.ok && disc_res.ack_plain_json.find("lan_discover_ack") != std::string::npos);
+    PC_REQUIRE(disc_res.ok && disc_res.ack_plain_json.find("lan_discover_ack") != std::string::npos);
 
     // Ensure non-pairing unsealed command cannot bypass ReplayGuard
     auto blocked_unsealed = NetV3Transport::sendRawTcpJson("127.0.0.1", client_tcp, "{\"cmd\":\"shutdown\"}");
-    assert(!blocked_unsealed.ok || blocked_unsealed.ack_plain_json.find("\"hmac\"") != std::string::npos);
+    PC_REQUIRE(!blocked_unsealed.ok || blocked_unsealed.ack_plain_json.find("\"hmac\"") != std::string::npos);
 
     std::atomic<int> server_rx{0};
     std::atomic<int> client_rx{0};
@@ -494,7 +503,7 @@ static void testEcdhPairingAndPersistentSession() {
     std::string server_rx_msg;
     std::mutex rx_mu;
 
-    assert(server.startSessionServer(
+    PC_REQUIRE(server.startSessionServer(
         [&](const std::string&, const std::string&, const std::string&, const std::string& pt) {
             std::lock_guard<std::mutex> lk(rx_mu);
             server_rx_msg = pt;
@@ -504,7 +513,7 @@ static void testEcdhPairingAndPersistentSession() {
         0
     ));
     uint16_t session_port = server.activeSessionPort();
-    assert(session_port > 0);
+    PC_REQUIRE(session_port > 0);
 
     client.startSessionClient(
         "127.0.0.1",
@@ -520,21 +529,21 @@ static void testEcdhPairingAndPersistentSession() {
     for (int i = 0; i < 40 && (!client.isSessionConnected() || server.connectedSessionCount() == 0); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    assert(client.isSessionConnected());
-    assert(server.connectedSessionCount() >= 1);
+    PC_REQUIRE(client.isSessionConnected());
+    PC_REQUIRE(server.connectedSessionCount() >= 1);
 
-    assert(server.sendSessionFrame("127.0.0.1", "{\"type\":\"timer_control\",\"action\":\"pause\"}"));
-    assert(client.sendClientSessionFrame("{\"type\":\"rules_list\",\"rules\":[]}"));
+    PC_REQUIRE(server.sendSessionFrame("127.0.0.1", "{\"type\":\"timer_control\",\"action\":\"pause\"}"));
+    PC_REQUIRE(client.sendClientSessionFrame("{\"type\":\"rules_list\",\"rules\":[]}"));
 
     for (int i = 0; i < 30 && (client_rx.load() == 0 || server_rx.load() == 0); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
-    assert(client_rx.load() >= 1);
-    assert(server_rx.load() >= 1);
+    PC_REQUIRE(client_rx.load() >= 1);
+    PC_REQUIRE(server_rx.load() >= 1);
     {
         std::lock_guard<std::mutex> lk(rx_mu);
-        assert(client_rx_msg.find("pause") != std::string::npos);
-        assert(server_rx_msg.find("rules_list") != std::string::npos);
+        PC_REQUIRE(client_rx_msg.find("pause") != std::string::npos);
+        PC_REQUIRE(server_rx_msg.find("rules_list") != std::string::npos);
     }
 
     auto bcasts = NetV3Transport::enumerateSubnetBroadcasts();
@@ -549,8 +558,8 @@ static void testDeepAuditRegressions() {
     // 1. Depth-aware JSON key extraction must prefer top-level key over nested shadowed key
     const std::string nested_shadow =
         R"({"meta":{"tag_name":"v0.0.1-nested","ok":false},"tag_name":"v3.0.0","ok":true})";
-    assert(jsonExtractString(nested_shadow, "tag_name").value_or("") == "v3.0.0");
-    assert(jsonExtractBool(nested_shadow, "ok").value_or(false) == true);
+    PC_REQUIRE(jsonExtractString(nested_shadow, "tag_name").value_or("") == "v3.0.0");
+    PC_REQUIRE(jsonExtractBool(nested_shadow, "ok").value_or(false) == true);
 
     // 2. Simultaneous Client (port A) + Scheduler (port B) ECDH P-256 pairing & disconnectAllSessions
     LicenseEngine sched_lic("TestVendorSigningVector_2026");
@@ -575,9 +584,9 @@ static void testDeepAuditRegressions() {
         std::string chwid = jsonExtractString(raw, "client_hwid").value_or("");
         std::string proof = jsonExtractString(raw, "proof_hmac").value_or("");
         auto shared_x = CryptoV3::computeEcdhP256SharedSecretHex(sched_kp.private_key_hex, cpub);
-        assert(shared_x.has_value());
+        PC_REQUIRE(shared_x.has_value());
         std::string wrap_key = CryptoV3::derivePairingWrapKey(*shared_x, sched_lic.deviceHwid(), chwid);
-        assert(CryptoV3::constantTimeEquals(proof, CryptoV3::hmacSha256Hex(wrap_key, "APPROVE:" + req_id)));
+        PC_REQUIRE(CryptoV3::constantTimeEquals(proof, CryptoV3::hmacSha256Hex(wrap_key, "APPROVE:" + req_id)));
         std::string sealed = CryptoV3::sealPayload(sched.siteSecret(), wrap_key);
         return "{\"ok\":true,\"status\":\"completed\",\"scheduler_session_port\":" +
                std::to_string(sched.activeSessionPort()) + ",\"sealed_secret\":\"" + jsonEscape(sealed) + "\"}";
@@ -598,21 +607,21 @@ static void testDeepAuditRegressions() {
         return "{\"ok\":false}";
     });
 
-    assert(sched.startSessionServer(nullptr, nullptr, 0));
-    assert(sched.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+    PC_REQUIRE(sched.startSessionServer(nullptr, nullptr, 0));
+    PC_REQUIRE(sched.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
         return "{\"ok\":true,\"app_role\":\"scheduler\"}";
     }, 0));
-    assert(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
+    PC_REQUIRE(client.startTcpServer([](const std::string&, const EnvelopeV3&, const std::string&) {
         return "{\"ok\":true,\"app_role\":\"client\"}";
     }, 0));
 
     uint16_t sched_pair_port = sched.activeTcpPort();
     uint16_t client_port = client.activeTcpPort();
-    assert(sched_pair_port > 0 && client_port > 0 && sched_pair_port != client_port);
+    PC_REQUIRE(sched_pair_port > 0 && client_port > 0 && sched_pair_port != client_port);
 
     // Client acknowledges discovery as "client"
     auto disc = NetV3Transport::sendRawTcpJson("127.0.0.1", client_port, "{\"pairing_op\":\"lan_discover\",\"proto_ver\":\"3.0\"}");
-    assert(disc.ok && jsonExtractString(disc.ack_plain_json, "app_role").value_or("") == "client");
+    PC_REQUIRE(disc.ok && jsonExtractString(disc.ack_plain_json, "app_role").value_or("") == "client");
 
     // Full ECDH pairing handshake across distinct scheduler pairing port + client port
     auto pr = NetV3Transport::sendRawTcpJson(
@@ -620,9 +629,9 @@ static void testDeepAuditRegressions() {
         client_port,
         "{\"proto_ver\":\"3.0\",\"pairing_op\":\"pair_request\",\"req_id\":\"" + req_id + "\",\"pubkey_hex\":\"" + sched_kp.public_key_hex + "\"}"
     );
-    assert(pr.ok);
+    PC_REQUIRE(pr.ok);
     auto shared_client = CryptoV3::computeEcdhP256SharedSecretHex(client_kp.private_key_hex, sched_kp.public_key_hex);
-    assert(shared_client.has_value());
+    PC_REQUIRE(shared_client.has_value());
     std::string wrap_client = CryptoV3::derivePairingWrapKey(*shared_client, sched_lic.deviceHwid(), client_lic.deviceHwid());
     std::string proof_c = CryptoV3::hmacSha256Hex(wrap_client, "APPROVE:" + req_id);
 
@@ -634,26 +643,31 @@ static void testDeepAuditRegressions() {
             "\",\"client_pubkey_hex\":\"" + jsonEscape(client_kp.public_key_hex) +
             "\",\"proof_hmac\":\"" + proof_c + "\"}"
     );
-    assert(pc.ok);
+    PC_REQUIRE(pc.ok);
     auto sealed_opt = jsonExtractString(pc.ack_plain_json, "sealed_secret");
-    assert(sealed_opt.has_value());
+    PC_REQUIRE(sealed_opt.has_value());
     auto unwrapped = CryptoV3::unsealPayload(*sealed_opt, wrap_client);
-    assert(unwrapped.has_value() && *unwrapped == sched_secret);
+    PC_REQUIRE(unwrapped.has_value() && *unwrapped == sched_secret);
 
     client.setSiteSecret(*unwrapped);
     client.startSessionClient("127.0.0.1", sched.activeSessionPort(), "RegressionClient", nullptr);
     for (int i = 0; i < 40 && sched.connectedSessionCount() == 0; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
-    assert(sched.connectedSessionCount() >= 1);
+    PC_REQUIRE(sched.connectedSessionCount() >= 1);
 
     // Rotating site secret disconnects all active sessions cleanly
     sched.disconnectAllSessions();
-    assert(sched.connectedSessionCount() == 0);
+    PC_REQUIRE(sched.connectedSessionCount() == 0);
+
+    // Cancel power action invokes cancelScheduledPower() cleanly
+    NativeHardwareSuite hw;
+    PC_REQUIRE(hw.executePowerAction("cancel", 0, false));
+    PC_REQUIRE(hw.cancelScheduledPower());
 
     client.stopAll();
     sched.stopAll();
-    std::cout << "[PASS] Deep Audit Regressions (Depth-Aware JSON, Distinct Pairing Port, disconnectAllSessions)\n";
+    std::cout << "[PASS] Deep Audit Regressions (Depth-Aware JSON, Distinct Pairing Port, disconnectAllSessions, Cancel Action)" << std::endl;
 }
 
 int main() {
@@ -664,6 +678,6 @@ int main() {
     testSelfUpdaterAndUserConfirmation();
     testEcdhPairingAndPersistentSession();
     testDeepAuditRegressions();
-    std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED.\n";
+    std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED." << std::endl;
     return 0;
 }

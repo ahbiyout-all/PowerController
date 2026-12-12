@@ -307,6 +307,11 @@ private:
     std::mutex client_send_mutex_;
     std::condition_variable client_cv_;
     std::thread client_session_thread_;
+
+    struct WorkerGuard;
+    std::atomic<int> active_worker_threads_{0};
+    std::mutex worker_mutex_;
+    std::condition_variable worker_cv_;
 };
 
 }  // namespace pc_v3

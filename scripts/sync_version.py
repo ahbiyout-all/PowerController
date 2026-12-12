@@ -80,8 +80,8 @@ def sync_versions():
     update_file(
         "cpp/include/pc_v3/win32_webview2_host.hpp",
         lambda s: re.sub(
-            r'std::string app_version\s*=\s*"[^"]+";',
-            f'std::string app_version = "{version}";',
+            r'((?:const\s+)?std::string&?\s+app_version\s*=\s*")[^"]+(")',
+            rf'\g<1>{version}\g<2>',
             s,
         ),
     )
@@ -141,6 +141,10 @@ def sync_versions():
     update_file(
         "native/firewall_native.cpp",
         lambda s: re.sub(r'wcscpy\(ver, L"[^"]+"\);', f'wcscpy(ver, L"{version}");', s),
+    )
+    update_file(
+        "native_bridge.py",
+        lambda s: re.sub(r'(version_str:\s*str\s*=\s*")[^"]+(")', rf'\g<1>{version}\g<2>', s),
     )
     update_file(
         "push_to_github.sh",

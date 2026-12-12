@@ -733,7 +733,7 @@ int main(int argc, char** argv) {
             return "{\"ok\": true, \"action\": \"" + jsonEscape(t_act) + "\", \"message\": \"Timer control applied\"}";
         }
 
-        if (cmd_type == "cancel_power") {
+        if (cmd_type == "cancel_power" || ((cmd_type == "command" || cmd_type == "power") && action == "cancel")) {
             hardware.cancelScheduledPower();
             {
                 std::lock_guard<std::mutex> lk(state.mtx);

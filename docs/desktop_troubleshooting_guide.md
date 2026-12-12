@@ -70,8 +70,8 @@ python scripts/build_packages.py
 1. **설치 단계 사전 등록 (`PowerController.iss`)**:
    * 인스톨러 실행 시 이미 획득한 관리자 권한(`PrivilegesRequired=admin`)을 통해 **메인(`PowerController.exe`) 및 커맨더(`PowerNetworkScheduler.exe`)** 둘 다 모든 프로필(도메인/개인/공용, `profile=any`)에 대해 인바운드/아웃바운드 허용 규칙을 사전 주입합니다.
    * 이에 따라 설치 후 첫 실행 시에도 Windows는 이미 등록된 규칙으로 인식하여 UAC 보안 팝업을 일절 띄우지 않습니다.
-2. **프로그램 내부 무음 자동 점검 (`ensure_firewall_rule_silent`)**:
-   * 메인 앱과 커맨더 앱 기동 시 백그라운드(`CREATE_NO_WINDOW`)에서 `netsh advfirewall` 명령을 실행하여 누락된 방화벽 규칙을 자동으로 보완 등록합니다.
+2. **프로그램 내부 무음 자동 점검 (`NativeHardwareSuite::ensureFirewallPorts`)**:
+   * 메인 앱과 커맨더 앱 기동 시 `FirewallNative.dll`(`NativeBatchRegisterSuite` / `NativeAddPortRule`) COM 인터페이스로 TCP `9988`/`9989`/`9990` 및 UDP `9985`/`9986` 방화벽 규칙을 0.05초 내 무음 등록합니다(레거시 Python 모드에서는 `netsh advfirewall` 폴백 자동 동작).
 3. **독립형 원클릭 배치 스크립트 (`Register_Firewall_Rules.bat`)**:
    * 포터블 사용자나 사내 IT 관리자는 프로그램 폴더의 `Register_Firewall_Rules.bat` 파일을 우클릭 후 **[관리자 권한으로 실행]**하면 즉시 모든 규칙이 등록됩니다.
 

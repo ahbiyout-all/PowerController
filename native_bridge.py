@@ -660,10 +660,10 @@ def send_beacon_direct(ip: str, port: int, data_str: str) -> bool:
 # 5. FirewallNative: Windows Defender Firewall COM 인터페이스 직결 제어기
 # --------------------------------------------------------------------------
 
-def batch_register_firewall_suite(target_dir: Optional[str] = None, version_str: str = "2.9.2") -> int:
+def batch_register_firewall_suite(target_dir: Optional[str] = None, version_str: str = "3.0.0") -> int:
     """
     PowerController 및 PowerNetworkScheduler 일체의 인바운드/아웃바운드 및
-    전용 통신 포트(TCP 9988, UDP 9985, UDP 9986) 방화벽 예외 규칙을
+    전용 통신 포트(TCP 9988/9989/9990, UDP 9985, UDP 9986) 방화벽 예외 규칙을
     Windows INetFwPolicy2 COM 인터페이스를 통해 0.05초 만에 일괄 트랜잭션 등록합니다.
     성공 시 등록된 규칙 수를 반환하며, DLL 부재 시 netsh CLI fallback으로 처리합니다.
     """
@@ -691,8 +691,11 @@ def batch_register_firewall_suite(target_dir: Optional[str] = None, version_str:
                 "PowerController",
                 "PowerNetworkScheduler (Inbound)", "PowerNetworkScheduler (Outbound)",
                 f"PowerNetworkScheduler v{version_str} (Inbound)", f"PowerNetworkScheduler v{version_str} (Outbound)",
-                "PowerController TCP 9988", "PowerController UDP 9985", "PowerController UDP 9986",
-                f"PowerController v{version_str} TCP 9988", f"PowerController v{version_str} UDP 9985", f"PowerController v{version_str} UDP 9986"
+                "PowerController TCP 9988", "PowerController TCP 9989", "PowerController TCP 9990",
+                "PowerController UDP 9985", "PowerController UDP 9986",
+                f"PowerController v{version_str} TCP 9988", f"PowerController v{version_str} TCP 9989",
+                f"PowerController v{version_str} TCP 9990", f"PowerController v{version_str} UDP 9985",
+                f"PowerController v{version_str} UDP 9986"
             ]
             for r in clean_rules:
                 subprocess.run(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={r}"],
@@ -723,7 +726,7 @@ def batch_register_firewall_suite(target_dir: Optional[str] = None, version_str:
                                    capture_output=True, creationflags=creationflags)
                     cnt += 2
 
-            ports = [("TCP", "9988"), ("UDP", "9985"), ("UDP", "9986")]
+            ports = [("TCP", "9988"), ("TCP", "9989"), ("TCP", "9990"), ("UDP", "9985"), ("UDP", "9986")]
             for proto, port in ports:
                 subprocess.run(["netsh", "advfirewall", "firewall", "add", "rule",
                                 f"name=PowerController {proto} {port}", "dir=in", "action=allow",
@@ -742,7 +745,7 @@ def batch_register_firewall_suite(target_dir: Optional[str] = None, version_str:
     return 0
 
 
-def batch_remove_firewall_suite(version_str: str = "2.9.2") -> int:
+def batch_remove_firewall_suite(version_str: str = "3.0.0") -> int:
     """
     등록된 PowerController 및 PowerNetworkScheduler 관련 방화벽 규칙 전체를
     COM 인터페이스로 초고속 제거합니다.
@@ -765,8 +768,11 @@ def batch_remove_firewall_suite(version_str: str = "2.9.2") -> int:
                 "PowerController",
                 "PowerNetworkScheduler (Inbound)", "PowerNetworkScheduler (Outbound)",
                 f"PowerNetworkScheduler v{version_str} (Inbound)", f"PowerNetworkScheduler v{version_str} (Outbound)",
-                "PowerController TCP 9988", "PowerController UDP 9985", "PowerController UDP 9986",
-                f"PowerController v{version_str} TCP 9988", f"PowerController v{version_str} UDP 9985", f"PowerController v{version_str} UDP 9986"
+                "PowerController TCP 9988", "PowerController TCP 9989", "PowerController TCP 9990",
+                "PowerController UDP 9985", "PowerController UDP 9986",
+                f"PowerController v{version_str} TCP 9988", f"PowerController v{version_str} TCP 9989",
+                f"PowerController v{version_str} TCP 9990", f"PowerController v{version_str} UDP 9985",
+                f"PowerController v{version_str} UDP 9986"
             ]
             cnt = 0
             for r in clean_rules:

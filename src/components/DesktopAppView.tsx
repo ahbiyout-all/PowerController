@@ -1188,20 +1188,62 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     return () => clearInterval(checker);
   }, [rules, currentSoundTheme, lockedRole, isEn]);
 
-  // Countdown effect (pure interval decrement; audio & completion handled outside state updater)
-  const prevDesktopSecRef = useRef<number>(remainingSeconds);
+  // Countdown effect with wall-clock target deadline (prevents background throttling drift when minimized to tray)
+  const targetEndMsRef = useRef<number>(0);
   useEffect(() => {
-    if (!isTimerRunning || isTimerPaused) {
-      prevDesktopSecRef.current = remainingSeconds;
-      return;
+    if (isTimerRunning && !isTimerPaused && remainingSeconds > 0) {
+      if (targetEndMsRef.current === 0 || Math.abs(targetEndMsRef.current - (Date.now() + remainingSeconds * 1000)) > 2000) {
+        targetEndMsRef.current = Date.now() + remainingSeconds * 1000;
+      }
+    } else if (!isTimerRunning) {
+      targetEndMsRef.current = 0;
     }
-    prevDesktopSecRef.current = remainingSeconds;
+  }, [isTimerRunning, isTimerPaused]);
+
+  useEffect(() => {
+    if (!isTimerRunning || isTimerPaused) return;
     const interval = setInterval(() => {
-      setRemainingSeconds(prev => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
+      const rem = Math.max(0, Math.round((targetEndMsRef.current - Date.now()) / 1000));
+      setRemainingSeconds(rem);
+      if (rem <= 0) {
+        setIsTimerRunning(false);
+        setIsTimerPaused(false);
+        triggerActionDone();
+      }
+    }, 500);
     return () => clearInterval(interval);
   }, [isTimerRunning, isTimerPaused]);
 
+  // Sync language to C++ host on change
+  useEffect(() => {
+    if (isCppWebView2Runtime()) {
+      postCppHostRpc('save_agent_prefs', { lang: currentLang });
+    }
+  }, [currentLang]);
+
+  // Re-query host status when window becomes visible again after being hidden in tray
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && isCppWebView2Runtime()) {
+        invokeCppHostRpc<{ id: string; ok: boolean; timer_running?: boolean; remaining_seconds?: number; active_mode?: string }>('query_host_status', {})
+          .then(resp => {
+            if (resp && resp.ok) {
+              if (typeof resp.timer_running === 'boolean') setIsTimerRunning(resp.timer_running);
+              if (typeof resp.remaining_seconds === 'number') {
+                setRemainingSeconds(resp.remaining_seconds);
+                targetEndMsRef.current = Date.now() + resp.remaining_seconds * 1000;
+              }
+              if (typeof resp.active_mode === 'string') setPowerMode(resp.active_mode as any);
+            }
+          })
+          .catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  const prevDesktopSecRef = useRef<number>(remainingSeconds);
   useEffect(() => {
     if (!isTimerRunning || isTimerPaused) {
       prevDesktopSecRef.current = remainingSeconds;

@@ -693,6 +693,7 @@ int main(int argc, char** argv) {
                 int rules_cnt = countJsonArrayObjects(rules_raw);
                 {
                     std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                    migrateHostByHwidLocked(fleet, peer_ip, peer_hwid);
                     fleet.cached_rules_by_ip[peer_ip] = rules_raw;
                     auto it = fleet.hosts.find(peer_ip);
                     if (it != fleet.hosts.end()) {
@@ -748,6 +749,14 @@ int main(int argc, char** argv) {
             {
                 std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
                 auto it = fleet.hosts.find(peer_ip);
+                if (it == fleet.hosts.end() && !peer_hwid.empty()) {
+                    for (auto candidate = fleet.hosts.begin(); candidate != fleet.hosts.end(); ++candidate) {
+                        if (candidate->second.hwid == peer_hwid) {
+                            it = candidate;
+                            break;
+                        }
+                    }
+                }
                 if (it != fleet.hosts.end()) {
                     it->second.session_connected = connected;
                     if (!connected && it->second.last_ack.rfind("Session", 0) == 0) {

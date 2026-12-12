@@ -437,7 +437,7 @@ class PowerTimerApp:
                 date_str = target_time.strftime("${isEn ? '%Y-%m-%d %H:%M' : '%m월 %d일 %H시 %M분'}")
                 if messagebox.askyesno(
                     "${isEn ? 'Confirm Schedule' : '예약 확인'}",
-                    "${isEn ? "f'Scheduled Time: {date_str}\\\\nTrigger [{mode_txt}] at this time?'" : "f'설정 시각: {date_str}\\\\n해당 시각에 [{mode_txt}] 작업을 시작하시겠습니까?'"}"
+                    f"${isEn ? 'Scheduled Time: {date_str}\\nTrigger [{mode_txt}] at this time?' : '설정 시각: {date_str}\\n해당 시각에 [{mode_txt}] 작업을 시작하시겠습니까?'}"
                 ):
                     self.start_timer_with_seconds(total_seconds)
         except ValueError:

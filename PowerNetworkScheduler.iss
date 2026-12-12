@@ -317,10 +317,12 @@ begin
 
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9989" >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9990" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler UDP 9986" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9989" >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9990" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' UDP 9986" >nul 2>&1');
 
@@ -334,10 +336,12 @@ begin
 
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler TCP 9988" dir=in action=allow protocol=TCP localport=9988 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler TCP 9989" dir=in action=allow protocol=TCP localport=9989 enable=yes profile=any >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler TCP 9990" dir=in action=allow protocol=TCP localport=9990 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler UDP 9985" dir=in action=allow protocol=UDP localport=9985 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler UDP 9986" dir=in action=allow protocol=UDP localport=9986 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' TCP 9988" dir=in action=allow protocol=TCP localport=9988 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' TCP 9989" dir=in action=allow protocol=TCP localport=9989 enable=yes profile=any >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' TCP 9990" dir=in action=allow protocol=TCP localport=9990 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' UDP 9985" dir=in action=allow protocol=UDP localport=9985 enable=yes profile=any >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall add rule name="PowerNetworkScheduler v' + Ver + ' UDP 9986" dir=in action=allow protocol=UDP localport=9986 enable=yes profile=any >nul 2>&1');
 end;
@@ -354,10 +358,12 @@ begin
 
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9989" >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler TCP 9990" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler UDP 9986" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9988" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9989" >nul 2>&1');
+  SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' TCP 9990" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' UDP 9985" >nul 2>&1');
   SilentExec('netsh.exe advfirewall firewall delete rule name="PowerNetworkScheduler v' + Ver + ' UDP 9986" >nul 2>&1');
 end;

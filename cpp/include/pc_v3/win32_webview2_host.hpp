@@ -3,7 +3,9 @@
 #include "pc_v3/license_engine.hpp"
 #include "pc_v3/net_v3_transport.hpp"
 
+#include <atomic>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -44,6 +46,27 @@ using CustomRpcCallback = std::function<std::optional<std::string>(
     const std::string& rpc_json
 )>;
 
+struct TrayStatus {
+    std::string lang = "ko";           // "ko", "en", or "" (auto-detect OS UI language)
+    bool timer_running = false;
+    bool timer_paused = false;
+    int remaining_seconds = 0;
+    std::string active_mode = "shutdown";
+    int rules_count = 0;
+    int online_hosts = 0;
+    int total_hosts = 0;
+    int active_sessions = 0;
+    bool receiver_enabled = true;
+};
+
+struct TrayActionEvent {
+    std::string action;   // "quick_timer", "toggle_pause", "cancel_timer", "immediate_power", "lock", "sleep"
+    std::string mode;     // "shutdown", "reboot", "sleep", "lock"
+    int seconds = 0;
+};
+
+using TrayActionCallback = std::function<void(const TrayActionEvent& ev)>;
+
 // Dynamic loader for existing /native/*.dll suite (PowerCoreNative, FirewallNative, SysPowerHook, etc.)
 class NativeHardwareSuite {
 public:
@@ -54,7 +77,12 @@ public:
     bool executePowerAction(const std::string& action, int grace_sec = 0, bool force_close = true);
     bool cancelScheduledPower();
     bool lockWorkstation();
-    bool ensureFirewallPorts(uint16_t tcp_port = 9988, uint16_t udp_bypass = 9985, uint16_t udp_beacon = 9986);
+    bool ensureFirewallPorts(
+        uint16_t tcp_port = 9988,
+        uint16_t udp_bypass = 9985,
+        uint16_t udp_beacon = 9986,
+        const std::string& app_version = "3.0.0"
+    );
     int loadedDllCount() const { return loaded_count_; }
 
 private:
@@ -78,10 +106,18 @@ public:
     ~Win32WebView2Host();
 
     void setCustomRpcHandler(CustomRpcCallback cb);
+    void setTrayActionHandler(TrayActionCallback cb);
+    void updateTrayStatus(const TrayStatus& status);
+    TrayStatus trayStatusSnapshot() const;
+    void dispatchTrayAction(const TrayActionEvent& ev);
+    void showTrayNotification(const std::string& title, const std::string& message, bool is_warning = false);
     void setMinimizeToTray(bool enabled);
     void setAlwaysOnTop(bool enabled);
     bool isAlwaysOnTop() const { return config_.always_on_top; }
     bool isMinimizeToTray() const { return config_.minimize_to_tray; }
+    bool isWebViewReady() const { return webview_ready_.load(); }
+    void setWebViewReady(bool ready) { webview_ready_.store(ready); }
+    bool isWindowVisible() const;
 
     // Role-scoped identity helpers (ClientAgent vs NetworkScheduler)
     static std::string defaultDataDirForRole(AppRole role);
@@ -160,6 +196,10 @@ private:
     NetV3Transport& transport_;
     NativeHardwareSuite& hardware_;
     CustomRpcCallback custom_rpc_cb_;
+    TrayActionCallback tray_action_cb_;
+    mutable std::mutex tray_mutex_;
+    TrayStatus tray_status_;
+    std::atomic<bool> webview_ready_{false};
     bool update_exit_requested_ = false;
 #ifdef _WIN32
     void* active_hwnd_ = nullptr;

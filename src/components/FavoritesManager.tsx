@@ -265,7 +265,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   min={0}
                   max={23}
                   value={hours}
-                  onChange={(e) => setHours(Math.max(0, parseInt(e.target.value) || 0))}
+                  onChange={(e) => setHours(Math.min(23, Math.max(0, parseInt(e.target.value, 10) || 0)))}
                   className={`w-12 text-center text-xs p-1 rounded-md border focus:outline-none ${currentFavTheme.input}`}
                 />
                 <span className="text-[9px] text-gray-400 mt-0.5">{lang === 'en' ? 'Hours' : '시간'}</span>
@@ -278,7 +278,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   min={0}
                   max={59}
                   value={minutes}
-                  onChange={(e) => setMinutes(Math.max(0, parseInt(e.target.value) || 0))}
+                  onChange={(e) => setMinutes(Math.min(59, Math.max(0, parseInt(e.target.value, 10) || 0)))}
                   className={`w-12 text-center text-xs p-1 rounded-md border focus:outline-none ${currentFavTheme.input}`}
                 />
                 <span className="text-[9px] text-gray-400 mt-0.5">{lang === 'en' ? 'Mins' : '분'}</span>
@@ -291,7 +291,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   min={0}
                   max={59}
                   value={seconds}
-                  onChange={(e) => setSeconds(Math.max(0, parseInt(e.target.value) || 0))}
+                  onChange={(e) => setSeconds(Math.min(59, Math.max(0, parseInt(e.target.value, 10) || 0)))}
                   className={`w-12 text-center text-xs p-1 rounded-md border focus:outline-none ${currentFavTheme.input}`}
                 />
                 <span className="text-[9px] text-gray-400 mt-0.5">{lang === 'en' ? 'Secs' : '초'}</span>

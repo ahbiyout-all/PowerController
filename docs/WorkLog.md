@@ -29,6 +29,23 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-11] - 8차 전수 자아성찰(Deep Audit) · MSVC Release `-DNDEBUG` 크래시 수정 · 스레드/소켓·전원취소·방화벽 정합화
+
+1. **MSVC Release(`-DNDEBUG`) `cpp_v3_test.exe` 비정상 종료(`exit=3221226505` / `0xC0000409`) 근본 해결 (`cpp/tests/cpp_v3_test.cpp`)**:
+   - Release 빌드(`-DNDEBUG`)에서 표준 `<cassert>`의 `assert(...)` 매크로가 `((void)0)`으로 컴파일 타임 소거되어 `server.startTcpServer`, `client_lic.activateLicenseKey`, `sched.startSessionServer` 등 부수효과를 가진 초기화·실행 호출까지 함께 생략되고 빈 `std::optional` 역참조로 `__fastfail(0xC0000409)`가 발생하던 결함을 규명.
+   - 어떤 빌드 구성(`Debug`/`Release`)에서도 항상 조건을 평가하고 실패 시 파일/라인 진단 후 즉시 중단하는 `PC_REQUIRE(cond)` 검증 매크로로 전면 교체해 ASan+UBSan 및 `-O2 -DNDEBUG` 양쪽 검증을 완결.
+2. **C++20 코어 스레드 수명·소켓 이중 닫힘·HWID 열거·전원 취소 수정 (`cpp/src/*`, `cpp/apps/*`)**:
+   - `NetV3Transport`(`net_v3_transport.hpp/.cpp`): `WorkerGuard` + `active_worker_threads_` / `worker_cv_`를 도입해 `stopAll()`이 분리된 워커 스레드 종료를 대기하도록 하고, 리스너 스레드 소켓 핸들 값 캡처 및 `ActiveSession::send_mutex` 하 `sock` 단일 정리(`INVALID_SOCK` 전환 후 1회 close)로 소켓 이중 닫힘·UAF 경쟁 차단.
+   - `LicenseEngine::computeSystemHwid()` (`license_engine.cpp`): Windows `GetAdaptersAddresses` `ERROR_BUFFER_OVERFLOW` 발생 시 반환 요구 크기로 버퍼를 재할당해 어댑터 다수 환경에서도 HWID MAC 지문 추출이 실패하지 않도록 보완.
+   - `NativeHardwareSuite::executePowerAction("cancel")` (`win32_webview2_host.cpp`)가 `cancelScheduledPower()`(`NativeAbortSystemShutdown`/`shutdown /a`)를 실제 호출하도록 연결하고 `ensureFirewallPorts`의 `app_version` 전달을 동적화하며, `power_controller_main.cpp`의 TCP `9988` `command`/`power` `action="cancel"` 처리가 로컬 카운트다운과 OS 예약을 함께 취소하도록 통합.
+   - `network_scheduler_main.cpp` 및 `server.ts`: `rules_list` 수신 시에도 `migrateHostByHwid`를 호출하고 세션 종료 클린업 시 IP 미일치 시 `hwid` 폴백 매칭으로 DHCP 변경 호스트의 오프라인·세션 상태를 정확히 갱신.
+3. **프론트엔드·스크립트·인스톨러·CI·SSOT 정합성 보완 (`src/*`, `PowerNetworkScheduler.iss`, `native_bridge.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `docs/*`)**:
+   - `src/utils/scriptGenerators.ts` Python 예약 확인 대화상자의 일반 문자열 리터럴을 실제 Python `f"..."` 포맷 문자열로 수정해 `{date_str}`/`{mode_txt}`가 정상 치환되도록 교정.
+   - `src/components/FavoritesManager.tsx` 즐겨찾기 타이머 시/분/초 직접 입력값 범위 클램핑(`0~23`, `0~59`) 적용.
+   - `PowerNetworkScheduler.iss` Pascal Script(`RegisterFirewallRulesSilently`/`RemoveFirewallRulesSilently`), `.github/workflows/release.yml`, `native_bridge.py` (`netsh` 폴백 TCP `9989`/`9990` 및 기본 버전 `3.0.0`), `scripts/sync_version.py` 및 `/docs/` 기술 문서 일괄 현행화.
+
+---
+
 ### 📅 [2026-12-10] - 7차 전수 자아성찰(Deep Audit) · TCP `9990` 페어링 분리 · 세션 무효화 · 실데이터 · WebSocket 제어 완성
 
 1. **C++20 코어, 방화벽 및 설치 스크립트 수정 (`cpp/`, `native/firewall_native.cpp`, `PowerNetworkScheduler.iss`, `Register_Firewall_Rules.bat`, `scriptGenerators.ts`)**:
@@ -676,6 +693,22 @@
 - `scripts/sync_version.py`: SSOT 프로젝트 버전 전파 엔진
 - `PowerController.iss`: Inno Setup 6 폴더 풀림 개별 파일 설치 및 방화벽 듀얼 등록 스크립트
 - `docs/PATCHNOTES.md`, `README.md`: 최신 문서 및 공식 채널 일괄 갱신
+
+---
+
+### 📅 [2026-12-12] - 시스템 트레이 기능 완비 (Win32 Tray Engine, Quick Timer Submenus, Balloon Notifications, Background Drift-Free Countdown)
+
+1. **Win32 네이티브 트레이 엔진 강화 (`cpp/src/win32_webview2_host.cpp`, `cpp/include/pc_v3/win32_webview2_host.hpp`)**:
+   - 다국어 동적 지원(`ko`/`en` 자동 감지 및 설정 연동), 실시간 타이머 카운트다운/예약 규칙/온라인 호스트 상태 툴팁 (`NIM_MODIFY`), 네이티브 풍선 알림(`NIF_INFO` + `show_tray_notification` RPC) 구현.
+   - 우클릭 트레이 메뉴에 빠른 예약 종료·재시작 서브메뉴(1분/5분/10분/15분/30분/1시간), 일시정지/재개, 타이머 취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화, 서비스 종료 메뉴 탑재 및 KB135788 팝업 메뉴 포커스 소실(메뉴 잔류) 버그(`PostMessageW(hwnd, WM_NULL, 0, 0)`) 해결.
+   - `WM_CLOSE` 메시지가 `minimize_to_tray` 설정에 따라 작업표시줄 대신 트레이로 무음 은닉되도록 연결.
+2. **C++20 데스크탑 앱 & 관제 타워 트레이 연동 (`cpp/apps/power_controller_main.cpp`, `cpp/apps/network_scheduler_main.cpp`)**:
+   - `PowerController`와 `PowerNetworkScheduler`에 `TrayActionCallback`을 바인딩하여 트레이 메뉴에서의 모든 전원·타이머 제어가 실제 OS 하드웨어 및 상시 TCP `9989` 세션에 즉시 반영되도록 구현.
+   - 배경/트레이 최소화 상태에서도 타이머가 정밀하게 카운트다운되도록 데드라인 기준 처리 및 백그라운드 완료 액션 집행.
+3. **React 프론트엔드 트레이 통합 (`src/components/DesktopAppView.tsx`)**:
+   - 데스크탑 헤더바에 `"트레이"` 최소화 버튼 추가, `lang` 설정 실시간 호스트 동기화, `visibilitychange` 이벤트 기반 트레이 복원 시 상태 자동 재동기화, 벽시계 기준(`targetEndMsRef`) 타이머 카운트다운 적용으로 백그라운드 탭/트레이 최소화 시 타이머 드리프트 원천 차단.
+4. **빌드 및 검증 완료**:
+   - 컴파일 및 린트 검증 완료, 모든 모듈 무결성 확보.
 
 
 

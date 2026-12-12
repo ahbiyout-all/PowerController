@@ -190,8 +190,9 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 2. **2종 프로그램 및 전용 포트 일괄 등록**:
    * `PowerController.exe`: Inbound & Outbound 규칙 (`profile=any`)
    * `PowerNetworkScheduler.exe`: Inbound & Outbound 규칙 (`profile=any`)
-   * `TCP 9988`: 원격 스케줄 제어 및 페어링 수신 포트
+   * `TCP 9988`: 원격 스케줄 제어 및 상태 질의 수신 포트
    * `TCP 9989`: 상시 양방향 실시간 세션 허브 포트 (타이머/규칙 실시간 동기화 · 대기 큐 전달)
+   * `TCP 9990`: 전용 P-256 ECDH + 4자리 SAS 페어링 수신 포트 (`PowerNetworkScheduler`)
    * `UDP 9985`: 방화벽 우회 역방향 채널 포트
    * `UDP 9986`: 로컬 LAN 자동 탐색 및 생존 비콘 브로드캐스트 포트
 3. **사용 방법**:

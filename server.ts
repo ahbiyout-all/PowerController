@@ -1317,7 +1317,15 @@ function startSessionServer() {
           if (cur && cur.socket === socket) {
             activeSessions.delete(peerIp);
           }
-          const rec = fleetRoster.get(peerIp);
+          let rec = fleetRoster.get(peerIp);
+          if (!rec && peerHwid) {
+            for (const candidate of fleetRoster.values()) {
+              if (candidate.hwid === peerHwid) {
+                rec = candidate;
+                break;
+              }
+            }
+          }
           if (rec) {
             rec.sessionConnected = false;
             if (rec.lastAck?.startsWith('Session')) rec.lastAck = 'Session Closed';
@@ -1385,6 +1393,7 @@ function startSessionServer() {
             }
 
             if (ftype === 'rules_list') {
+              migrateHostByHwid(peerIp, peerHwid);
               const rules = normalizeRemoteRulesArray(parsed.rules);
               cachedRulesByIp.set(peerIp, rules);
               const existing = fleetRoster.get(peerIp);
