@@ -1182,7 +1182,7 @@ void Win32WebView2Host::showTrayNotification(const std::string& title, const std
 bool Win32WebView2Host::isWindowVisible() const {
 #ifdef _WIN32
     HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
-    return hwnd && IsWindow(hwnd) && ::IsWindowVisible(hwnd) != FALSE;
+    return hwnd && IsWindow(hwnd) && ::IsWindowVisible(hwnd) != FALSE && ::IsIconic(hwnd) == FALSE;
 #else
     return false;
 #endif
@@ -1723,7 +1723,11 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
             } else if (action == "maximize" || action == "toggle_maximize") {
                 ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
             } else if (action == "restore") {
-                ShowWindow(hwnd, SW_RESTORE);
+                if (IsIconic(hwnd)) {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
                 SetForegroundWindow(hwnd);
             } else {
                 ShowWindow(hwnd, SW_SHOW);
@@ -1883,6 +1887,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     ctx.host = this;
     ctx.license = &license_;
     ctx.transport = &transport_;
+    ctx.role = config_.role;
     ctx.app_title = config_.app_title;
     ctx.target_uri = resolveUiTargetUri(config_.ui_url, relaunchExeName());
     ctx.min_width = config_.min_width > 0
@@ -1894,6 +1899,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     ctx.minimize_to_tray = config_.minimize_to_tray;
 
     HICON app_icon = nullptr;
+    bool custom_icon_loaded = false;
     {
         std::string exe_dir = executableDirectory();
         if (!exe_dir.empty()) {
@@ -1903,6 +1909,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 app_icon = reinterpret_cast<HICON>(LoadImageW(
                     nullptr, ico_path.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE
                 ));
+                if (app_icon) custom_icon_loaded = true;
             }
         }
         if (!app_icon) {
@@ -1910,6 +1917,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
         }
     }
 
+    HBRUSH bg_brush = CreateSolidBrush(RGB(238, 230, 216));
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.hInstance = hInst;
@@ -1917,7 +1925,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
     wc.hIcon = app_icon;
     wc.hIconSm = app_icon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(238, 230, 216));
+    wc.hbrBackground = bg_brush;
     wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
         auto* c = reinterpret_cast<MainWindowContext*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         switch (msg) {
@@ -2055,7 +2063,11 @@ int Win32WebView2Host::runDesktopAppLoop() {
             }
             case WM_TRAY_CALLBACK:
                 if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
-                    ShowWindow(hwnd, SW_RESTORE);
+                    if (IsIconic(hwnd)) {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    } else {
+                        ShowWindow(hwnd, SW_SHOW);
+                    }
                     SetForegroundWindow(hwnd);
                 } else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
                     POINT pt{};
@@ -2110,7 +2122,11 @@ int Win32WebView2Host::runDesktopAppLoop() {
             case WM_COMMAND: {
                 UINT id = LOWORD(wp);
                 if (id == IDM_TRAY_OPEN) {
-                    ShowWindow(hwnd, SW_RESTORE);
+                    if (IsIconic(hwnd)) {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    } else {
+                        ShowWindow(hwnd, SW_SHOW);
+                    }
                     SetForegroundWindow(hwnd);
                 } else if (id == IDM_TRAY_HIDE) {
                     ShowWindow(hwnd, SW_HIDE);
@@ -2202,6 +2218,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
         nullptr, nullptr, hInst, &ctx
     );
     if (!hwnd) {
+        UnregisterClassW(wc.lpszClassName, hInst);
+        if (bg_brush) DeleteObject(bg_brush);
+        if (custom_icon_loaded && app_icon) DestroyIcon(app_icon);
         CoUninitialize();
         return 1;
     }
@@ -2276,7 +2295,13 @@ int Win32WebView2Host::runDesktopAppLoop() {
     ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
     UpdateWindow(hwnd);
     if (config_.start_minimized_to_tray) {
-        showTrayNotification(config_.app_title, "Service is running in system tray. Double-click tray icon to open.", false);
+        const bool ko = isTrayKoreanLang(trayStatusSnapshot());
+        showTrayNotification(
+            config_.app_title,
+            ko ? "서비스가 시스템 트레이에서 실행 중입니다. 아이콘을 더블클릭하여 제어 창을 열 수 있습니다."
+               : "Service is running in system tray. Double-click the tray icon to open.",
+            false
+        );
     }
 
     MSG msg{};
@@ -2287,6 +2312,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
 
     active_hwnd_ = nullptr;
     Shell_NotifyIconW(NIM_DELETE, &nid);
+    UnregisterClassW(wc.lpszClassName, hInst);
+    if (bg_brush) DeleteObject(bg_brush);
+    if (custom_icon_loaded && app_icon) DestroyIcon(app_icon);
     CoUninitialize();
     return static_cast<int>(msg.wParam);
 #else

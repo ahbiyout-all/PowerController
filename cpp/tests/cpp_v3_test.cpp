@@ -535,11 +535,14 @@ static void testEcdhPairingAndPersistentSession() {
     PC_REQUIRE(server.sendSessionFrame("127.0.0.1", "{\"type\":\"timer_control\",\"action\":\"pause\"}"));
     PC_REQUIRE(client.sendClientSessionFrame("{\"type\":\"rules_list\",\"rules\":[]}"));
 
-    for (int i = 0; i < 40; ++i) {
-        std::lock_guard<std::mutex> lk(rx_mu);
-        if (client_rx_msg.find("pause") != std::string::npos && server_rx_msg.find("rules_list") != std::string::npos) {
-            break;
+    for (int i = 0; i < 60; ++i) {
+        bool ready = false;
+        {
+            std::lock_guard<std::mutex> lk(rx_mu);
+            ready = (client_rx_msg.find("pause") != std::string::npos &&
+                     server_rx_msg.find("rules_list") != std::string::npos);
         }
+        if (ready) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
     PC_REQUIRE(client_rx.load() >= 1);
@@ -674,6 +677,77 @@ static void testDeepAuditRegressions() {
     std::cout << "[PASS] Deep Audit Regressions (Depth-Aware JSON, Distinct Pairing Port, disconnectAllSessions, Cancel Action)" << std::endl;
 }
 
+static void testTrayStateAndHostControls() {
+    LicenseEngine lic("TestVendorSigningVector_2026");
+    TransportConfig tcfg;
+    NetV3Transport tr(lic, "TrayHostTestSecret_2026", tcfg);
+    NativeHardwareSuite hw;
+
+    WebHostConfig hcfg;
+    hcfg.role = AppRole::ClientAgent;
+    hcfg.app_title = "PowerController v3.0 Tray Test";
+    hcfg.minimize_to_tray = true;
+    hcfg.always_on_top = false;
+
+    Win32WebView2Host host(hcfg, lic, tr, hw);
+    PC_REQUIRE(host.isMinimizeToTray() == true);
+    PC_REQUIRE(host.isWebViewReady() == false);
+
+    host.setMinimizeToTray(false);
+    PC_REQUIRE(host.isMinimizeToTray() == false);
+    host.setMinimizeToTray(true);
+    PC_REQUIRE(host.isMinimizeToTray() == true);
+
+    host.setWebViewReady(true);
+    PC_REQUIRE(host.isWebViewReady() == true);
+    host.setWebViewReady(false);
+    PC_REQUIRE(host.isWebViewReady() == false);
+
+    TrayStatus ts;
+    ts.lang = "en";
+    ts.timer_running = true;
+    ts.timer_paused = false;
+    ts.remaining_seconds = 900;
+    ts.active_mode = "shutdown";
+    ts.rules_count = 3;
+    ts.online_hosts = 12;
+    ts.total_hosts = 50;
+    ts.active_sessions = 4;
+    host.updateTrayStatus(ts);
+
+    TrayStatus snap = host.trayStatusSnapshot();
+    PC_REQUIRE(snap.lang == "en");
+    PC_REQUIRE(snap.timer_running && !snap.timer_paused);
+    PC_REQUIRE(snap.remaining_seconds == 900);
+    PC_REQUIRE(snap.active_mode == "shutdown");
+    PC_REQUIRE(snap.rules_count == 3);
+    PC_REQUIRE(snap.online_hosts == 12 && snap.total_hosts == 50 && snap.active_sessions == 4);
+
+    std::vector<TrayActionEvent> captured;
+    host.setTrayActionHandler([&](const TrayActionEvent& ev) {
+        captured.push_back(ev);
+    });
+    host.dispatchTrayAction({"quick_timer", "shutdown", 600});
+    host.dispatchTrayAction({"toggle_pause", "", 0});
+    host.dispatchTrayAction({"cancel_timer", "", 0});
+    host.dispatchTrayAction({"lock", "lock", 0});
+    host.dispatchTrayAction({"immediate_power", "sleep", 0});
+    PC_REQUIRE(captured.size() == 5);
+    PC_REQUIRE(captured[0].action == "quick_timer" && captured[0].mode == "shutdown" && captured[0].seconds == 600);
+    PC_REQUIRE(captured[1].action == "toggle_pause");
+    PC_REQUIRE(captured[2].action == "cancel_timer");
+    PC_REQUIRE(captured[3].action == "lock");
+    PC_REQUIRE(captured[4].action == "immediate_power" && captured[4].mode == "sleep");
+
+    std::string win_resp = host.handleWebRpcMessage("{\"id\":\"t1\",\"method\":\"window_action\",\"action\":\"hide_to_tray\"}");
+    PC_REQUIRE(jsonExtractBool(win_resp, "ok").value_or(false) == true);
+    std::string notif_resp = host.handleWebRpcMessage("{\"id\":\"t2\",\"method\":\"show_tray_notification\",\"title\":\"PowerController\",\"message\":\"Running in tray\"}");
+    PC_REQUIRE(jsonExtractBool(notif_resp, "ok").value_or(false) == true);
+
+    tr.stopAll();
+    std::cout << "[PASS] Win32 Tray Status, Action Dispatch, WebView Readiness & Host RPC Controls\n";
+}
+
 int main() {
     testCryptoVectors();
     testStrictProtocolV3AndAntiReplay();
@@ -682,6 +756,7 @@ int main() {
     testSelfUpdaterAndUserConfirmation();
     testEcdhPairingAndPersistentSession();
     testDeepAuditRegressions();
+    testTrayStateAndHostControls();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED." << std::endl;
     return 0;
 }

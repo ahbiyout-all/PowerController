@@ -102,17 +102,52 @@ struct OutgoingPairingSession {
     int64_t expires_utc = 0;
 };
 
+struct SchedulerPrefs {
+    bool boot_to_tray = false;
+    bool minimize_to_tray = true;
+    bool always_on_top = false;
+    std::string lang;
+};
+
 struct FleetControlState {
     std::mutex roster_mtx;
     std::mutex queue_mtx;
     std::mutex pairing_mtx;
+    std::mutex prefs_mtx;
     std::string roster_file = "fleet_roster_v3.json";
     std::string queue_file = "pending_queue_v3.json";
+    std::string prefs_file = "scheduler_prefs_v3.json";
+    SchedulerPrefs prefs;
     std::unordered_map<std::string, FleetHostRecord> hosts;
     std::unordered_map<std::string, std::string> cached_rules_by_ip;
     std::vector<PendingCommandEntry> queue;
     std::unordered_map<std::string, OutgoingPairingSession> pairing_sessions;
 };
+
+void saveSchedulerPrefs(const FleetControlState& state) {
+    std::ofstream out(utf8RosterPath(state.prefs_file), std::ios::trunc);
+    if (!out) return;
+    out << "{\n"
+        << "  \"boot_to_tray\": " << (state.prefs.boot_to_tray ? "true" : "false") << ",\n"
+        << "  \"minimize_to_tray\": " << (state.prefs.minimize_to_tray ? "true" : "false") << ",\n"
+        << "  \"always_on_top\": " << (state.prefs.always_on_top ? "true" : "false") << ",\n"
+        << "  \"lang\": \"" << pc_v3::jsonEscape(state.prefs.lang) << "\"\n"
+        << "}\n";
+}
+
+void loadSchedulerPrefs(FleetControlState& state) {
+    std::ifstream in(utf8RosterPath(state.prefs_file));
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    state.prefs.boot_to_tray = pc_v3::jsonExtractBool(content, "boot_to_tray").value_or(state.prefs.boot_to_tray);
+    state.prefs.minimize_to_tray = pc_v3::jsonExtractBool(content, "minimize_to_tray").value_or(state.prefs.minimize_to_tray);
+    state.prefs.always_on_top = pc_v3::jsonExtractBool(content, "always_on_top").value_or(state.prefs.always_on_top);
+    if (auto lg = pc_v3::jsonExtractString(content, "lang")) {
+        state.prefs.lang = *lg;
+    }
+}
 
 std::string serializeHostJson(const FleetHostRecord& h) {
     std::ostringstream oss;
@@ -422,8 +457,10 @@ int main(int argc, char** argv) {
     FleetControlState fleet;
     fleet.roster_file = Win32WebView2Host::writableDataPath("fleet_roster_v3.json", "PowerNetworkScheduler");
     fleet.queue_file = Win32WebView2Host::writableDataPath("pending_queue_v3.json", "PowerNetworkScheduler");
+    fleet.prefs_file = Win32WebView2Host::writableDataPath("scheduler_prefs_v3.json", "PowerNetworkScheduler");
     loadFleetRoster(fleet);
     loadPendingQueue(fleet);
+    loadSchedulerPrefs(fleet);
     refreshQueuedCounts(fleet);
 
     TransportConfig cfg;
@@ -440,6 +477,28 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> lk(host_ptr_mtx);
         if (active_host_ptr) {
             active_host_ptr->postEventToWebView(json_ev);
+        }
+    };
+    auto syncSchedulerTray = [&]() {
+        TrayStatus ts;
+        {
+            std::lock_guard<std::mutex> plk(fleet.prefs_mtx);
+            ts.lang = fleet.prefs.lang;
+        }
+        {
+            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+            ts.total_hosts = static_cast<int>(fleet.hosts.size());
+            int online_cnt = 0;
+            for (const auto& [ip, rec] : fleet.hosts) {
+                (void)ip;
+                if (rec.status == "online") ++online_cnt;
+            }
+            ts.online_hosts = online_cnt;
+        }
+        ts.active_sessions = static_cast<int>(transport.connectedSessionCount());
+        std::lock_guard<std::mutex> hlk(host_ptr_mtx);
+        if (active_host_ptr) {
+            active_host_ptr->updateTrayStatus(ts);
         }
     };
 
@@ -737,6 +796,7 @@ int main(int argc, char** argv) {
                 if (is_new) saveFleetRoster(fleet);
             }
             pushWebEvent("{\"event\":\"fleet_update\"}");
+            syncSchedulerTray();
             if (ftype == "session_auth" && !shutting_down.load()) {
                 active_bg_workers.fetch_add(1);
                 std::thread([&, peer_ip, peer_hwid]() {
@@ -765,6 +825,7 @@ int main(int argc, char** argv) {
                 }
             }
             pushWebEvent("{\"event\":\"fleet_update\"}");
+            syncSchedulerTray();
             if (connected && !shutting_down.load()) {
                 active_bg_workers.fetch_add(1);
                 std::thread([&, peer_ip, peer_hwid]() {
@@ -792,11 +853,13 @@ int main(int argc, char** argv) {
         }
         std::string incoming_hwid = jsonExtractString(telemetry_json, "hwid").value_or(env.sender_hwid);
         std::string peer_hwid;
+        bool tray_update_needed = false;
         {
             std::lock_guard<std::mutex> lk(fleet.roster_mtx);
             migrateHostByHwidLocked(fleet, peer_ip, incoming_hwid);
             bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
             auto& rec = fleet.hosts[peer_ip];
+            std::string prev_status = rec.status;
             rec.ip = peer_ip;
             rec.port = static_cast<uint16_t>(jsonExtractInt64(telemetry_json, "port").value_or(9988));
             rec.hwid = incoming_hwid;
@@ -824,9 +887,15 @@ int main(int argc, char** argv) {
             rec.status = "online";
             rec.last_ack = "Beacon v3.0";
             rec.last_error.clear();
+            if (is_new || prev_status != "online") {
+                tray_update_needed = true;
+            }
             if (is_new) {
                 saveFleetRoster(fleet);
             }
+        }
+        if (tray_update_needed) {
+            syncSchedulerTray();
         }
         // Flush any queued offline commands for this freshly seen PC
         bool has_q = false;
@@ -876,6 +945,7 @@ int main(int argc, char** argv) {
             }
             if (any_expired) {
                 pushWebEvent("{\"event\":\"fleet_update\"}");
+                syncSchedulerTray();
             }
         }
     });
@@ -889,7 +959,9 @@ int main(int argc, char** argv) {
     host_cfg.data_dir_name = "PowerNetworkScheduler";
     host_cfg.virtual_host = "powernetworkscheduler.local";
     host_cfg.installer_prefix = "PowerNetworkScheduler_Setup_";
-    host_cfg.start_minimized_to_tray = start_tray;
+    host_cfg.start_minimized_to_tray = start_tray || fleet.prefs.boot_to_tray;
+    host_cfg.minimize_to_tray = fleet.prefs.minimize_to_tray;
+    host_cfg.always_on_top = fleet.prefs.always_on_top;
     host_cfg.initial_width = 1280;
     host_cfg.initial_height = 820;
     host_cfg.min_width = 1024;
@@ -1675,6 +1747,8 @@ int main(int argc, char** argv) {
                     }
                 }
                 per_mac << "]";
+                pushWebEvent("{\"event\":\"fleet_update\"}");
+                syncSchedulerTray();
                 std::ostringstream oss;
                 oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
                     << "\"total\": " << macs.size() << ", \"sent\": " << sent
@@ -1682,8 +1756,48 @@ int main(int argc, char** argv) {
                 return oss.str();
             }
 
+            if (method == "get_agent_prefs") {
+                std::lock_guard<std::mutex> lk(fleet.prefs_mtx);
+                bool auto_start = Win32WebView2Host::getAutoStartEnabled("PowerNetworkScheduler");
+                std::ostringstream oss;
+                oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+                    << "\"boot_to_tray\": " << (fleet.prefs.boot_to_tray ? "true" : "false") << ", "
+                    << "\"minimize_to_tray\": " << (fleet.prefs.minimize_to_tray ? "true" : "false") << ", "
+                    << "\"always_on_top\": " << (fleet.prefs.always_on_top ? "true" : "false") << ", "
+                    << "\"lang\": \"" << jsonEscape(fleet.prefs.lang) << "\", "
+                    << "\"auto_start\": " << (auto_start ? "true" : "false") << "}";
+                return oss.str();
+            }
+
+            if (method == "save_agent_prefs") {
+                {
+                    std::lock_guard<std::mutex> lk(fleet.prefs_mtx);
+                    if (auto v = jsonExtractBool(rpc_json, "boot_to_tray")) fleet.prefs.boot_to_tray = *v;
+                    if (auto v = jsonExtractBool(rpc_json, "minimize_to_tray")) {
+                        fleet.prefs.minimize_to_tray = *v;
+                        host.setMinimizeToTray(*v);
+                    }
+                    if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
+                        fleet.prefs.always_on_top = *v;
+                        host.setAlwaysOnTop(*v);
+                    }
+                    if (auto v = jsonExtractString(rpc_json, "lang")) {
+                        if (*v == "ko" || *v == "en" || v->empty()) {
+                            fleet.prefs.lang = *v;
+                        }
+                    }
+                    if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
+                        Win32WebView2Host::setAutoStartEnabled("PowerNetworkScheduler", *v, fleet.prefs.boot_to_tray);
+                    }
+                    saveSchedulerPrefs(fleet);
+                }
+                syncSchedulerTray();
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+            }
+
             return std::nullopt;
         });
+        syncSchedulerTray();
         exit_code = host.runDesktopAppLoop();
         {
             std::lock_guard<std::mutex> lk(host_ptr_mtx);

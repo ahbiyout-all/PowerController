@@ -93,7 +93,8 @@ bool sendAll(NativeSocket s, const char* data, size_t len) {
     return true;
 }
 
-std::string recvUntilCloseOrNewline(NativeSocket s, size_t max_bytes = 65536) {
+std::string recvUntilCloseOrNewline(NativeSocket s, size_t max_bytes = 65536, std::string* trailing_out = nullptr) {
+    if (trailing_out) trailing_out->clear();
     std::string buf;
     char tmp[2048];
     while (buf.size() < max_bytes) {
@@ -104,7 +105,14 @@ std::string recvUntilCloseOrNewline(NativeSocket s, size_t max_bytes = 65536) {
 #endif
         if (n <= 0) break;
         buf.append(tmp, static_cast<size_t>(n));
-        if (buf.find('\n') != std::string::npos) break;
+        size_t nl = buf.find('\n');
+        if (nl != std::string::npos) {
+            if (trailing_out && nl + 1 < buf.size()) {
+                *trailing_out = buf.substr(nl + 1);
+            }
+            buf.resize(nl);
+            break;
+        }
     }
     while (!buf.empty() && (buf.back() == '\n' || buf.back() == '\r')) {
         buf.pop_back();
@@ -635,7 +643,8 @@ bool NetV3Transport::startSessionServer(
                     std::string peer_ip = ipToString(peer);
                 setSocketTimeouts(client, 15000);
                 // First frame MUST be an authenticated v3.0 envelope with type=session_auth
-                std::string auth_line = recvUntilCloseOrNewline(client, 65536);
+                std::string initial_trailing;
+                std::string auth_line = recvUntilCloseOrNewline(client, 65536, &initial_trailing);
                 std::string sec = siteSecret();
                 auto vr = replay_guard_.verifyAndUnseal(auth_line, sec);
                 if (!vr.ok || jsonExtractString(vr.plaintext_json, "type").value_or("") != "session_auth") {
@@ -702,21 +711,8 @@ bool NetV3Transport::startSessionServer(
                     evt_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, true);
                 }
 
-                std::string recv_buf;
-                char tmp[4096];
-                while (running_.load() && sess->alive.load()) {
-                    int wrc = waitSocketReadable(client, 500);
-                    if (wrc < 0) break;
-                    if (wrc == 0) continue;
-#ifdef _WIN32
-                    int n = ::recv(client, tmp, sizeof(tmp), 0);
-#else
-                    ssize_t n = ::recv(client, tmp, sizeof(tmp), 0);
-#endif
-                    if (n <= 0) break;
-                    recv_buf.append(tmp, static_cast<size_t>(n));
-                    if (recv_buf.size() > 131072) break;  // Drop oversized malformed stream
-
+                std::string recv_buf = std::move(initial_trailing);
+                auto drainServerFrames = [&]() {
                     size_t nl_pos = std::string::npos;
                     while ((nl_pos = recv_buf.find('\n')) != std::string::npos) {
                         std::string line = recv_buf.substr(0, nl_pos);
@@ -731,6 +727,23 @@ bool NetV3Transport::startSessionServer(
                             msg_cb(sess->session_id, sess->peer_ip, sess->peer_hwid, frame_vr.plaintext_json);
                         }
                     }
+                };
+                drainServerFrames();
+
+                char tmp[4096];
+                while (running_.load() && sess->alive.load()) {
+                    int wrc = waitSocketReadable(client, 500);
+                    if (wrc < 0) break;
+                    if (wrc == 0) continue;
+#ifdef _WIN32
+                    int n = ::recv(client, tmp, sizeof(tmp), 0);
+#else
+                    ssize_t n = ::recv(client, tmp, sizeof(tmp), 0);
+#endif
+                    if (n <= 0) break;
+                    recv_buf.append(tmp, static_cast<size_t>(n));
+                    if (recv_buf.size() > 131072) break;  // Drop oversized malformed stream
+                    drainServerFrames();
                 }
 
                 sess->alive.store(false);
@@ -901,7 +914,7 @@ void NetV3Transport::startSessionClient(
 
             std::string recv_buf;
             if (auth_ok) {
-                std::string ack_line = recvUntilCloseOrNewline(sock, 65536);
+                std::string ack_line = recvUntilCloseOrNewline(sock, 65536, &recv_buf);
                 auto ack_vr = replay_guard_.verifyAndUnseal(ack_line, siteSecret());
                 auth_ok = ack_vr.ok && jsonExtractBool(ack_vr.plaintext_json, "ok").value_or(false);
             }
@@ -924,6 +937,22 @@ void NetV3Transport::startSessionClient(
             session_client_connected_.store(true);
             if (state_cb) state_cb(true, target_ip);
 
+            auto drainClientFrames = [&]() {
+                size_t nl_pos = std::string::npos;
+                while ((nl_pos = recv_buf.find('\n')) != std::string::npos) {
+                    std::string line = recv_buf.substr(0, nl_pos);
+                    recv_buf.erase(0, nl_pos + 1);
+                    while (!line.empty() && line.back() == '\r') line.pop_back();
+                    if (line.empty()) continue;
+
+                    auto frame_vr = replay_guard_.verifyAndUnseal(line, siteSecret());
+                    if (frame_vr.ok && msg_cb) {
+                        msg_cb(frame_vr.plaintext_json, frame_vr.envelope);
+                    }
+                }
+            };
+            drainClientFrames();
+
             auto last_hb = std::chrono::steady_clock::now();
             char tmp[4096];
             while (session_client_running_.load() && session_generation_.load() == my_gen) {
@@ -938,19 +967,7 @@ void NetV3Transport::startSessionClient(
                     if (n <= 0) break;
                     recv_buf.append(tmp, static_cast<size_t>(n));
                     if (recv_buf.size() > 131072) break;
-
-                    size_t nl_pos = std::string::npos;
-                    while ((nl_pos = recv_buf.find('\n')) != std::string::npos) {
-                        std::string line = recv_buf.substr(0, nl_pos);
-                        recv_buf.erase(0, nl_pos + 1);
-                        while (!line.empty() && line.back() == '\r') line.pop_back();
-                        if (line.empty()) continue;
-
-                        auto frame_vr = replay_guard_.verifyAndUnseal(line, siteSecret());
-                        if (frame_vr.ok && msg_cb) {
-                            msg_cb(frame_vr.plaintext_json, frame_vr.envelope);
-                        }
-                    }
+                    drainClientFrames();
                 }
 
                 auto now_tp = std::chrono::steady_clock::now();

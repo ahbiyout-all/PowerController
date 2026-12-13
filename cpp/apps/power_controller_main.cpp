@@ -62,6 +62,7 @@ struct AgentPrefs {
     bool always_on_top = false;
     bool force_close = true;
     bool receiver_enabled = true;
+    std::string lang; // "ko", "en", or "" (auto OS locale)
 };
 
 struct PendingPairRequest {
@@ -98,6 +99,7 @@ struct ClientAgentState {
     bool timer_running = false;
     bool timer_paused = false;
     int remaining_seconds = 0;
+    int64_t timer_deadline_utc = 0;
     std::string active_mode = "shutdown";
     std::string rules_file = "power_scheduler_rules.json";
     std::string prefs_file = "agent_prefs.json";
@@ -234,7 +236,8 @@ void savePrefsToFile(const ClientAgentState& state) {
         << "  \"minimize_to_tray\": " << (state.prefs.minimize_to_tray ? "true" : "false") << ",\n"
         << "  \"always_on_top\": " << (state.prefs.always_on_top ? "true" : "false") << ",\n"
         << "  \"force_close\": " << (state.prefs.force_close ? "true" : "false") << ",\n"
-        << "  \"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << "\n"
+        << "  \"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ",\n"
+        << "  \"lang\": \"" << pc_v3::jsonEscape(state.prefs.lang) << "\"\n"
         << "}\n";
 }
 
@@ -249,6 +252,9 @@ void loadPrefsFromFile(ClientAgentState& state) {
     state.prefs.always_on_top = pc_v3::jsonExtractBool(content, "always_on_top").value_or(state.prefs.always_on_top);
     state.prefs.force_close = pc_v3::jsonExtractBool(content, "force_close").value_or(state.prefs.force_close);
     state.prefs.receiver_enabled = pc_v3::jsonExtractBool(content, "receiver_enabled").value_or(state.prefs.receiver_enabled);
+    if (auto lg = pc_v3::jsonExtractString(content, "lang")) {
+        state.prefs.lang = *lg;
+    }
 }
 
 void savePairingToFile(const ClientAgentState& state) {
@@ -499,6 +505,23 @@ int main(int argc, char** argv) {
             active_host_ptr->postEventToWebView(json_ev);
         }
     };
+    auto syncTrayState = [&]() {
+        TrayStatus ts;
+        {
+            std::lock_guard<std::mutex> lk(state.mtx);
+            ts.lang = state.prefs.lang;
+            ts.timer_running = state.timer_running;
+            ts.timer_paused = state.timer_paused;
+            ts.remaining_seconds = state.remaining_seconds;
+            ts.active_mode = state.active_mode.empty() ? "shutdown" : state.active_mode;
+            ts.rules_count = static_cast<int>(state.rules.size());
+            ts.receiver_enabled = state.prefs.receiver_enabled;
+        }
+        std::lock_guard<std::mutex> hlk(host_ptr_mtx);
+        if (active_host_ptr) {
+            active_host_ptr->updateTrayStatus(ts);
+        }
+    };
 
     auto buildTelemetryPayload = [&]() -> std::string {
         auto lic = license.currentLicense();
@@ -592,6 +615,7 @@ int main(int argc, char** argv) {
                 saveRulesToFile(state);
             }
             pushWebEvent("{\"event\":\"rules_synced\",\"rules\":[]}");
+            syncTrayState();
             pushSessionRulesSnapshot();
             return "{\"ok\": true, \"rules_count\": 0, \"message\": \"Scheduled rules cleared\"}";
         }
@@ -648,6 +672,7 @@ int main(int argc, char** argv) {
                 updated_rules_json = serializeRulesArrayJson(state.rules);
             }
             pushWebEvent("{\"event\":\"rules_synced\",\"rules\":" + updated_rules_json + "}");
+            syncTrayState();
             pushSessionRulesSnapshot();
             return "{\"ok\": true, \"rules_count\": " + std::to_string(count) +
                    ", \"rules\": " + updated_rules_json + ", \"message\": \"Rules synced over v3.0\"}";
@@ -688,6 +713,7 @@ int main(int argc, char** argv) {
                 updated_rules_json = serializeRulesArrayJson(state.rules);
             }
             pushWebEvent("{\"event\":\"rules_synced\",\"rules\":" + updated_rules_json + "}");
+            syncTrayState();
             pushSessionRulesSnapshot();
             return "{\"ok\": true, \"rules_count\": " + std::to_string(count) +
                    ", \"message\": \"Rules synced over v3.0\"}";
@@ -697,22 +723,34 @@ int main(int argc, char** argv) {
             std::string t_act = jsonExtractString(plaintext_json, "action").value_or("cancel");
             std::string ev_json;
             bool canceled_power = false;
+            int64_t now_utc = CryptoV3::currentUtcSeconds();
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 if (t_act == "pause") {
-                    if (state.timer_running) state.timer_paused = true;
+                    if (state.timer_running) {
+                        if (state.timer_deadline_utc > now_utc) {
+                            state.remaining_seconds = static_cast<int>(state.timer_deadline_utc - now_utc);
+                        }
+                        state.timer_paused = true;
+                        state.timer_deadline_utc = 0;
+                    }
                 } else if (t_act == "resume") {
-                    if (state.timer_running) state.timer_paused = false;
+                    if (state.timer_running) {
+                        state.timer_paused = false;
+                        state.timer_deadline_utc = now_utc + std::max(0, state.remaining_seconds);
+                    }
                 } else if (t_act == "cancel") {
                     state.timer_running = false;
                     state.timer_paused = false;
                     state.remaining_seconds = 0;
+                    state.timer_deadline_utc = 0;
                     canceled_power = true;
                 } else if (t_act == "start") {
                     int mins = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(plaintext_json, "minutes").value_or(10), 1, 1440));
                     state.timer_running = true;
                     state.timer_paused = false;
                     state.remaining_seconds = mins * 60;
+                    state.timer_deadline_utc = now_utc + state.remaining_seconds;
                     if (auto cm = jsonExtractString(plaintext_json, "cmd")) state.active_mode = *cm;
                 }
                 std::ostringstream ev;
@@ -727,6 +765,7 @@ int main(int argc, char** argv) {
                 hardware.cancelScheduledPower();
             }
             pushWebEvent(ev_json);
+            syncTrayState();
             if (transport.isSessionConnected()) {
                 transport.sendClientSessionFrame(buildTelemetryPayload());
             }
@@ -740,8 +779,10 @@ int main(int argc, char** argv) {
                 state.timer_running = false;
                 state.timer_paused = false;
                 state.remaining_seconds = 0;
+                state.timer_deadline_utc = 0;
             }
             pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
+            syncTrayState();
             return "{\"ok\": true, \"message\": \"Scheduled shutdown cancelled\"}";
         }
 
@@ -936,14 +977,23 @@ int main(int argc, char** argv) {
             std::string cur_min(minute_key);
 
             bool has_ui = false;
+            bool win_visible = false;
+            bool wv_ready = false;
             {
                 std::lock_guard<std::mutex> hlk(host_ptr_mtx);
-                has_ui = (active_host_ptr != nullptr);
+                if (active_host_ptr) {
+                    has_ui = true;
+                    win_visible = active_host_ptr->isWindowVisible();
+                    wv_ready = active_host_ptr->isWebViewReady();
+                }
             }
+            const bool host_owns_countdown = (!has_ui || !win_visible || !wv_ready);
+            const int64_t now_utc = static_cast<int64_t>(now_t);
 
             std::vector<ClientRule> to_trigger;
             std::string headless_timer_action;
             bool headless_force_close = true;
+            bool tray_tick_needed = false;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 for (const auto& r : state.rules) {
@@ -956,17 +1006,27 @@ int main(int argc, char** argv) {
                     last_fired[rkey] = cur_min;
                     to_trigger.push_back(r);
                 }
-                if (!has_ui && state.timer_running && !state.timer_paused) {
-                    if (state.remaining_seconds > 1) {
-                        state.remaining_seconds -= 1;
-                    } else {
+                if (state.timer_running && !state.timer_paused) {
+                    if (state.timer_deadline_utc <= 0 && state.remaining_seconds > 0) {
+                        state.timer_deadline_utc = now_utc + state.remaining_seconds;
+                    }
+                    if (state.timer_deadline_utc > now_utc) {
+                        state.remaining_seconds = static_cast<int>(state.timer_deadline_utc - now_utc);
+                        tray_tick_needed = true;
+                    } else if (host_owns_countdown) {
                         state.remaining_seconds = 0;
                         state.timer_running = false;
                         state.timer_paused = false;
+                        state.timer_deadline_utc = 0;
                         headless_timer_action = state.active_mode.empty() ? "alarm" : state.active_mode;
                         headless_force_close = state.prefs.force_close;
+                        tray_tick_needed = true;
                     }
                 }
+            }
+
+            if (tray_tick_needed) {
+                syncTrayState();
             }
 
             for (const auto& r : to_trigger) {
@@ -986,8 +1046,9 @@ int main(int argc, char** argv) {
             }
 
             if (!headless_timer_action.empty()) {
+                pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
                 if (headless_timer_action == "alarm" || headless_timer_action == "notify") {
-                    Win32WebView2Host::showRuleNotificationModal30s("Remote Countdown Timer", headless_timer_action, 30);
+                    Win32WebView2Host::showRuleNotificationModal30s("Countdown Timer", headless_timer_action, 30);
                 } else {
                     int grace = (headless_timer_action == "shutdown" || headless_timer_action == "restart" || headless_timer_action == "reboot") ? 15 : 0;
                     hardware.executePowerAction(headless_timer_action, grace, headless_force_close);
@@ -1151,6 +1212,7 @@ int main(int argc, char** argv) {
                         saveRulesToFile(state);
                     }
                 }
+                syncTrayState();
                 pushSessionRulesSnapshot();
                 std::lock_guard<std::mutex> lk(state.mtx);
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": " +
@@ -1189,6 +1251,7 @@ int main(int argc, char** argv) {
                     saveRulesToFile(state);
                     cnt = state.rules.size();
                 }
+                syncTrayState();
                 pushSessionRulesSnapshot();
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": " +
                        std::to_string(cnt) + "}";
@@ -1199,6 +1262,7 @@ int main(int argc, char** argv) {
                     state.rules.clear();
                     saveRulesToFile(state);
                 }
+                syncTrayState();
                 pushSessionRulesSnapshot();
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": 0}";
             }
@@ -1209,7 +1273,14 @@ int main(int argc, char** argv) {
                     if (auto paused = jsonExtractBool(rpc_json, "timer_paused")) state.timer_paused = *paused;
                     if (auto rem = jsonExtractInt64(rpc_json, "remaining_seconds")) state.remaining_seconds = static_cast<int>(*rem);
                     if (auto md = jsonExtractString(rpc_json, "active_mode")) state.active_mode = *md;
+                    int64_t now_utc = CryptoV3::currentUtcSeconds();
+                    if (state.timer_running && !state.timer_paused && state.remaining_seconds > 0) {
+                        state.timer_deadline_utc = now_utc + state.remaining_seconds;
+                    } else {
+                        state.timer_deadline_utc = 0;
+                    }
                 }
+                syncTrayState();
                 if (transport.isSessionConnected()) {
                     transport.sendClientSessionFrame(buildTelemetryPayload());
                 }
@@ -1225,37 +1296,164 @@ int main(int argc, char** argv) {
                     << "\"always_on_top\": " << (state.prefs.always_on_top ? "true" : "false") << ", "
                     << "\"force_close\": " << (state.prefs.force_close ? "true" : "false") << ", "
                     << "\"receiver_enabled\": " << (state.prefs.receiver_enabled ? "true" : "false") << ", "
+                    << "\"lang\": \"" << jsonEscape(state.prefs.lang) << "\", "
                     << "\"auto_start\": " << (auto_start ? "true" : "false") << "}";
                 return oss.str();
             }
             if (method == "save_agent_prefs") {
-                std::lock_guard<std::mutex> lk(state.mtx);
-                if (auto v = jsonExtractBool(rpc_json, "boot_to_tray")) state.prefs.boot_to_tray = *v;
-                if (auto v = jsonExtractBool(rpc_json, "minimize_to_tray")) {
-                    state.prefs.minimize_to_tray = *v;
-                    host.setMinimizeToTray(*v);
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    if (auto v = jsonExtractBool(rpc_json, "boot_to_tray")) state.prefs.boot_to_tray = *v;
+                    if (auto v = jsonExtractBool(rpc_json, "minimize_to_tray")) {
+                        state.prefs.minimize_to_tray = *v;
+                        host.setMinimizeToTray(*v);
+                    }
+                    if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
+                        state.prefs.always_on_top = *v;
+                        host.setAlwaysOnTop(*v);
+                    }
+                    if (auto v = jsonExtractBool(rpc_json, "force_close")) state.prefs.force_close = *v;
+                    if (auto v = jsonExtractBool(rpc_json, "receiver_enabled")) state.prefs.receiver_enabled = *v;
+                    if (auto v = jsonExtractString(rpc_json, "lang")) {
+                        if (*v == "ko" || *v == "en" || v->empty()) {
+                            state.prefs.lang = *v;
+                        }
+                    }
+                    if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
+                        Win32WebView2Host::setAutoStartEnabled("PowerController", *v, state.prefs.boot_to_tray);
+                    }
+                    savePrefsToFile(state);
                 }
-                if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
-                    state.prefs.always_on_top = *v;
-                    host.setAlwaysOnTop(*v);
-                }
-                if (auto v = jsonExtractBool(rpc_json, "force_close")) state.prefs.force_close = *v;
-                if (auto v = jsonExtractBool(rpc_json, "receiver_enabled")) state.prefs.receiver_enabled = *v;
-                if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
-                    Win32WebView2Host::setAutoStartEnabled("PowerController", *v, state.prefs.boot_to_tray);
-                }
-                savePrefsToFile(state);
+                syncTrayState();
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
             }
             if (method == "set_receiver_enabled") {
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.prefs.receiver_enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
+                    savePrefsToFile(state);
+                }
+                syncTrayState();
                 std::lock_guard<std::mutex> lk(state.mtx);
-                state.prefs.receiver_enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
-                savePrefsToFile(state);
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"receiver_enabled\": " +
                        std::string(state.prefs.receiver_enabled ? "true" : "false") + "}";
             }
             return std::nullopt;
         });
+
+        host.setTrayActionHandler([&](const TrayActionEvent& ev) {
+            const int64_t now_utc = CryptoV3::currentUtcSeconds();
+            if (ev.action == "quick_timer") {
+                std::string mode = ev.mode.empty() ? "shutdown" : ev.mode;
+                int sec = std::max(60, ev.seconds);
+                std::string lang_pref;
+                std::string ev_json;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.timer_running = true;
+                    state.timer_paused = false;
+                    state.remaining_seconds = sec;
+                    state.timer_deadline_utc = now_utc + sec;
+                    state.active_mode = mode;
+                    lang_pref = state.prefs.lang;
+                    std::ostringstream os;
+                    os << "{\"event\":\"timer_control\",\"action\":\"start\","
+                       << "\"timer_running\":true,\"timer_paused\":false,"
+                       << "\"remaining_seconds\":" << sec << ","
+                       << "\"active_mode\":\"" << jsonEscape(mode) << "\"}";
+                    ev_json = os.str();
+                }
+                pushWebEvent(ev_json);
+                syncTrayState();
+                bool ko = (lang_pref == "en") ? false : true;
+                int mins = sec / 60;
+                std::string action_lbl = (mode == "reboot" || mode == "restart")
+                    ? (ko ? "재시작" : "Restart")
+                    : (ko ? "종료" : "Shutdown");
+                host.showTrayNotification(
+                    "PowerController v3.0",
+                    ko ? (std::to_string(mins) + "분 후 " + action_lbl + " 타이머가 시작되었습니다.")
+                       : (action_lbl + " timer started for " + std::to_string(mins) + " min."),
+                    false
+                );
+                if (transport.isSessionConnected()) {
+                    transport.sendClientSessionFrame(buildTelemetryPayload());
+                }
+            } else if (ev.action == "toggle_pause") {
+                bool paused_now = false;
+                bool active_now = false;
+                int rem = 0;
+                std::string mode;
+                std::string ev_json;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    if (state.timer_running) {
+                        active_now = true;
+                        if (!state.timer_paused) {
+                            if (state.timer_deadline_utc > now_utc) {
+                                state.remaining_seconds = static_cast<int>(state.timer_deadline_utc - now_utc);
+                            }
+                            state.timer_paused = true;
+                            state.timer_deadline_utc = 0;
+                        } else {
+                            state.timer_paused = false;
+                            state.timer_deadline_utc = now_utc + std::max(0, state.remaining_seconds);
+                        }
+                        paused_now = state.timer_paused;
+                        rem = state.remaining_seconds;
+                        mode = state.active_mode;
+                        std::ostringstream os;
+                        os << "{\"event\":\"timer_control\",\"action\":\"" << (paused_now ? "pause" : "resume") << "\","
+                           << "\"timer_running\":true,\"timer_paused\":" << (paused_now ? "true" : "false") << ","
+                           << "\"remaining_seconds\":" << rem << ","
+                           << "\"active_mode\":\"" << jsonEscape(mode) << "\"}";
+                        ev_json = os.str();
+                    }
+                }
+                if (active_now) {
+                    pushWebEvent(ev_json);
+                    syncTrayState();
+                    if (transport.isSessionConnected()) {
+                        transport.sendClientSessionFrame(buildTelemetryPayload());
+                    }
+                }
+            } else if (ev.action == "cancel_timer") {
+                std::string lang_pref;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    state.timer_running = false;
+                    state.timer_paused = false;
+                    state.remaining_seconds = 0;
+                    state.timer_deadline_utc = 0;
+                    lang_pref = state.prefs.lang;
+                }
+                hardware.cancelScheduledPower();
+                pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
+                syncTrayState();
+                bool ko = (lang_pref == "en") ? false : true;
+                host.showTrayNotification(
+                    "PowerController v3.0",
+                    ko ? "진행 중인 타이머 및 전원 예약이 취소되었습니다." : "Active timer and power schedule cancelled.",
+                    false
+                );
+                if (transport.isSessionConnected()) {
+                    transport.sendClientSessionFrame(buildTelemetryPayload());
+                }
+            } else if (ev.action == "lock") {
+                hardware.lockWorkstation();
+            } else if (ev.action == "immediate_power") {
+                std::string act = ev.mode.empty() ? "sleep" : ev.mode;
+                bool fc = true;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    fc = state.prefs.force_close;
+                }
+                int grace = (act == "shutdown" || act == "reboot" || act == "restart") ? 5 : 0;
+                hardware.executePowerAction(act, grace, fc);
+            }
+        });
+
+        syncTrayState();
         exit_code = host.runDesktopAppLoop();
         {
             std::lock_guard<std::mutex> lk(host_ptr_mtx);

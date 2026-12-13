@@ -29,6 +29,24 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-12] - 9차/10차 전수 자아성찰(Deep Audit) · Win32 시스템 트레이 완비 · VC 런타임 독립 정적 링크(`/MT`·`-static`) · 백그라운드 타이머/빌드 게이트 수정
+
+1. **Win32 네이티브 시스템 트레이 기능 완비 및 역할 분리 (`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)**:
+   - `runDesktopAppLoop()` 내부 `TrayMenuContext`에 `ctx.role = config_.role`을 명시 할당하여 `PowerNetworkScheduler.exe` 트레이 메뉴에 클라이언트용 빠른 종료 서브메뉴가 오노출되던 결함을 해소하고, 역할별 다국어(`ko`/`en`) 트레이 메뉴(빠른 예약 1분~1시간, 일시정지/재개, 취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화, 서비스 종료)를 구현.
+   - `IsIconic(hwnd)` 검사 보완으로 최소화 시 `isWindowVisible()` 오판정을 수정하고, 창 복원 시 최대화 상태를 유지하도록 `IsIconic(hwnd) ? SW_RESTORE : SW_SHOW` 분기를 적용했으며, KB135788 팝업 메뉴 잔류(`PostMessageW(hwnd, WM_NULL, 0, 0)`), `WM_CLOSE` 트레이 무음 은닉, `NIF_INFO` 다국어 풍선 알림(`show_tray_notification` RPC) 및 종료 시 `DestroyIcon` / `DeleteObject` / `UnregisterClassW` GDI 리소스 해제를 완비.
+2. **양측 C++20 데스크탑 앱 트레이 연동 & 백그라운드 벽시계 타이머 완성 (`cpp/apps/power_controller_main.cpp`, `cpp/apps/network_scheduler_main.cpp`)**:
+   - `PowerController.exe`: `AgentPrefs.lang` 저장·동기화, `syncTrayState()` 실시간 상태/카운트다운 반영, `setTrayActionHandler`를 통한 빠른 예약/일시정지/재개/취소/잠금/즉시 전원 동작 및 상시 TCP `9989` 텔레메트리 송출 연결. `timer_deadline_utc` 기반 벽시계 카운트다운을 도입해 UI 비표시/트레이 최소화 상태에서도 백그라운드 완료 액션을 정확히 집행.
+   - `PowerNetworkScheduler.exe`: `SchedulerPrefs`(`boot_to_tray`, `minimize_to_tray`, `always_on_top`, `lang`)를 `scheduler_prefs_v3.json`에 영속화하고 `get_agent_prefs` / `save_agent_prefs` RPC 및 `syncSchedulerTray()`(온라인 대수·활성 세션 수) 실시간 갱신을 구현.
+3. **MSVC `/MT` · GNU `-static` 런타임 독립화 및 패키징 무결성 게이트 강화 (`cpp/CMakeLists.txt`, `scripts/build_packages.py`)**:
+   - `cpp/CMakeLists.txt` 정적 런타임(`/MT`) 및 `scripts/build_packages.py` `compile_native_dlls()`의 MSVC `/MT` · MinGW `-static -static-libgcc -static-libstdc++` 정적 링크를 일괄 적용해 `VCRUNTIME140.dll`/`MSVCP140.dll` 미설치 클린 Windows PC에서도 즉시 단독 실행되도록 해결.
+   - 오프-Windows 환경이나 Inno Setup(`ISCC.exe`) 미존재 시 더미 59바이트 스텁을 조용히 생성하던 동작을 차단하고 `--allow-stubs` 플래그 명시 시에만 허용하도록 실패 안전 게이트 적용.
+4. **React 프론트엔드 타이머·트레이 복원 동기화 및 C++20 단위 테스트 확장 (`src/components/DesktopAppView.tsx`, `cpp/tests/cpp_v3_test.cpp`)**:
+   - `DesktopAppView.tsx` 네이티브 헤더 `"트레이 / Tray"` 버튼(`window_action: hide_to_tray`) 추가, `lockedRole === 'scheduler'` 환경의 `get_agent_prefs` 수화 복구, `+10분` 프리셋·`"set:"` 드롭다운·원격 `timer_control` 시 `targetEndMsRef` 및 `sync_timer_state` 즉시 동기화, `setInterval` 내부 중복 `triggerActionDone()` 제거, `visibilitychange` 복귀 시 `timer_paused` 및 `reboot -> restart` 매핑 정정.
+   - `cpp/src/net_v3_transport.cpp` `recvUntilCloseOrNewline()`에서 세션 핸드셰이크(`session_auth`/`session_auth_ack`)와 동일 TCP 세그먼트로 파이프라인 유입된 후속 프레임을 보존하도록 보완하고, `cpp/tests/cpp_v3_test.cpp` `testEcdhPairingAndPersistentSession()` `rx_mu` 대기 루프의 슬립 중 락 점유를 해제하여 Windows CI 간헐 실패(`cpp_v3_test.cpp:545/546`)를 근본 해소.
+   - `cpp/tests/cpp_v3_test.cpp`에 `testTrayStateAndHostControls()`(트레이 최소화/준비 상태, `TrayStatus` 스냅샷, 5종 `TrayAction` 콜백 디스패치, `window_action`/`show_tray_notification` RPC) 테스트 케이스 추가 및 ASan+UBSan / `-O2 -DNDEBUG` 양쪽 검증 완료.
+
+---
+
 ### 📅 [2026-12-11] - 8차 전수 자아성찰(Deep Audit) · MSVC Release `-DNDEBUG` 크래시 수정 · 스레드/소켓·전원취소·방화벽 정합화
 
 1. **MSVC Release(`-DNDEBUG`) `cpp_v3_test.exe` 비정상 종료(`exit=3221226505` / `0xC0000409`) 근본 해결 (`cpp/tests/cpp_v3_test.cpp`)**:
@@ -693,22 +711,6 @@
 - `scripts/sync_version.py`: SSOT 프로젝트 버전 전파 엔진
 - `PowerController.iss`: Inno Setup 6 폴더 풀림 개별 파일 설치 및 방화벽 듀얼 등록 스크립트
 - `docs/PATCHNOTES.md`, `README.md`: 최신 문서 및 공식 채널 일괄 갱신
-
----
-
-### 📅 [2026-12-12] - 시스템 트레이 기능 완비 (Win32 Tray Engine, Quick Timer Submenus, Balloon Notifications, Background Drift-Free Countdown)
-
-1. **Win32 네이티브 트레이 엔진 강화 (`cpp/src/win32_webview2_host.cpp`, `cpp/include/pc_v3/win32_webview2_host.hpp`)**:
-   - 다국어 동적 지원(`ko`/`en` 자동 감지 및 설정 연동), 실시간 타이머 카운트다운/예약 규칙/온라인 호스트 상태 툴팁 (`NIM_MODIFY`), 네이티브 풍선 알림(`NIF_INFO` + `show_tray_notification` RPC) 구현.
-   - 우클릭 트레이 메뉴에 빠른 예약 종료·재시작 서브메뉴(1분/5분/10분/15분/30분/1시간), 일시정지/재개, 타이머 취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화, 서비스 종료 메뉴 탑재 및 KB135788 팝업 메뉴 포커스 소실(메뉴 잔류) 버그(`PostMessageW(hwnd, WM_NULL, 0, 0)`) 해결.
-   - `WM_CLOSE` 메시지가 `minimize_to_tray` 설정에 따라 작업표시줄 대신 트레이로 무음 은닉되도록 연결.
-2. **C++20 데스크탑 앱 & 관제 타워 트레이 연동 (`cpp/apps/power_controller_main.cpp`, `cpp/apps/network_scheduler_main.cpp`)**:
-   - `PowerController`와 `PowerNetworkScheduler`에 `TrayActionCallback`을 바인딩하여 트레이 메뉴에서의 모든 전원·타이머 제어가 실제 OS 하드웨어 및 상시 TCP `9989` 세션에 즉시 반영되도록 구현.
-   - 배경/트레이 최소화 상태에서도 타이머가 정밀하게 카운트다운되도록 데드라인 기준 처리 및 백그라운드 완료 액션 집행.
-3. **React 프론트엔드 트레이 통합 (`src/components/DesktopAppView.tsx`)**:
-   - 데스크탑 헤더바에 `"트레이"` 최소화 버튼 추가, `lang` 설정 실시간 호스트 동기화, `visibilitychange` 이벤트 기반 트레이 복원 시 상태 자동 재동기화, 벽시계 기준(`targetEndMsRef`) 타이머 카운트다운 적용으로 백그라운드 탭/트레이 최소화 시 타이머 드리프트 원천 차단.
-4. **빌드 및 검증 완료**:
-   - 컴파일 및 린트 검증 완료, 모든 모듈 무결성 확보.
 
 
 

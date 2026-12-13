@@ -36,6 +36,7 @@ def get_app_version():
 
 
 APP_VER = get_app_version()
+ALLOW_STUBS = "--allow-stubs" in sys.argv
 
 
 def build_web_assets():
@@ -99,7 +100,10 @@ def build_cpp_binaries():
             os.remove(stale)
 
     if sys.platform != "win32":
-        print("[*] Non-Windows host detected: generating staged stub binaries for packaging test...")
+        if not ALLOW_STUBS:
+            print("[!] ERROR: Real Windows C++20 executables cannot be compiled on non-Windows hosts (pass --allow-stubs for dry-run packaging).")
+            return False
+        print("[*] Non-Windows host detected (--allow-stubs): generating staged stub binaries for packaging test...")
         for exe_name, stage_dir in (
             ("PowerController.exe", pc_stage),
             ("PowerNetworkScheduler.exe", sched_stage),
@@ -189,7 +193,7 @@ def build_cpp_binaries():
             ):
                 out_path = os.path.join(dist_dir, target_exe)
                 res = subprocess.run(
-                    [gxx, "-std=c++20", "-O2", *win_defs, *inc_flags, *core_srcs, app_src, "-o", out_path, *win_libs],
+                    [gxx, "-std=c++20", "-O2", "-static", "-static-libgcc", "-static-libstdc++", *win_defs, *inc_flags, *core_srcs, app_src, "-o", out_path, *win_libs],
                     cwd=ROOT_DIR,
                     check=False,
                 )
@@ -272,11 +276,11 @@ def compile_native_dlls():
         if not os.path.exists(src_path):
             continue
         comp = cpp_comp if is_cpp else c_comp
-        if comp:
-            subprocess.run([comp, "-O2", "-shared", "-o", out_root, src_path, *gnu_libs], cwd=ROOT_DIR, check=False)
-        elif msvc_cl:
-            flags = ["/O2", "/EHsc", "/LD"] if is_cpp else ["/O2", "/LD"]
+        if msvc_cl:
+            flags = ["/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/O2", "/MT", "/LD"]
             subprocess.run([msvc_cl, *flags, src_path, f"/Fe:{out_root}", *msvc_libs], cwd=ROOT_DIR, check=False)
+        elif comp:
+            subprocess.run([comp, "-O2", "-shared", "-static", "-static-libgcc", "-static-libstdc++", "-o", out_root, src_path, *gnu_libs], cwd=ROOT_DIR, check=False)
         if os.path.exists(out_root):
             shutil.copy2(out_root, os.path.join(dist_dir, dll_name))
             shutil.copy2(out_root, os.path.join(pc_stage, dll_name))
@@ -295,7 +299,10 @@ def compile_inno_setup(iscc_path, iss_filename, setup_prefix, output_dir):
     setup_name = f"{setup_prefix}v{APP_VER}.exe"
     setup_exe = os.path.join(ROOT_DIR, "dist", setup_name)
     if not iscc_path or sys.platform != "win32":
-        print(f"[*] Non-Windows or Inno Setup missing: generating placeholder installer {setup_name}...")
+        if not ALLOW_STUBS:
+            print(f"[!] ERROR: Inno Setup 6 Compiler (ISCC.exe) is required on Windows to build {setup_name} (pass --allow-stubs for dry-run placeholder).")
+            return False
+        print(f"[*] Non-Windows or Inno Setup missing (--allow-stubs): generating placeholder installer {setup_name}...")
         os.makedirs(os.path.join(ROOT_DIR, "dist"), exist_ok=True)
         with open(setup_exe, "wb") as f:
             f.write(b"MZP(Stub Windows Inno Setup binary for Linux preview/test)\n")
@@ -355,10 +362,10 @@ def build_dual_installers():
     # 2) Compile 12 Pure Custom Native DLLs
     compile_native_dlls()
 
-    # 3) Inno Setup ISCC compilation for BOTH installers (or generate stubs if ISCC missing)
+    # 3) Inno Setup ISCC compilation for BOTH installers (require ISCC unless --allow-stubs)
     iscc_path = find_iscc()
-    if not iscc_path:
-        print("[*] Inno Setup 6 Compiler (ISCC.exe) not found: generating stub installers for verification test...")
+    if not iscc_path and ALLOW_STUBS:
+        print("[*] Inno Setup 6 Compiler (ISCC.exe) not found (--allow-stubs): generating stub installers for verification test...")
 
     ok_pc = compile_inno_setup(iscc_path, "PowerController.iss", "PowerController_Setup_", PC_DIR)
     ok_sched = compile_inno_setup(iscc_path, "PowerNetworkScheduler.iss", "PowerNetworkScheduler_Setup_", SCHEDULER_DIR)

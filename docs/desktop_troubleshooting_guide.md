@@ -38,6 +38,14 @@
 
 ---
 
+### 🔴 원인 5: 대상 PC에서 `VCRUNTIME140.dll` / `MSVCP140.dll` 누락으로 앱이 실행되지 않는 현상 (v3.0.0 해결)
+* **상황**:
+  * Visual C++ 재배포 가능 패키지(VC++ Redistributable)가 설치되지 않은 클린 Windows PC에서 동적 링크(`/MD`)된 C++ 바이너리나 12종 네이티브 DLL을 실행하면 시스템 오류 팝업과 함께 실행이 즉시 실패합니다.
+* **영구 해결 조치**:
+  * `cpp/CMakeLists.txt`에서 `MSVC_RUNTIME_LIBRARY`를 `MultiThreaded`(`/MT`) 정적 링크로 고정하고, `scripts/build_packages.py`의 12종 네이티브 DLL 빌드(`compile_native_dlls`)와 MinGW 폴백에도 `/MT` 및 `-static -static-libgcc -static-libstdc++` 정적 링크를 일괄 적용해 외부 런타임 없이 단독 실행되도록 개선했습니다.
+
+---
+
 ## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.0 적용 완료)
 
 ### ✅ 해결책 A: `%LOCALAPPDATA%\PowerController\` 안전 저장소 격리 (`writableDataPath` & `executableDirectory`)
@@ -59,7 +67,7 @@ build_cpp.bat
 python scripts/build_packages.py
 ```
 1. `dist\index.html`, `dist\PowerController.png`, `dist\manifest.json` WebView2 UI 자산 최신화 (`npm run build`)
-2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증
+2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증 (`build_packages.py`는 `--allow-stubs` 미지정 시 실제 Windows 바이너리/Inno Setup 빌드 성공을 강제 검증)
 3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.0.exe`** 및 **`PowerNetworkScheduler_Setup_v3.0.0.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
 
 ---
@@ -97,3 +105,4 @@ python scripts/build_packages.py
 - [ ] **50대 네트워크 관제 2단 분할 및 실통신 (`PowerNetworkScheduler.exe`)**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널에서 실제 호스트 폴링·배치·WOL(`isAllowedLanIpv4` 검증 포함) 및 ReplayGuard 차단 테스트가 동작하는지 확인.
 - [ ] **브라우저/OS 언어 자동 감지 및 4대 테마 고대비**: `beige`/`white`/`gray`/`dark` 4종 테마 전환과 `KO`/`EN` 전환 시 텍스트 가독성과 대비가 유지되는지 확인.
 - [ ] **미니 위젯 5종 테마 및 설정 저장 지속성**: `네온 링`, `사이버 HUD`, `초슬림 바`, `레트로 LED`, `클린 카드` 설정이 `%LOCALAPPDATA%\PowerController\` 및 로컬 스토리지에 유지되는지 확인.
+- [ ] **Win32 시스템 트레이 및 백그라운드 카운트다운**: 양측 앱의 트레이 아이콘·다국어 우클릭 메뉴(클라이언트 빠른 예약·일시정지·취소·즉시 전원 / 관제 타워 온라인 상태), 헤더 `트레이` 버튼 은닉, 풍선 알림, 트레이 상태에서 타이머 종료 정시 집행 및 `VCRUNTIME140.dll` 없는 클린 PC 단독 기동 여부를 확인.

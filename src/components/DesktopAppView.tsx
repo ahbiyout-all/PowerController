@@ -869,10 +869,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   // Hydrate real C++ agent preferences, pairing state & persisted rules on mount
   useEffect(() => {
     let active = true;
-    if (lockedRole === 'scheduler') return;
 
     if (!isCppWebView2Runtime()) {
-      refreshClientPairingState();
+      if (lockedRole !== 'scheduler') {
+        refreshClientPairingState();
+      }
       return;
     }
 
@@ -895,6 +896,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         if (typeof prefsResp.force_close === 'boolean') setForceClose(prefsResp.force_close);
         if (typeof prefsResp.receiver_enabled === 'boolean') setNetworkReceive(prefsResp.receiver_enabled);
       }
+
+      if (lockedRole === 'scheduler') return;
 
       const rulesResp = await invokeCppHostRpc<{
         id: string;
@@ -941,6 +944,12 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       }
     })();
 
+    if (lockedRole === 'scheduler') {
+      return () => {
+        active = false;
+      };
+    }
+
     const unsub = subscribeCppHostEvents(payload => {
       if (!active) return;
       const ev = payload.event;
@@ -978,16 +987,22 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         const action = String(payload.action || '').toLowerCase();
         const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
         if (action === 'pause') {
+          targetEndMsRef.current = 0;
           setIsTimerPaused(true);
           if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
             setRemainingSeconds(payload.remaining_seconds);
           }
           soundEngine.play(currentSoundThemeRef.current, 'buttonClick');
           setLogs(prev => [
-            isEnNow ? `[${ts}] [Remote Sync] Timer paused by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 일시 정지되었습니다.`,
+            isEnNow ? `[${ts}] [Sync] Timer paused.` : `[${ts}] [동기화] 타이머가 일시 정지되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'resume') {
+          const nextRem =
+            typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0
+              ? payload.remaining_seconds
+              : remainingSecondsRef.current;
+          targetEndMsRef.current = nextRem > 0 ? Date.now() + nextRem * 1000 : 0;
           setIsTimerRunning(true);
           setIsTimerPaused(false);
           if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
@@ -995,21 +1010,25 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           }
           soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
           setLogs(prev => [
-            isEnNow ? `[${ts}] [Remote Sync] Timer resumed by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 재개되었습니다.`,
+            isEnNow ? `[${ts}] [Sync] Timer resumed.` : `[${ts}] [동기화] 타이머가 재개되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'cancel') {
+          targetEndMsRef.current = 0;
           setIsTimerRunning(false);
           setIsTimerPaused(false);
           soundEngine.play(currentSoundThemeRef.current, 'warningTick');
           setLogs(prev => [
-            isEnNow ? `[${ts}] [Remote Sync] Timer canceled by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 취소되었습니다.`,
+            isEnNow ? `[${ts}] [Sync] Timer cancelled.` : `[${ts}] [동기화] 타이머가 취소되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         } else if (action === 'start') {
-          if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
-            setRemainingSeconds(payload.remaining_seconds);
-          }
+          const nextRem =
+            typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0
+              ? payload.remaining_seconds
+              : 600;
+          targetEndMsRef.current = Date.now() + nextRem * 1000;
+          setRemainingSeconds(nextRem);
           if (typeof payload.active_mode === 'string' && payload.active_mode) {
             setPowerMode(mapCmdToRuleMode(payload.active_mode));
           }
@@ -1017,7 +1036,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
           setIsTimerPaused(false);
           soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
           setLogs(prev => [
-            isEnNow ? `[${ts}] [Remote Sync] Timer started by administrator.` : `[${ts}] [원격 동기화] 관제 타워 요청으로 타이머가 시작되었습니다.`,
+            isEnNow ? `[${ts}] [Sync] Timer started.` : `[${ts}] [동기화] 타이머가 시작되었습니다.`,
             ...prev.slice(0, 49),
           ]);
         }
@@ -1192,10 +1211,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   const targetEndMsRef = useRef<number>(0);
   useEffect(() => {
     if (isTimerRunning && !isTimerPaused && remainingSeconds > 0) {
-      if (targetEndMsRef.current === 0 || Math.abs(targetEndMsRef.current - (Date.now() + remainingSeconds * 1000)) > 2000) {
+      if (targetEndMsRef.current === 0) {
         targetEndMsRef.current = Date.now() + remainingSeconds * 1000;
       }
-    } else if (!isTimerRunning) {
+    } else {
       targetEndMsRef.current = 0;
     }
   }, [isTimerRunning, isTimerPaused]);
@@ -1203,12 +1222,12 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   useEffect(() => {
     if (!isTimerRunning || isTimerPaused) return;
     const interval = setInterval(() => {
-      const rem = Math.max(0, Math.round((targetEndMsRef.current - Date.now()) / 1000));
+      const deadline = targetEndMsRef.current;
+      if (deadline <= 0) return;
+      const rem = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setRemainingSeconds(rem);
       if (rem <= 0) {
-        setIsTimerRunning(false);
-        setIsTimerPaused(false);
-        triggerActionDone();
+        targetEndMsRef.current = 0;
       }
     }, 500);
     return () => clearInterval(interval);
@@ -1223,17 +1242,35 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   // Re-query host status when window becomes visible again after being hidden in tray
   useEffect(() => {
+    if (lockedRole === 'scheduler') return;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && isCppWebView2Runtime()) {
-        invokeCppHostRpc<{ id: string; ok: boolean; timer_running?: boolean; remaining_seconds?: number; active_mode?: string }>('query_host_status', {})
+        invokeCppHostRpc<{
+          id: string;
+          ok: boolean;
+          timer_running?: boolean;
+          timer_paused?: boolean;
+          remaining_seconds?: number;
+          active_mode?: string;
+        }>('query_host_status', {})
           .then(resp => {
             if (resp && resp.ok) {
-              if (typeof resp.timer_running === 'boolean') setIsTimerRunning(resp.timer_running);
+              const running = Boolean(resp.timer_running);
+              const paused = Boolean(resp.timer_paused);
+              setIsTimerRunning(running);
+              setIsTimerPaused(paused);
               if (typeof resp.remaining_seconds === 'number') {
                 setRemainingSeconds(resp.remaining_seconds);
-                targetEndMsRef.current = Date.now() + resp.remaining_seconds * 1000;
+                targetEndMsRef.current =
+                  running && !paused && resp.remaining_seconds > 0
+                    ? Date.now() + resp.remaining_seconds * 1000
+                    : 0;
+              } else if (!running || paused) {
+                targetEndMsRef.current = 0;
               }
-              if (typeof resp.active_mode === 'string') setPowerMode(resp.active_mode as any);
+              if (typeof resp.active_mode === 'string' && resp.active_mode) {
+                setPowerMode(mapCmdToRuleMode(resp.active_mode) as any);
+              }
             }
           })
           .catch(() => undefined);
@@ -1241,7 +1278,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
+  }, [lockedRole]);
 
   const prevDesktopSecRef = useRef<number>(remainingSeconds);
   useEffect(() => {
@@ -1254,6 +1291,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     prevDesktopSecRef.current = remainingSeconds;
 
     if (remainingSeconds <= 0) {
+      targetEndMsRef.current = 0;
       setIsTimerRunning(false);
       setIsTimerPaused(false);
       triggerActionDone();
@@ -1441,6 +1479,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       setRemainingSeconds(targetTotal);
     }
 
+    targetEndMsRef.current = Date.now() + targetTotal * 1000;
     setIsTimerPaused(false);
     setIsTimerRunning(true);
     playSoundEffect('actionSuccess');
@@ -1464,6 +1503,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   const pauseTimer = () => {
     if (!isTimerRunning || isTimerPaused) return;
+    targetEndMsRef.current = 0;
     setIsTimerPaused(true);
     playSoundEffect('buttonClick');
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
@@ -1476,6 +1516,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   const resumeTimer = () => {
     if (!isTimerRunning || !isTimerPaused) return;
+    targetEndMsRef.current = Date.now() + Math.max(0, remainingSeconds) * 1000;
     setIsTimerPaused(false);
     playSoundEffect('actionSuccess');
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
@@ -1487,6 +1528,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   };
 
   const stopTimer = () => {
+    targetEndMsRef.current = 0;
     setIsTimerRunning(false);
     setIsTimerPaused(false);
     playSoundEffect('buttonClick');
@@ -1499,6 +1541,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   };
 
   const resetTimer = () => {
+    targetEndMsRef.current = 0;
     setIsTimerRunning(false);
     setIsTimerPaused(false);
     playSoundEffect('buttonClick');
@@ -1542,7 +1585,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   const addPresetTime = (sec: number) => {
     playSoundEffect('buttonClick');
-    setRemainingSeconds(prev => prev + sec);
+    const nextRem = Math.max(0, remainingSeconds + sec);
+    setRemainingSeconds(nextRem);
+    if (isTimerRunning && !isTimerPaused) {
+      targetEndMsRef.current = Date.now() + nextRem * 1000;
+      if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+        postCppHostRpc('sync_timer_state', {
+          timer_running: true,
+          timer_paused: false,
+          remaining_seconds: nextRem,
+          active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+        });
+      }
+    }
     showInAppToast(
       isEn
         ? `Added +${sec >= 3600 ? `${sec / 3600}h` : `${sec / 60}m`}.`
@@ -1858,6 +1913,21 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded transition-colors flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap"
             >
               <span>{L('웹 대시보드', 'Web View')}</span>
+            </button>
+          )}
+
+          {(isNativeRuntime || isCppWebView2Runtime()) && (
+            <button
+              type="button"
+              onClick={() => {
+                playSoundEffect('buttonClick');
+                postCppHostRpc('window_action', { action: 'hide_to_tray' });
+              }}
+              className={`px-2 py-1 rounded border flex items-center gap-1 transition-colors text-[11px] font-semibold cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
+              title={L('시스템 트레이로 최소화 (백그라운드 유지)', 'Hide Window to System Tray')}
+            >
+              <Minimize2 className="w-3 h-3" />
+              <span>{L('트레이', 'Tray')}</span>
             </button>
           )}
         </div>
@@ -2257,6 +2327,19 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                                   setInputM(m);
                                   setInputS(0);
                                   setRemainingSeconds(sec);
+                                  if (isTimerRunning && !isTimerPaused) {
+                                    targetEndMsRef.current = Date.now() + sec * 1000;
+                                    if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+                                      postCppHostRpc('sync_timer_state', {
+                                        timer_running: true,
+                                        timer_paused: false,
+                                        remaining_seconds: sec,
+                                        active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+                                      });
+                                    }
+                                  } else {
+                                    targetEndMsRef.current = 0;
+                                  }
                                   playSoundEffect('buttonClick');
                                   showInAppToast(
                                     L(

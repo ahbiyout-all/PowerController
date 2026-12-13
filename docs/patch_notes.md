@@ -5,7 +5,19 @@
 
 ---
 
-## [v3.0.0] - 2026-12-07 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 4차 전수 감사)
+## [v3.0.0] - 2026-12-12 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
+
+### 🖥️ 0. Win32 시스템 트레이 기능 완비 · VC 런타임 독립 정적 링크(`/MT`·`-static`) · 10차 전수 감사
+- **네이티브 시스템 트레이 메뉴 & 역할별 상태 동기화**:
+  - `PowerController.exe` 및 `PowerNetworkScheduler.exe`에 역할 분리(`ctx.role`)가 적용된 다국어(`ko`/`en`) 지원 Win32 네이티브 시스템 트레이 메뉴, 빠른 예약 종료·재시작 서브메뉴(1분~1시간), 일시정지/재개/취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화 탑재(`cpp/tests/cpp_v3_test.cpp` `testTrayStateAndHostControls` 검증 완료).
+  - 실시간 상태 툴팁 (`NIM_MODIFY`) 및 네이티브 풍선 알림(`NIF_INFO` + `show_tray_notification` RPC) 연동, KB135788 팝업 메뉴 포커스 소실 버그 해결 (`PostMessageW(hwnd, WM_NULL, 0, 0)`), `IsIconic` 최소화 판정/최대화 유지 복원, `WM_CLOSE` 트레이 무음 은닉 및 헤더 `"트레이 / Tray"` 버튼 지원.
+  - `PowerNetworkScheduler.exe`에도 `SchedulerPrefs`(`scheduler_prefs_v3.json`) 기반 트레이 시작/최소화/항상 위/언어 설정 영속화 및 온라인 호스트·활성 세션 수 실시간 트레이 동기화(`syncSchedulerTray`) 적용.
+- **백그라운드 드리프트 없는 벽시계 카운트다운 & 복원 재동기화**:
+  - React 프론트엔드(`targetEndMsRef`) 및 C++ 백그라운드 스레드(`timer_deadline_utc`)에 벽시계 기준 카운트다운을 적용하여 트레이 최소화 상태에서도 정확한 잔여 시간 유지 및 완료 시 백그라운드 전원 제어 집행(`+10분`/프리셋/원격 제어 시 즉시 동기화).
+  - 창 복원 시 `visibilitychange` 이벤트로 최신 호스트 상태·일시정지 여부·전원 모드를 즉시 재수화(`query_host_status`).
+- **VC 런타임 종속성 제거 (`/MT` · `-static`), CI 세션 테스트 안정화 & 패키징 게이트 강화**:
+  - `cpp/CMakeLists.txt` MSVC 정적 링크(`MultiThreaded` / `/MT`)와 `scripts/build_packages.py`의 네이티브 DLL·MinGW 폴백 정적 링크(`/MT`, `-static -static-libgcc -static-libstdc++`)를 일관 적용해 `VCRUNTIME140.dll`/`MSVCP140.dll` 없는 클린 Windows PC에서도 무설치 단독 실행 지원.
+  - TCP `9989` 세션 핸드셰이크 수신 시 후속 프레임 유실 방지(`recvUntilCloseOrNewline` 잔여 버퍼 이월) 및 `cpp_v3_test` `rx_mu` 슬립 경합 제거로 Windows CI 검증 안정성 확보, 실배포 패키징 시 `--allow-stubs` 없이는 스텁 파일 생성을 차단.
 
 ### 🚀 1. Client & Network Scheduler 양측 C++20 Win32 + Microsoft Edge WebView2 하이브리드 전면 전환
 - **독립 C++20 네이티브 스위트 신설 (`/cpp/`)**:
