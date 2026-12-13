@@ -535,7 +535,11 @@ static void testEcdhPairingAndPersistentSession() {
     PC_REQUIRE(server.sendSessionFrame("127.0.0.1", "{\"type\":\"timer_control\",\"action\":\"pause\"}"));
     PC_REQUIRE(client.sendClientSessionFrame("{\"type\":\"rules_list\",\"rules\":[]}"));
 
-    for (int i = 0; i < 30 && (client_rx.load() == 0 || server_rx.load() == 0); ++i) {
+    for (int i = 0; i < 40; ++i) {
+        std::lock_guard<std::mutex> lk(rx_mu);
+        if (client_rx_msg.find("pause") != std::string::npos && server_rx_msg.find("rules_list") != std::string::npos) {
+            break;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
     PC_REQUIRE(client_rx.load() >= 1);
