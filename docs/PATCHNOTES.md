@@ -5,7 +5,17 @@
 
 ---
 
-## [v3.0.0] - 2026-12-07 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 4차 전수 감사)
+## [v3.0.0] - 2026-12-12 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
+
+### 🖥️ 0. Win32 시스템 트레이 기능 완비 & VC 런타임 독립형 정적 링크 (`/MT`)
+- **네이티브 시스템 트레이 메뉴 & 풍선 알림**:
+  - `PowerController.exe` 및 `PowerNetworkScheduler.exe`에 다국어(`ko`/`en`) 지원 Win32 네이티브 시스템 트레이 메뉴, 빠른 예약 종료·재시작 서브메뉴(1분~1시간), 일시정지/재개/취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화 탑재.
+  - 실시간 상태 툴팁 (`NIM_MODIFY`) 및 네이티브 풍선 알림(`NIF_INFO` + `show_tray_notification` RPC) 연동, KB135788 팝업 메뉴 포커스 소실 버그 해결 (`PostMessageW(hwnd, WM_NULL, 0, 0)`), `WM_CLOSE` 트레이 무음 은닉 지원.
+- **백그라운드 드리프트 없는 카운트다운 & 탭 복원 동기화**:
+  - React 프론트엔드 및 C++ 백그라운드 스레드에서 벽시계 기준(`targetEndMsRef`) 카운트다운을 적용하여 트레이 최소화 시 WebView2/Chromium 타이머 스로틀링으로 인한 시간 오차(드리프트) 원천 차단.
+  - 창 복원 시 `visibilitychange` 이벤트로 최신 호스트 상태를 즉시 재수화(`query_host_status`).
+- **VC 런타임 종속성 제거 (정적 링크 `/MT`)**:
+  - MSVC 컴파일 시 C++ 런타임 라이브러리를 정적 링크(`MultiThreaded` / `/MT`)하도록 CMake 설정 강화하여, VCRUNTIME140.dll / MSVCP140.dll 등 외부 VC 런타임이 설치되지 않은 클린 Windows PC에서도 무설치로 즉시 단독 실행 가능.
 
 ### 🚀 1. Client & Network Scheduler 양측 C++20 Win32 + Microsoft Edge WebView2 하이브리드 전면 전환
 - **독립 C++20 네이티브 스위트 신설 (`/cpp/`)**:
