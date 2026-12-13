@@ -46,6 +46,16 @@ std::filesystem::path utf8RulePath(const std::string& p) {
     return std::filesystem::path(p);
 }
 
+bool resolveTrayKoreanLang(const std::string& lang_pref) {
+    if (lang_pref == "en" || lang_pref == "EN") return false;
+    if (lang_pref == "ko" || lang_pref == "KO") return true;
+#ifdef _WIN32
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_KOREAN;
+#else
+    return true;
+#endif
+}
+
 struct ClientRule {
     std::string id;
     std::string rule_name;
@@ -1365,7 +1375,7 @@ int main(int argc, char** argv) {
                 }
                 pushWebEvent(ev_json);
                 syncTrayState();
-                bool ko = (lang_pref == "en") ? false : true;
+                const bool ko = resolveTrayKoreanLang(lang_pref);
                 int mins = sec / 60;
                 std::string action_lbl = (mode == "reboot" || mode == "restart")
                     ? (ko ? "재시작" : "Restart")
@@ -1430,7 +1440,7 @@ int main(int argc, char** argv) {
                 hardware.cancelScheduledPower();
                 pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
                 syncTrayState();
-                bool ko = (lang_pref == "en") ? false : true;
+                const bool ko = resolveTrayKoreanLang(lang_pref);
                 host.showTrayNotification(
                     "PowerController v3.0",
                     ko ? "진행 중인 타이머 및 전원 예약이 취소되었습니다." : "Active timer and power schedule cancelled.",

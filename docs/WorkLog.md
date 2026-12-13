@@ -29,6 +29,19 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-13] - 11차 전수 자아성찰(Deep Audit) · 트레이 확인창 포커스/OS 로케일 · POSIX 데이터 격리 · 테스트/SSOT/.gitignore 정합화
+
+1. **Win32 트레이 숨김 상태 확인창 최상위 표시 & 창 클래스 분리 (`cpp/src/win32_webview2_host.cpp`)**:
+   - 트레이 최소화(`SW_HIDE`) 상태에서 `[즉시 PC 종료]` / `[즉시 PC 재시작]` 메뉴 클릭 시 숨겨진 `hwnd`를 소유자로 전달해 대화상자가 백그라운드로 밀리던 문제를 `IsWindowVisible(hwnd) ? hwnd : nullptr` + `MB_SETFOREGROUND | MB_TOPMOST`로 해결.
+   - `runDesktopAppLoop()` Win32 창 클래스명을 `PowerControllerV3HybridWnd` 및 `PowerNetworkSchedulerV3HybridWnd`로 역할별 분리.
+2. **트레이 풍선 알림 OS 언어 자동 감지 (`cpp/apps/power_controller_main.cpp`)**:
+   - `quick_timer` / `cancel_timer` 트레이 풍선 알림이 `lang_pref` 미지정(`""`) 시 `resolveTrayKoreanLang()`을 통해 Windows UI 언어(`GetUserDefaultUILanguage()`)를 자동 판별하도록 수정.
+3. **POSIX 데이터 경로 격리, 테스트 잔여 파일 제거, SSOT 동기화 & `.gitignore` 보강**:
+   - `writableDataPath()`의 POSIX 분기를 `$POWERCONTROLLER_SUITE_DATA_DIR` / `$HOME/.local/share/<app_folder>` / `temp_directory_path`로 격리하고, `cpp_v3_test.cpp`의 테스트 `.lic` 파일 경로를 임시 디렉터리 생성·삭제로 분리하여 루트 잔여 `powercontroller_v3.lic` 파일 제거 및 재발 차단.
+   - `push_to_github.ps1` 폴백 버전을 `3.0.0`으로 교정 및 `scripts/sync_version.py` 자동 동기화 대상에 편입하고, `.gitignore`에 `.data/`, `build_cpp/`, `*.lic` 추가 및 전체 기술 문서 현행화 완료.
+
+---
+
 ### 📅 [2026-12-12] - 9차/10차 전수 자아성찰(Deep Audit) · Win32 시스템 트레이 완비 · VC 런타임 독립 정적 링크(`/MT`·`-static`) · 백그라운드 타이머/빌드 게이트 수정
 
 1. **Win32 네이티브 시스템 트레이 기능 완비 및 역할 분리 (`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)**:

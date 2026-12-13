@@ -13,17 +13,21 @@ During the v3.0.0 deep audit of PowerController and PowerNetworkScheduler, the f
   - **Remote Rules & Fleet Telemetry Parity (`network_scheduler_main.cpp`, `server.ts`, `DesktopAppView.tsx`)**: Forwarded `days_csv` and `force_close` through `sync_device_rules` and `/api/fleet/rules/sync`, normalized empty `replace("[]")` and `delete` cache/count updates, populated `timerPaused`/`paired`/`samePcLinked`/`sessionConnected` on `/api/fleet/scan` and `/api/fleet/poll`, and unified `samePcLinked` / `samePcAnchorActive` hydration in `DesktopAppView`.
   - **Strict SSOT Version Sync & Docs Alignment (`native/firewall_native.cpp`, `build_all_platforms.bat`, `sync_version.py`, `.github/workflows/release.yml`, `README.md`, `docs/*`)**: Upgraded `NativeBatchRemoveSuite` fallback version to `L"3.0.0"`, preserved `set "APP_VER=%%i"` in `build_all_platforms.bat` (`count=1`), documented TCP `9989` persistent sessions & P-256 ECDH + SAS pairing in release templates, and synchronized all 20 `/docs/` files to `v3.0.0`.
 
+- **7th–11th Deep Audits — Dedicated Pairing Port, Tray Controls, Static VC Runtime & SSOT Hygiene (`v3.0.0`, 2026-12-13)**:
+  - **Win32 System Tray & Zero-Dependency Runtime (`/MT` · `-static`)**: Added role-separated bilingual Win32 system tray menus, quick timer presets, balloon notifications with OS UI language auto-detection (`resolveTrayKoreanLang`), topmost hidden-owner power confirmation dialogs (`win32_webview2_host.cpp`), background wall-clock timer execution (`timer_deadline_utc`), visibility re-sync, and static `/MT` / `-static` linkage across C++20 binaries and all 12 native DLLs.
+  - **Port Isolation, Thread/Socket Safety & POSIX Path Hygiene**: Isolated ECDH pairing to dedicated TCP `9990`, closed active TCP `9989` sessions upon secret rotation (`disconnectAllSessions`), replaced release-elided `assert()` with `PC_REQUIRE` in `cpp_v3_test.cpp`, isolated POSIX `writableDataPath()` under `$HOME/.local/share` or temp directories with test `.lic` cleanup, synced `push_to_github.ps1` (`3.0.0`) via `scripts/sync_version.py`, and excluded `.data/`, `build_cpp/`, and `*.lic` in `.gitignore`.
+
 ---
 
 ## Verification
 
 All static, unit, integration, and build checks executed after final edits passed:
 
-1. **C++20 Unit, Crypto, Pairing & Loopback Socket Tests (`cpp_v3_test`)**:
-   - Compiled `cpp_v3_test`, `power_controller_main.cpp`, and `network_scheduler_main.cpp` with `g++ -std=c++20 -O2 -Wall -Wextra -Werror` cleanly (0 errors/warnings).
-   - Passed all 6 C++20 test suites (`ALL C++20 COMMERCIAL v3.0 TESTS PASSED`), including Ephemeral P-256 ECDH, 4-digit SAS derivation, `PairingHandler` approval/disconnect secret rotation, and Persistent TCP `9989` bidirectional session push.
+1. **C++20 Unit, Crypto, Pairing, Tray & Loopback Socket Tests (`cpp_v3_test`)**:
+   - Compiled `cpp_v3_test` in both **ASan+UBSan** and **`-O2 -DNDEBUG` Release** configurations, plus `power_controller_main.cpp` and `network_scheduler_main.cpp` (`-std=c++20 -O2 -Wall -Wextra -Werror`) with zero warnings/errors.
+   - Passed all 8 C++20 test suites (`ALL C++20 COMMERCIAL v3.0 TESTS PASSED`), including Crypto/HMAC vectors, ReplayGuard, HWID licensing, Ephemeral P-256 ECDH + 4-digit SAS + TCP `9989` persistent session, Deep Audit Regressions, and `testTrayStateAndHostControls`.
 2. **SSOT Version Sync & Python Syntax Verification**:
-   - Executed `python3 scripts/sync_version.py` twice consecutively, confirming idempotent `v3.0.0` sync across TypeScript, C++20, native DLLs, Inno Setup installers, batch/shell scripts, workflows, and changelogs, plus `python3 -m py_compile` across all root and `scripts/*.py` files.
+   - Executed `python3 scripts/sync_version.py` twice consecutively, confirming idempotent `v3.0.0` sync across TypeScript, C++20, native DLLs, Inno Setup installers, batch/shell/PowerShell scripts, workflows, and changelogs, plus `python3 -m py_compile` across all root and `scripts/*.py` files.
 3. **Production Web Build & TypeScript Validation**:
    - Passed Vite production bundle (`compile_applet`) and TypeScript static check (`lint_applet` / `tsc --noEmit`) with zero errors.
 4. **Prior Live Express Endpoint Checks (Pre-Documentation Pass)**:

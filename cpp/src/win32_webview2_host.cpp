@@ -821,8 +821,23 @@ std::string Win32WebView2Host::writableDataPath(
     std::filesystem::create_directories(base, ec);
     return fsPathToUtf8(base / fsPathFromUtf8(filename));
 #else
-    (void)app_folder;
-    return filename;
+    std::error_code ec;
+    std::filesystem::path raw(filename);
+    if (raw.is_absolute()) {
+        return raw.string();
+    }
+    const std::string folder = app_folder.empty() ? "PowerController" : app_folder;
+    std::filesystem::path base;
+    if (const char* override_dir = std::getenv("POWERCONTROLLER_SUITE_DATA_DIR");
+        override_dir && override_dir[0] != '\0') {
+        base = std::filesystem::path(override_dir) / folder;
+    } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+        base = std::filesystem::path(home) / ".local" / "share" / folder;
+    } else {
+        base = std::filesystem::temp_directory_path(ec) / folder;
+    }
+    std::filesystem::create_directories(base, ec);
+    return (base / raw).string();
 #endif
 }
 
@@ -1921,7 +1936,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.hInstance = hInst;
-    wc.lpszClassName = L"PowerControllerV3HybridWnd";
+    wc.lpszClassName = (config_.role == AppRole::NetworkScheduler)
+        ? L"PowerNetworkSchedulerV3HybridWnd"
+        : L"PowerControllerV3HybridWnd";
     wc.hIcon = app_icon;
     wc.hIconSm = app_icon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -2144,13 +2161,17 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 } else if (id == IDM_TRAY_SHUTDOWN_NOW && c && c->host) {
                     TrayStatus st = c->host->trayStatusSnapshot();
                     bool ko = isTrayKoreanLang(st);
-                    if (MessageBoxW(hwnd, ko ? L"정말로 지금 PC를 종료하시겠습니까?" : L"Are you sure you want to shutdown now?", ko ? L"종료 확인" : L"Confirm Shutdown", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    HWND owner = IsWindowVisible(hwnd) ? hwnd : nullptr;
+                    UINT mb_flags = MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | (owner ? 0U : MB_TOPMOST);
+                    if (MessageBoxW(owner, ko ? L"정말로 지금 PC를 종료하시겠습니까?" : L"Are you sure you want to shutdown now?", ko ? L"종료 확인" : L"Confirm Shutdown", mb_flags) == IDYES) {
                         c->host->dispatchTrayAction({ "immediate_power", "shutdown", 0 });
                     }
                 } else if (id == IDM_TRAY_RESTART_NOW && c && c->host) {
                     TrayStatus st = c->host->trayStatusSnapshot();
                     bool ko = isTrayKoreanLang(st);
-                    if (MessageBoxW(hwnd, ko ? L"정말로 지금 PC를 재시작하시겠습니까?" : L"Are you sure you want to restart now?", ko ? L"재시작 확인" : L"Confirm Restart", MB_YESNO | MB_ICONWARNING) == IDYES) {
+                    HWND owner = IsWindowVisible(hwnd) ? hwnd : nullptr;
+                    UINT mb_flags = MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | (owner ? 0U : MB_TOPMOST);
+                    if (MessageBoxW(owner, ko ? L"정말로 지금 PC를 재시작하시겠습니까?" : L"Are you sure you want to restart now?", ko ? L"재시작 확인" : L"Confirm Restart", mb_flags) == IDYES) {
                         c->host->dispatchTrayAction({ "immediate_power", "reboot", 0 });
                     }
                 } else if (id >= IDM_TRAY_SHUTDOWN_BASE + 1 && id <= IDM_TRAY_SHUTDOWN_BASE + 6 && c && c->host) {

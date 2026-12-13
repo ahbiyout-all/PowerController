@@ -30,6 +30,7 @@ package-lock.json.bak
 # ------------------------------------------------------------------------------
 dist/
 build/
+build_cpp/
 build_output/
 installer_output/
 release_assets/
@@ -71,9 +72,11 @@ venv.bak/
 # ------------------------------------------------------------------------------
 # 5. Local User Settings, Private Data & Secrets
 # ------------------------------------------------------------------------------
+.data/
 power_*.json
 sidebar_theme_config.json
 power_master_key.txt
+*.lic
 *.token
 *.key
 *.pem

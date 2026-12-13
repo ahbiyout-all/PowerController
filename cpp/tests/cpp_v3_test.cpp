@@ -228,7 +228,10 @@ static void testLoopbackTcpUdpTransportAndRpc() {
 
     // WebView2 JSON-RPC handler test (standard + custom extension + replay test + license reset + live loopback TCP send)
     NativeHardwareSuite hw;
-    Win32WebView2Host host(WebHostConfig{}, client_lic, client, hw);
+    std::filesystem::path tmp_rpc_lic = std::filesystem::temp_directory_path() / "pc_v3_test_rpc.lic";
+    WebHostConfig rpc_cfg;
+    rpc_cfg.license_file = tmp_rpc_lic.string();
+    Win32WebView2Host host(rpc_cfg, client_lic, client, hw);
     host.setCustomRpcHandler([](const std::string& method, const std::string& id, const std::string&) -> std::optional<std::string> {
         if (method == "query_host_status") {
             return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"rules_count\": 3}";
@@ -284,6 +287,8 @@ static void testLoopbackTcpUdpTransportAndRpc() {
 
     server.stopAll();
     client.stopAll();
+    std::error_code ec;
+    std::filesystem::remove(tmp_rpc_lic, ec);
     std::cout << "[PASS] Live Loopback TCP/UDP v3.0 Socket Dispatch, Telemetry RPC & WebView2 JSON-RPC\n";
 }
 
@@ -363,7 +368,9 @@ static void testSelfUpdaterAndUserConfirmation() {
     LicenseEngine lic("TestVendorSigningVector_2026");
     NetV3Transport tr(lic, "TestVectorSiteSecret_01");
     NativeHardwareSuite hw;
-    Win32WebView2Host host(WebHostConfig{}, lic, tr, hw);
+    WebHostConfig upd_cfg;
+    upd_cfg.license_file = (tmp_updates / "pc_v3_upd.lic").string();
+    Win32WebView2Host host(upd_cfg, lic, tr, hw);
 
     // 5a) Without user_confirmed=true, WebView RPC must refuse cleanly
     std::string denied = host.handleWebRpcMessage(
@@ -411,6 +418,7 @@ static void testSelfUpdaterAndUserConfirmation() {
     WebHostConfig sched_cfg;
     sched_cfg.role = AppRole::NetworkScheduler;
     sched_cfg.app_title = "PowerNetworkScheduler v3.0.0";
+    sched_cfg.license_file = (tmp_updates / "pc_v3_sched.lic").string();
     Win32WebView2Host sched_host(sched_cfg, lic, tr, hw);
     std::string sched_info = sched_host.handleWebRpcMessage("{\"id\":\"r2\",\"method\":\"get_host_info\"}");
     PC_REQUIRE(sched_info.find("\"role\": \"scheduler\"") != std::string::npos);
@@ -683,9 +691,11 @@ static void testTrayStateAndHostControls() {
     NetV3Transport tr(lic, "TrayHostTestSecret_2026", tcfg);
     NativeHardwareSuite hw;
 
+    std::filesystem::path tmp_tray_lic = std::filesystem::temp_directory_path() / "pc_v3_test_tray.lic";
     WebHostConfig hcfg;
     hcfg.role = AppRole::ClientAgent;
     hcfg.app_title = "PowerController v3.0 Tray Test";
+    hcfg.license_file = tmp_tray_lic.string();
     hcfg.minimize_to_tray = true;
     hcfg.always_on_top = false;
 
@@ -745,6 +755,8 @@ static void testTrayStateAndHostControls() {
     PC_REQUIRE(jsonExtractBool(notif_resp, "ok").value_or(false) == true);
 
     tr.stopAll();
+    std::error_code ec;
+    std::filesystem::remove(tmp_tray_lic, ec);
     std::cout << "[PASS] Win32 Tray Status, Action Dispatch, WebView Readiness & Host RPC Controls\n";
 }
 

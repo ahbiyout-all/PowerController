@@ -8,7 +8,7 @@ Propagates version from package.json to all codebase, installer, C++, Python, an
   - index.html & public/manifest.json
   - PowerController.iss & PowerNetworkScheduler.iss (#define MyAppVersion)
   - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
-  - Register_Firewall_Rules.bat, scripts/build_all_platforms.bat, push_to_github.sh, github_sync.py
+  - Register_Firewall_Rules.bat, scripts/build_all_platforms.bat, push_to_github.sh, push_to_github.ps1, github_sync.py
   - .github/workflows/release.yml
   - docs/PATCHNOTES.md & docs/patch_notes.md
   - version_*.txt (Windows version info stamps)
@@ -152,6 +152,15 @@ def sync_versions():
             r'\|\| echo "[^"]+"',
             f'|| echo "{version}"',
             re.sub(r'^APP_VER="[^"]+"', f'APP_VER="{version}"', s, flags=re.MULTILINE),
+        ),
+    )
+    update_file(
+        "push_to_github.ps1",
+        lambda s: re.sub(
+            r'\$appVersion\s*=\s*"[^"]+"',
+            f'$appVersion = "{version}"',
+            s,
+            count=1,
         ),
     )
     update_file(

@@ -86,7 +86,7 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 ### 🛠️ 버전 승격 체크리스트
 1. **변경 규모 분석**: 발생한 작업이 MAJOR / MINOR / PATCH 중 어느 규모에 해당하는지 결정.
 2. **`package.json` 버전 수정**: `version` 필드를 신규 버전 번호로 갱신.
-3. **일괄 동기화 스크립트 실행**: `python scripts/sync_version.py`를 통해 모든 코드 및 메타데이터 동기화.
+3. **일괄 동기화 스크립트 실행**: `python scripts/sync_version.py`를 통해 모든 코드 및 메타데이터(`package.json`, `src/types.ts`, C++/Python, `.iss`, `push_to_github.*`, 패치노트, 버전 리소스) 동기화.
 4. **`docs/patch_notes.md` 기록**: 신규 버전 번호, 릴리즈 일자, 변경 내역(Features, Improvements, Fixes) 작성.
 5. **GitHub 커밋 & 태그 푸시**: `push_to_github.bat`을 실행하여 `git tag -a vX.Y.Z` 자동 생성 및 GitHub Releases 배포.
 
@@ -96,7 +96,7 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 | 버전 | 분류 (Tier) | 릴리즈 일자 | 핵심 변경 요약 |
 | :--- | :--- | :--- | :--- |
-| **v3.0.0** | **MAJOR** | 2026-12-10 | 클라이언트·네트워크 관제 C++20 Win32+WebView2 완전 분리 빌드, Commercial v3.0 암호화·ReplayGuard, HWID `PCR3` 라이선스, 동일 PC 자동 연동, P-256 ECDH+SAS 페어링, TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화 및 5·6차 전수 감사(실측 텔레메트리·CSWSH 방어·SSOT `v3.0.0` 일원화) 반영 |
+| **v3.0.0** | **MAJOR** | 2026-12-13 | 클라이언트·네트워크 관제 C++20 Win32+WebView2 완전 분리 빌드, Commercial v3.0 암호화·ReplayGuard, HWID `PCR3` 라이선스, 동일 PC 자동 연동, P-256 ECDH+SAS 페어링(TCP `9990`), TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화, Win32 네이티브 시스템 트레이 & 백그라운드 타이머, `/MT`·`-static` VC 런타임 독립 정적 링크 및 5~11차 전수 감사 반영 |
 | **v2.9.2** | **PATCH** | 2026-10-17 | 개별 디바이스 원격 제어판(`DeviceController`) 신설, 브라우저/OS 언어 자동 감지(`KO`/`EN`) 및 동적 다국어 스크립트 주석 생성, 4대 테마 라이트 모드 고대비 전면 보정, Inno Setup Unpacked Multi-File & 방화벽 무음 등록, 전수 코드 감사(Deep Audit) 안정화 |
 | **v2.9.1** | **PATCH** | 2026-09-26 | 원격 무인 설치 시 프로세스 미종료 및 파일 락 멈춤 완벽 해결(다계층 강제 종료 및 `.old_XXXX` 파일 락 우회), 한/영 라이선스 2종 분리, GitHub Actions 자동 빌드 및 릴리즈 파이프라인 완성 |
 | **v2.9.0** | **MINOR** | 2026-09-22 | 독립형 원격 스케줄러 `PowerNetworkScheduler.exe` 기능적 업그레이드(원격 대상 PC 즉시 종료/재시작 제어 명령 도입), 10대 인기 스케줄 프리셋 통합 및 스마트 자동 채우기 |

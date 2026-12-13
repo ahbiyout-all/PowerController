@@ -5,9 +5,19 @@
 
 ---
 
-## [v3.0.0] - 2026-12-12 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
+## [v3.0.0] - 2026-12-13 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
 
-### 🖥️ 0. Win32 시스템 트레이 기능 완비 · VC 런타임 독립 정적 링크(`/MT`·`-static`) · 10차 전수 감사
+### 🛡️ 0-1. 11차 전수 자아성찰(Deep Audit) · 트레이 확인창/OS 로케일·POSIX 경로 격리 & SSOT 정합화 (2026-12-13)
+- **Win32 트레이 숨김 상태 즉시 종료/재시작 확인창 최상위 포커스 & 창 클래스 역할 분리 (`cpp/src/win32_webview2_host.cpp`)**:
+  - 메인 창이 트레이로 숨겨진(`SW_HIDE`, `IsWindowVisible(hwnd) == FALSE`) 상태에서 트레이 우클릭 메뉴 `[즉시 PC 종료]` / `[즉시 PC 재시작]` 선택 시 `MessageBoxW`가 숨긴 창에 묶여 가려지지 않도록 `IsWindowVisible(hwnd)` 판정 기반 소유자(`nullptr`) 및 `MB_SETFOREGROUND | MB_TOPMOST` 적용.
+  - `runDesktopAppLoop()` 윈도우 클래스명(`lpszClassName`)을 `PowerControllerV3HybridWnd`와 `PowerNetworkSchedulerV3HybridWnd`로 분리.
+- **트레이 풍선 알림 OS UI 언어 자동 감지 (`cpp/apps/power_controller_main.cpp`)**:
+  - `lang_pref`가 비어 있을 때 한국어로 고정되던 분기를 `resolveTrayKoreanLang()`으로 교체해 Windows OS UI 언어(`GetUserDefaultUILanguage()`)에 맞춰 자동 번역 출력.
+- **POSIX 데이터 경로 격리, 단위 테스트 임시 `.lic` 정리, SSOT & `.gitignore` 정합화**:
+  - `Win32WebView2Host::writableDataPath()`의 POSIX 경로가 CWD에 파일을 남기지 않고 `$POWERCONTROLLER_SUITE_DATA_DIR` / `$HOME/.local/share` / `temp_directory_path`를 사용하도록 수정하고 `cpp_v3_test.cpp` 내 `.lic` 테스트 파일을 임시 경로에 격리·정리.
+  - `push_to_github.ps1` 폴백 `2.9.2` ➔ `3.0.0` 수정 및 `scripts/sync_version.py` 자동 동기화 대상 추가, `.gitignore`에 `.data/`, `build_cpp/`, `*.lic` 반영.
+
+### 🖥️ 0. Win32 시스템 트레이 기능 완비 · VC 런타임 독립 정적 링크(`/MT`·`-static`) · 9·10차 전수 감사 (2026-12-12)
 - **네이티브 시스템 트레이 메뉴 & 역할별 상태 동기화**:
   - `PowerController.exe` 및 `PowerNetworkScheduler.exe`에 역할 분리(`ctx.role`)가 적용된 다국어(`ko`/`en`) 지원 Win32 네이티브 시스템 트레이 메뉴, 빠른 예약 종료·재시작 서브메뉴(1분~1시간), 일시정지/재개/취소, 즉시 잠금/절전/종료/재시작, 창 열기, 트레이 최소화 탑재(`cpp/tests/cpp_v3_test.cpp` `testTrayStateAndHostControls` 검증 완료).
   - 실시간 상태 툴팁 (`NIM_MODIFY`) 및 네이티브 풍선 알림(`NIF_INFO` + `show_tray_notification` RPC) 연동, KB135788 팝업 메뉴 포커스 소실 버그 해결 (`PostMessageW(hwnd, WM_NULL, 0, 0)`), `IsIconic` 최소화 판정/최대화 유지 복원, `WM_CLOSE` 트레이 무음 은닉 및 헤더 `"트레이 / Tray"` 버튼 지원.

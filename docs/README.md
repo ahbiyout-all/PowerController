@@ -14,7 +14,7 @@
 | **실행 로드맵 & 검증 게이트** | [`ROADMAP.md`](./ROADMAP.md) | v3.0.0 Commercial 구현 인벤토리(`TSK-*`), 전수 감사 이력 및 6대 검증 게이트 현황 |
 | **공식 릴리스 블로그 가이드** | [`BLOG_RELEASE.md`](./BLOG_RELEASE.md) | 공식 Blogger 배포용 10단계 표준 릴리즈 포스트 및 다운로드 안내 |
 | **GitHub 배포 & CI/CD 가이드** | [`GITHUB_GUIDE.md`](./GITHUB_GUIDE.md) | GitHub 원클릭 업로드(`push_to_github.bat`), 동적 버전 연동, GitHub Actions CI/CD 자동 릴리즈 |
-| **사용자 가이드 (User Manual)** | [`user_guide.md`](./user_guide.md) | 일반·관리자 사용자를 위한 기능 안내 (타이머, 스케줄러, 위젯, 동일 PC 연동/SAS 페어링, 원격 동기화, PWA) |
+| **사용자 가이드 (User Manual)** | [`user_guide.md`](./user_guide.md) | 일반·관리자 사용자를 위한 기능 안내 (타이머, 스케줄러, 시스템 트레이, 위젯, 동일 PC 연동/SAS 페어링, 원격 동기화, PWA) |
 | **설치 및 패키징 가이드 (Installation)** | [`installation_guide.md`](./installation_guide.md) | CMake + Inno Setup 6 이중 인스톨러 컴파일, WebView2 SDK 번들링, 방화벽·무인 설치/제거 안내 |
 | **개발자 가이드 (Development)** | [`development.md`](./development.md) | C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어, JSON-RPC·`/ws/fleet` 브리지 및 Vite 개발 환경 |
 | **순수 창작 DLL 명세서 (DLL Specification)** | [`dll_specification.md`](./dll_specification.md) | 12대 순수 창작 DLL C ABI 인터페이스, `PowerExecNative` 및 C++20/Python 바인딩 명세 |
