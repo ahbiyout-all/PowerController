@@ -76,7 +76,7 @@ PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 
 * **4자리 SAS 검증 코드 및 사용자 승인 게이트**: 스케줄러와 클라이언트 양측은 송수신 공개키 및 HWID를 해시해 동일한 4자리 SAS 코드를 생성하며, 일반 사용자가 `PowerController` 설정 화면에서 직접 승인(`approve_pairing`)할 때만 `derivePairingWrapKey`로 암호화된 `site_secret`이 교환됩니다.
 * **`isAllowedPairingOp` 엄격 사전 페어링 스코프 격리**: 페어링 전 평문 JSON은 오직 `"pairing_op"`(`lan_discover`, `pair_request`, `pair_confirm`, `pair_status`) 4종만 허용되며, `cipher_payload`나 임의 제어 키(`cmd`)가 포함된 비봉인 패킷은 `ReplayGuard` 이전 단계에서 즉시 거부되어 우회 경로가 존재하지 않습니다.
 * **연결 해제 시 시크릿 자동 회전 (`disconnect_pairing`)**: 사용자가 클라이언트 설정에서 연결을 해제하면 즉시 로컬 `site_secret`을 새로운 OS CSPRNG 값으로 회전(`rotateSiteSecret`)시켜 기존 관리자의 원격 세션·명령 권한을 즉각 무효화합니다.
-* **동일 PC 공유 앵커 경계 및 `/ws/fleet` CSWSH 방어**: 동일 Windows 호스트 자동 연동은 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat` 로컬 사용자 영역에만 국한되며, Express의 RFC 6455 `/ws/fleet` 업그레이드 핸들러는 `Origin`·`Host` 헤더를 사설 LAN/로컬호스트 화이트리스트로 검증해 브라우저 기반 Cross-Site WebSocket Hijacking(CSWSH)을 차단합니다.
+* **동일 PC 공유 앵커 경계 및 `/ws/fleet` CSWSH 방어**: 동일 Windows 호스트 자동 연동은 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat` 로컬 사용자 영역에만 국한되며, Express의 RFC 6455 `/ws/fleet` 업그레이드 핸들러는 `Origin`·`Host` 헤더를 사설 LAN/로컬호스트 화이트리스트로 검증해 브라우저 기반 Cross-Site WebSocket Hijacking(CSWSH)을 차단합니다.
 
 ---
 

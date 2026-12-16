@@ -565,12 +565,16 @@ int main(int argc, char** argv) {
         ~BgWorkerGuard() { cnt.fetch_sub(1); }
     };
 
-    std::atomic<bool> flush_busy{false};
+    std::mutex flush_mtx;
     auto flushPendingQueueForHost = [&](const std::string& target_ip, const std::string& target_hwid) {
-        if (shutting_down.load() || flush_busy.exchange(true)) {
+        if (shutting_down.load()) {
             return;
         }
         BgWorkerGuard worker_guard(active_bg_workers);
+        std::lock_guard<std::mutex> flk(flush_mtx);
+        if (shutting_down.load()) {
+            return;
+        }
         std::vector<PendingCommandEntry> candidates;
         int64_t now = CryptoV3::currentUtcSeconds();
         bool changed = false;
@@ -592,7 +596,21 @@ int main(int argc, char** argv) {
             if (changed) savePendingQueue(fleet);
         }
 
-        for (const auto& item : candidates) {
+        for (size_t idx = 0; idx < candidates.size(); ++idx) {
+            const auto& item = candidates[idx];
+            if (shutting_down.load()) {
+                std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
+                for (size_t rem_i = idx; rem_i < candidates.size(); ++rem_i) {
+                    for (auto& q : fleet.queue) {
+                        if (q.queue_id == candidates[rem_i].queue_id && q.status == "sending") {
+                            q.status = "queued";
+                            break;
+                        }
+                    }
+                }
+                savePendingQueue(fleet);
+                break;
+            }
             const std::string dest_ip = !target_ip.empty() ? target_ip : item.target_ip;
             bool delivered = false;
             std::string err_msg;
@@ -662,7 +680,6 @@ int main(int argc, char** argv) {
             pushWebEvent(buildQueueEventJson());
             pushWebEvent("{\"event\":\"fleet_update\"}");
         }
-        flush_busy.store(false);
     };
 
     // Scheduler pairing confirmation handler on dedicated TCP 9990
@@ -1788,6 +1805,9 @@ int main(int argc, char** argv) {
                     }
                     if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
                         Win32WebView2Host::setAutoStartEnabled("PowerNetworkScheduler", *v, fleet.prefs.boot_to_tray);
+                    } else if (jsonExtractBool(rpc_json, "boot_to_tray").has_value() &&
+                               Win32WebView2Host::getAutoStartEnabled("PowerNetworkScheduler")) {
+                        Win32WebView2Host::setAutoStartEnabled("PowerNetworkScheduler", true, fleet.prefs.boot_to_tray);
                     }
                     saveSchedulerPrefs(fleet);
                 }

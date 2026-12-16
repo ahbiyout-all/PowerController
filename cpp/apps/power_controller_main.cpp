@@ -1331,6 +1331,9 @@ int main(int argc, char** argv) {
                     }
                     if (auto v = jsonExtractBool(rpc_json, "auto_start")) {
                         Win32WebView2Host::setAutoStartEnabled("PowerController", *v, state.prefs.boot_to_tray);
+                    } else if (jsonExtractBool(rpc_json, "boot_to_tray").has_value() &&
+                               Win32WebView2Host::getAutoStartEnabled("PowerController")) {
+                        Win32WebView2Host::setAutoStartEnabled("PowerController", true, state.prefs.boot_to_tray);
                     }
                     savePrefsToFile(state);
                 }

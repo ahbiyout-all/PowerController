@@ -285,7 +285,13 @@ bool NetV3Transport::isLocalTargetMatch(const std::string& target_ip) const {
     ULONG bufLen = 15000;
     std::vector<uint8_t> adaptBuf(bufLen);
     auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
-    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen) == NO_ERROR) {
+    DWORD gaRc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    if (gaRc == ERROR_BUFFER_OVERFLOW && bufLen > 0 && bufLen <= 1048576) {
+        adaptBuf.resize(bufLen);
+        addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
+        gaRc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs, &bufLen);
+    }
+    if (gaRc == NO_ERROR) {
         for (auto* p = addrs; p != nullptr; p = p->Next) {
             for (auto* ua = p->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
                 if (ua->Address.lpSockaddr && ua->Address.lpSockaddr->sa_family == AF_INET) {

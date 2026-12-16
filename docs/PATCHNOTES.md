@@ -5,7 +5,15 @@
 
 ---
 
-## [v3.0.0] - 2026-12-13 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
+## [v3.0.0] - 2026-12-16 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
+
+### 🛡️ 0-2. 12차 전수 자아성찰(Deep Audit) · 동시 큐 플러시 · 다중 어댑터 재할당 · 패키징/문서 정합화 (2026-12-16)
+- **다중 어댑터 UDP `9985` 버퍼 재할당 & 동시 큐 플러시 경합 해소 (`net_v3_transport.cpp`, `network_scheduler_main.cpp`)**:
+  - `NetV3Transport::isLocalTargetMatch()`에 `GetAdaptersAddresses` `ERROR_BUFFER_OVERFLOW` 재시도를 추가하여 가상 네트워크 어댑터 다수 PC에서도 실 LAN UDP `9985` 수신 정합성 확보.
+  - `flushPendingQueueForHost()`를 전역 드롭 플래그(`flush_busy`)에서 `std::mutex flush_mtx` 직렬화 및 종료 시 상태 복원 방식으로 전환해 동시 접속 PC의 대기 명령 누락 방지.
+- **시작 트레이 레지스트리 동기화 · DLL 임시 산출물 격리 & 문서 경로 통일 (`power_controller_main.cpp`, `network_scheduler_main.cpp`, `scripts/build_packages.py`, `docs/*`)**:
+  - `save_agent_prefs`에서 `boot_to_tray` 변경 시 기존 Windows `Run` 레지스트리 `--tray` 인자를 즉시 재동기화하고, MSVC 12종 DLL 빌드 중간 파일(`/Fo:`, `/IMPLIB:`)을 임시 폴더에 격리·정리 및 `vswhere` `vcvars64.bat` 폴백 추가.
+  - 전체 기술 문서 내 동일 PC 공유 경로를 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`로 일괄 통일.
 
 ### 🛡️ 0-1. 11차 전수 자아성찰(Deep Audit) · 트레이 확인창/OS 로케일·POSIX 경로 격리 & SSOT 정합화 (2026-12-13)
 - **Win32 트레이 숨김 상태 즉시 종료/재시작 확인창 최상위 포커스 & 창 클래스 역할 분리 (`cpp/src/win32_webview2_host.cpp`)**:
@@ -76,7 +84,7 @@
 - **`PowerNetworkScheduler` 실측 보안·비콘·프로필 직렬 전송**: 평문 시크릿 반환 차단 및 SHA-256 지문(`get_site_secret_status`)·실시간 `127.0.0.1:9988` HMAC 검증 적용, UDP 9986 비콘 상태(`beacon_active`) 실측 보고 및 교시 프로필 `rules` 배열 TCP 9988 직렬 배포 구현.
 
 ### 🔗 7. 동일 PC 자동 연동 · LAN 자동 탐지(P-256 ECDH + SAS) · TCP `9989` 상시 세션 & 실시간 원격 동기화 (2026-12-09)
-- **동일 PC 자동 연동 & 원격 P-256 ECDH + 4자리 SAS 승인 페어링**: 동일 Windows 호스트에서는 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 통해 자동 연동되며, 원격 PC는 관제 타워의 **[LAN 자동 탐지]** 후 클라이언트 **[환경 설정]** 탭에서 4자리 SAS 확인 코드 승인만으로 안전하게 키를 교환(`disconnect_pairing` 시 시크릿 즉시 회전)합니다.
+- **동일 PC 자동 연동 & 원격 P-256 ECDH + 4자리 SAS 승인 페어링**: 동일 Windows 호스트에서는 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`를 통해 자동 연동되며, 원격 PC는 관제 타워의 **[LAN 자동 탐지]** 후 클라이언트 **[환경 설정]** 탭에서 4자리 SAS 확인 코드 승인만으로 안전하게 키를 교환(`disconnect_pairing` 시 시크릿 즉시 회전)합니다.
 - **상시 양방향 TCP `9989` 세션 & `/ws/fleet` 실시간 이벤트 허브**: C++20 `startSessionServer`/`startSessionClient`(TCP `9989`), `subscribeCppHostEvents`, Express RFC 6455 `/ws/fleet` WebSocket(CSWSH 가드 포함)을 통합해 실시간 상태·타이머·규칙·대기 큐 변경을 즉시 반영합니다.
 - **오프라인 대기 명령 큐, 원격 규칙 조회·동기화 & 실시간 타이머 제어**: 오프라인 PC로 보낸 제어/규칙/타이머 명령은 TTL 큐에 보존되었다가 부팅·재접속 시 자동 전달되며, 관제 타워에서 클라이언트 PC의 스케줄 규칙 조회·편집 동기화 및 실행 중인 타이머의 원격 일시정지/재개/취소를 실시간 수행할 수 있습니다.
 

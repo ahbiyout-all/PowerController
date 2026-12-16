@@ -52,7 +52,7 @@
 PowerController v3.0.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
 
 1. **사용자 데이터 & WebView2 캐시 격리 (`writableDataPath`)**:
-   * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장하며, 동일 PC 자동 연동 시 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 공유합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
+   * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장하며, 동일 PC 자동 연동 시 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`를 공유합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
 2. **시작 프로그램 CWD 독립 탐색 (`executableDirectory`)**:
    * Windows 시작 프로그램이나 바로가기로 실행되어 작업 디렉터리(CWD)가 `C:\Windows\System32` 등으로 바뀌어도 `GetModuleFileNameW` 기반 실행 파일 폴더에서 `dist\index.html` 및 12대 순수 창작 DLL을 정확히 로드합니다.
 3. **WebView2 미설치 환경 자동 폴백 (`WM_WEBVIEW2_FALLBACK`)**:

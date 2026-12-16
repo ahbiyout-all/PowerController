@@ -26,7 +26,7 @@
 [PowerNetworkScheduler.exe (Admin PC)]              [PowerController.exe (Target PC)]
        |                                                    |
        | ==== Auto-Link / Pairing Phase ==================  |
-       |   (Same PC) %LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat 자동 공유
+       |   (Same PC) %LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat 자동 공유
        |   (Remote)  UDP 9986 / TCP 9988 pairing_op=lan_discover ---> 에이전트 응답 (lan_discover_ack)
        |   ---- pairing_op=pair_request (P-256 pubkey, SAS) ---------> 사용자 설정창 승인/거절
        |   <--- pairing_op=pair_confirm (TCP 9990) ------------------- ECDH 래핑키로 site_secret 복호화
@@ -88,7 +88,7 @@
 
 ### 2.6 Channel F — 동일 PC 자동 연동 · LAN 자동 탐지 & P-256 ECDH SAS 페어링
 * **동일 PC 자동 연동(`resolveSamePcSiteSecret`)**:
-  * 두 앱이 같은 Windows PC에서 실행될 때 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat` 앵커를 통해 CSPRNG `site_secret` 및 스케줄러 루프백 엔드포인트를 자동 공유하여 별도 키 입력 없이 즉시 연결(`same_pc_linked: true`)됩니다.
+  * 두 앱이 같은 Windows PC에서 실행될 때 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat` 앵커를 통해 CSPRNG `site_secret` 및 스케줄러 루프백 엔드포인트를 자동 공유하여 별도 키 입력 없이 즉시 연결(`same_pc_linked: true`)됩니다.
 * **원격 LAN 자동 탐지 및 P-256 ECDH + 4자리 SAS 페어링 (`pairing_op`)**:
   * `NetV3Transport`는 페어링 미완료 상태의 평문 요청 중 **오직 화이트리스트 `pairing_op`**(`lan_discover`, `pair_request`, `pair_confirm`, `pair_status`)만 허용하며, `cipher_payload`나 일반 제어 필드(`cmd`)가 포함된 비봉인 패킷은 즉시 차단합니다.
   * **절차**:

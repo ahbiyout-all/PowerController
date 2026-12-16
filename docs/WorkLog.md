@@ -29,6 +29,19 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-16] - 12차 전수 자아성찰(Deep Audit) · 동시 큐 플러시 경합 · 다중 어댑터 버퍼 재할당 · 시작 레지스트리/패키징·문서 정합화
+
+1. **다중 NIC UDP `9985` 버퍼 재할당 & 동시 오프라인 대기 큐 플러시 직렬화 (`cpp/src/net_v3_transport.cpp`, `cpp/apps/network_scheduler_main.cpp`)**:
+   - `NetV3Transport::isLocalTargetMatch()`에서 `GetAdaptersAddresses(AF_INET, ...)` 호출 시 `ERROR_BUFFER_OVERFLOW` 반환에 대한 재할당 재시도를 추가하여 Docker/WSL/VPN 가상 어댑터 다수 환경에서 실 LAN UDP `9985` 우회 패킷이 누락되던 결함을 해소.
+   - `flushPendingQueueForHost()`의 전역 드롭 플래그(`flush_busy.exchange(true)`)를 전용 `std::mutex flush_mtx` 직렬화 및 `shutting_down` 중단 시 `queued` 상태 복구 로직으로 교체하여, 복수 PC가 동시에 세션 인증·비콘 송출 시 두 번째 PC의 대기 명령 플러시가 건너뛰어지던 경합을 제거.
+2. **트레이 시작 옵션(`boot_to_tray`) 변경 시 Windows 자동 실행 `--tray` 인자 동기화 (`power_controller_main.cpp`, `network_scheduler_main.cpp`)**:
+   - `save_agent_prefs` 호출 시 `auto_start` 키가 생략되더라도 현재 자동 시작이 활성화된 상태라면 `boot_to_tray` 변경을 `HKCU\...\Run` 레지스트리에 즉시 반영.
+3. **네이티브 DLL 빌드 산출물 격리 · `vswhere` 폴백 & 기술 문서 `PowerControllerSuite` 통일 (`scripts/build_packages.py`, `docs/*`, `walkthrough.md`)**:
+   - MSVC 네이티브 12종 DLL 컴파일 시 루트 디렉터리에 `.obj`/`.lib`/`.exp` 파일이 잔류하지 않도록 임시 빌드 디렉터리(`/Fo:`, `/IMPLIB:`)로 격리 후 정리하고, 컴파일 종료 코드 검사 및 `vswhere.exe` 기반 `vcvars64.bat` 자동 탐색 폴백을 보강.
+   - 기술 문서 7종 내 오기된 동일 PC 공유 앵커 경로(`PowerControllerShared` ➔ `PowerControllerSuite`)를 일괄 교정하고 `ROADMAP.md` (`TSK-QA-010`) 및 패치 노트를 현행화.
+
+---
+
 ### 📅 [2026-12-13] - 11차 전수 자아성찰(Deep Audit) · 트레이 확인창 포커스/OS 로케일 · POSIX 데이터 격리 · 테스트/SSOT/.gitignore 정합화
 
 1. **Win32 트레이 숨김 상태 확인창 최상위 표시 & 창 클래스 분리 (`cpp/src/win32_webview2_host.cpp`)**:
@@ -107,7 +120,7 @@
 
 1. **동일 PC 자동 연동 & LAN 자동 탐지 + P-256 ECDH/4자리 SAS 승인 페어링 (`crypto_v3`, `net_v3_transport`, `win32_webview2_host`, `server.ts`)**:
    - 순수 C++20 NIST P-256 ECDH(`generateEcdhP256KeyPair`, `computeEcdhP256SharedSecretHex`), 4자리 SAS 코드 파생(`computePairingSasCode`), 페어링 래핑 키(`derivePairingWrapKey`) 및 `isAllowedPairingOp` 스코프 가드 구축(`cpp_v3_test` 단위·루프백 테스트 통과).
-   - 동일 Windows PC 실행 시 `%LOCALAPPDATA%\PowerControllerShared\shared_local_secret.dat`를 통해 `PowerController` ↔ `PowerNetworkScheduler` 간 별도 키 복사 없이 자동 연동.
+   - 동일 Windows PC 실행 시 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`를 통해 `PowerController` ↔ `PowerNetworkScheduler` 간 별도 키 복사 없이 자동 연동.
    - 원격 LAN PC는 **[LAN 자동 탐지]**(`lan_discover`) 후 `PowerController` **[환경 설정]** 탭에 나타나는 연결 승인 카드에서 4자리 SAS 확인·승인 시 암호화된 `site_secret`이 자동 교환되며, 해제 시 시크릿 회전으로 즉시 접근 차단.
 2. **상시 양방향 TCP `9989` 세션 & 실시간 `/ws/fleet` WebSocket·WebView2 푸시 허브 (`net_v3_transport`, `server.ts`, `cppWebViewBridge.ts`)**:
    - C++20 `startSessionServer` / `startSessionClient`(TCP `9989`)와 Express RFC 6455 `/ws/fleet` WebSocket(CSWSH `Origin`/`Host` 검증 포함) 및 `subscribeCppHostEvents` 실시간 이벤트 버스 통합.

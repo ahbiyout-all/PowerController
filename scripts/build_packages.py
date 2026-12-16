@@ -269,23 +269,78 @@ def compile_native_dlls():
     c_comp = shutil.which("gcc") or shutil.which("clang")
     cpp_comp = shutil.which("g++") or shutil.which("clang++")
     msvc_cl = shutil.which("cl")
+    vcvars64_bat = None
+    if not msvc_cl and not (c_comp and cpp_comp):
+        vswhere_exe = os.path.join(
+            os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            "Microsoft Visual Studio", "Installer", "vswhere.exe"
+        )
+        if os.path.exists(vswhere_exe):
+            try:
+                vs_path = subprocess.check_output(
+                    [vswhere_exe, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                    text=True, encoding="utf-8", errors="ignore"
+                ).strip()
+                if vs_path:
+                    cand = os.path.join(vs_path, "VC", "Auxiliary", "Build", "vcvars64.bat")
+                    if os.path.exists(cand):
+                        vcvars64_bat = cand
+            except Exception:
+                vcvars64_bat = None
+
+    native_obj_dir = os.path.join(ROOT_DIR, "build_output", "native_obj")
+    os.makedirs(native_obj_dir, exist_ok=True)
+    failed_dlls = []
 
     for rel_src, dll_name, is_cpp, gnu_libs, msvc_libs in native_specs:
         src_path = os.path.join(ROOT_DIR, rel_src)
         out_root = os.path.join(ROOT_DIR, dll_name)
         if not os.path.exists(src_path):
             continue
+        stem = os.path.splitext(dll_name)[0]
+        obj_path = os.path.join(native_obj_dir, f"{stem}.obj")
+        imp_path = os.path.join(native_obj_dir, f"{stem}.lib")
         comp = cpp_comp if is_cpp else c_comp
+        rc = 0
         if msvc_cl:
-            flags = ["/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/O2", "/MT", "/LD"]
-            subprocess.run([msvc_cl, *flags, src_path, f"/Fe:{out_root}", *msvc_libs], cwd=ROOT_DIR, check=False)
+            flags = ["/nologo", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/O2", "/MT", "/LD"]
+            res = subprocess.run(
+                [msvc_cl, *flags, src_path, f"/Fo:{obj_path}", f"/Fe:{out_root}", *msvc_libs, "/link", f"/IMPLIB:{imp_path}"],
+                cwd=ROOT_DIR, check=False
+            )
+            rc = res.returncode
         elif comp:
-            subprocess.run([comp, "-O2", "-shared", "-static", "-static-libgcc", "-static-libstdc++", "-o", out_root, src_path, *gnu_libs], cwd=ROOT_DIR, check=False)
-        if os.path.exists(out_root):
-            shutil.copy2(out_root, os.path.join(dist_dir, dll_name))
-            shutil.copy2(out_root, os.path.join(pc_stage, dll_name))
-            shutil.copy2(out_root, os.path.join(sched_stage, dll_name))
-            print(f"[✓] Compiled Pure Custom Native DLL: {dll_name}")
+            res = subprocess.run(
+                [comp, "-O2", "-shared", "-static", "-static-libgcc", "-static-libstdc++", "-o", out_root, src_path, *gnu_libs],
+                cwd=ROOT_DIR, check=False
+            )
+            rc = res.returncode
+        elif vcvars64_bat:
+            flags = ["/nologo", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/O2", "/MT", "/LD"]
+            cmd_line = subprocess.list2cmdline(
+                ["cl", *flags, src_path, f"/Fo:{obj_path}", f"/Fe:{out_root}", *msvc_libs, "/link", f"/IMPLIB:{imp_path}"]
+            )
+            res = subprocess.run(
+                ["cmd", "/d", "/c", f'call "{vcvars64_bat}" >nul 2>&1 && {cmd_line}'],
+                cwd=ROOT_DIR, check=False
+            )
+            rc = res.returncode
+        else:
+            continue
+
+        if rc != 0 or not os.path.exists(out_root):
+            failed_dlls.append(dll_name)
+            print(f"[!] Failed compiling Pure Custom Native DLL: {dll_name} (exit={rc})")
+            continue
+
+        shutil.copy2(out_root, os.path.join(dist_dir, dll_name))
+        shutil.copy2(out_root, os.path.join(pc_stage, dll_name))
+        shutil.copy2(out_root, os.path.join(sched_stage, dll_name))
+        print(f"[✓] Compiled Pure Custom Native DLL: {dll_name}")
+
+    shutil.rmtree(native_obj_dir, ignore_errors=True)
+    if failed_dlls:
+        print(f"[!] Native DLL build completed with failures: {', '.join(failed_dlls)}")
 
     for helper in ["Register_Firewall_Rules.bat", "PowerController.ico", "PowerController.png"]:
         hp = os.path.join(ROOT_DIR, helper)
