@@ -71,6 +71,7 @@ import {
   saveLanguagePreference,
   clearLanguagePreference
 } from '../utils/i18n';
+import { isFinalTenSecondsActive } from '../utils/timerHelpers';
 
 export type DesktopWindowType = 'main' | 'network' | 'injector' | 'devices';
 
@@ -121,6 +122,8 @@ interface DesktopAppViewProps {
   licenseInfo?: LicenseInfo;
   deviceHwid?: string;
   onOpenCommercialLicense?: () => void;
+  requestedTab?: { tab: 'control' | 'scheduler' | 'history' | 'settings'; nonce: number } | null;
+  onTimerActiveChange?: (active: boolean) => void;
 }
 
 interface ScheduleRuleItem {
@@ -175,6 +178,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   licenseInfo,
   deviceHwid,
   onOpenCommercialLicense,
+  requestedTab = null,
+  onTimerActiveChange,
 }) => {
   const [currentLang, setCurrentLang] = useState<AppLang>(() => propLang || getInitialLanguage().lang);
   const [internalLangSource, setInternalLangSource] = useState<'auto' | 'manual'>(() => propLangSource || getInitialLanguage().source);
@@ -320,6 +325,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   // Main PowerController.exe states
   const [activeTab, setActiveTab] = useState<'control' | 'scheduler' | 'history' | 'settings'>('control');
+  useEffect(() => {
+    if (requestedTab && (lockedRole !== 'scheduler' || activeApp === 'main')) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab?.nonce]);
   const [showAdminSecurityDrawer, setShowAdminSecurityDrawer] = useState(false);
   const [powerMode, setPowerMode] = useState<'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm'>('shutdown');
   const [runType, setRunType] = useState<'timer' | 'schedule'>('timer');
@@ -334,6 +344,9 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [isTimerPaused, setIsTimerPaused] = useState(false);
   const [pairingState, setPairingState] = useState<PairingState | null>(null);
+  useEffect(() => {
+    onTimerActiveChange?.(isTimerRunning && !isTimerPaused);
+  }, [isTimerRunning, isTimerPaused, onTimerActiveChange]);
 
   // 2-column checkboxes (hydrated from C++ agent_prefs + Windows Run registry)
   const [isPinned, setIsPinned] = useState(false);
@@ -544,7 +557,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     return () => clearInterval(interval);
   }, [currentHourlyChime, currentSoundTheme, isEn]);
 
-  // System Idle Auto-Lock in Desktop App View
+  // System Idle Auto-Lock in Desktop App View (native GetLastInputInfo / LowLevelInputIdleNative.dll + DOM fallback)
   useEffect(() => {
     const handleUserActivity = () => {
       lastUserActivityRef.current = Date.now();
@@ -556,22 +569,48 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     window.addEventListener('touchstart', handleUserActivity);
     window.addEventListener('scroll', handleUserActivity);
 
+    let idlePollInFlight = false;
+    const triggerIdleAutoLock = () => {
+      setIsDesktopLocked(true);
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('lock_workstation');
+      }
+      soundEngine.play(currentSoundTheme, 'warningTick');
+      showInAppToast(
+        L(
+          `유휴 상태 감지(${idleLockMinutes}분): 데스크톱 세션을 안전하게 잠갔습니다.`,
+          `Idle timeout (${idleLockMinutes}m): Desktop session locked safely.`
+        )
+      );
+    };
+
     const idleInterval = setInterval(() => {
       if (!idleLockEnabled || !isTimerRunning || isDesktopLocked) return;
-      const elapsed = Date.now() - lastUserActivityRef.current;
       const threshold = idleLockMinutes * 60 * 1000;
+      if (isCppWebView2Runtime()) {
+        if (idlePollInFlight) return;
+        idlePollInFlight = true;
+        invokeCppHostRpc<{ id: string; ok: boolean; idle_ms?: number }>('get_system_idle_ms', {}, 800)
+          .then(resp => {
+            const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
+            const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
+            if (elapsed >= threshold) {
+              triggerIdleAutoLock();
+            }
+          })
+          .catch(() => {
+            if (Date.now() - lastUserActivityRef.current >= threshold) {
+              triggerIdleAutoLock();
+            }
+          })
+          .finally(() => {
+            idlePollInFlight = false;
+          });
+        return;
+      }
+      const elapsed = Date.now() - lastUserActivityRef.current;
       if (elapsed >= threshold) {
-        setIsDesktopLocked(true);
-        if (isCppWebView2Runtime()) {
-          postCppHostRpc('lock_workstation');
-        }
-        soundEngine.play(currentSoundTheme, 'warningTick');
-        showInAppToast(
-          L(
-            `유휴 상태 감지(${idleLockMinutes}분): 데스크톱 세션을 안전하게 잠갔습니다.`,
-            `Idle timeout (${idleLockMinutes}m): Desktop session locked safely.`
-          )
-        );
+        triggerIdleAutoLock();
       }
     }, 1000);
 
@@ -759,6 +798,44 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
 
   // Logs
   const [logs, setLogs] = useState<string[]>(() => buildDefaultLogs(currentLang));
+
+  // Smart Eco Mode (<20% battery): displays Eco indicator, dims UI, and lowers monitor DDC brightness in native mode
+  const effectiveEcoActive =
+    powerSavingToggle &&
+    (isPowerSavingActive || Boolean(battery && !battery.charging && battery.level <= 20));
+  const prevEcoActiveRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (effectiveEcoActive === prevEcoActiveRef.current) return;
+    prevEcoActiveRef.current = effectiveEcoActive;
+    const isEnNow = currentLangRef.current === 'en';
+    const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
+    if (effectiveEcoActive) {
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('set_display_brightness', { percent: 45 });
+      }
+      setLogs(prev => [
+        isEnNow
+          ? `[${ts}] [Smart Eco Mode] Battery <= 20% detected: Eco dim activated.`
+          : `[${ts}] [스마트 절전] 배터리 20% 이하 감지: 화면 절전 및 백라이트 절감 모드가 가동되었습니다.`,
+        ...prev.slice(0, 49),
+      ]);
+      showInAppToast(
+        isEnNow
+          ? 'Smart Eco Mode active (Battery <= 20%).'
+          : '배터리 20% 이하 감지: 스마트 절전 모드가 활성화되었습니다.'
+      );
+    } else {
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('set_display_brightness', { percent: 80 });
+      }
+      setLogs(prev => [
+        isEnNow
+          ? `[${ts}] [Smart Eco Mode] Power restored or battery > 20%: normal brightness resumed.`
+          : `[${ts}] [스마트 절전] 전원 연결 또는 배터리 회복으로 일반 모드로 복귀했습니다.`,
+        ...prev.slice(0, 49),
+      ]);
+    }
+  }, [effectiveEcoActive]);
 
   // Network Scheduler Fleet states (hydrated from real C++/Express backend)
   const [internalLabDevices, setInternalLabDevices] = useState<LabDevice[]>([]);
@@ -1061,6 +1138,39 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             : `[${ts}] [스케줄 동기화] 관제 타워에서 예약 규칙 ${mapped.length}건이 동기화되었습니다.`,
           ...prev.slice(0, 49),
         ]);
+      } else if (ev === 'remote_command') {
+        const action = String(payload.action || 'alarm');
+        const cmdType = String(payload.cmd_type || 'command');
+        const ruleName = String(payload.rule_name || '');
+        const peerIp = String(payload.peer_ip || '');
+        const isAlarm = cmdType === 'rule_alert' || action === 'alarm';
+        soundEngine.play(currentSoundThemeRef.current, isAlarm ? 'timerAlarm' : 'actionSuccess');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
+        const desc = ruleName ? `${ruleName} (${action})` : action;
+        setLogs(prev => [
+          isEnNow
+            ? `[${ts}] [Remote Command] Executed "${desc}" from ${peerIp || 'Control Tower'}.`
+            : `[${ts}] [원격 제어 수신] ${peerIp || '관제 타워'}에서 "${desc}" 명령을 수신·실행했습니다.`,
+          ...prev.slice(0, 49),
+        ]);
+        showInAppToast(
+          isEnNow ? `[Remote] Executed ${desc}` : `[원격 수신] "${desc}" 실행됨`
+        );
+      } else if (ev === 'rule_triggered') {
+        const ruleName = String(payload.rule_name || 'Scheduled Rule');
+        const ruleCmd = String(payload.cmd || 'alarm');
+        const ruleTime = String(payload.time || '');
+        soundEngine.play(currentSoundThemeRef.current, ruleCmd === 'alarm' ? 'timerAlarm' : 'actionSuccess');
+        const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
+        setLogs(prev => [
+          isEnNow
+            ? `[${ts}] [Auto Schedule] "${ruleName}" (${ruleCmd}${ruleTime ? ` @ ${ruleTime}` : ''}) triggered.`
+            : `[${ts}] [예약 자동 실행] "${ruleName}" (${ruleCmd}${ruleTime ? ` @ ${ruleTime}` : ''}) 규칙이 실행되었습니다.`,
+          ...prev.slice(0, 49),
+        ]);
+        showInAppToast(
+          isEnNow ? `[Schedule] ${ruleName} (${ruleCmd})` : `[예약 실행] ${ruleName} (${ruleCmd})`
+        );
       }
     });
 
@@ -1779,6 +1889,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               <span className={secondaryText}>
                 {battery.charging ? L('충전', 'AC') : L('배터리', 'Bat')}
               </span>
+              {effectiveEcoActive && (
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-sans font-bold">
+                  {L('절전', 'ECO')}
+                </span>
+              )}
             </div>
           )}
 
@@ -1811,7 +1926,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             </button>
           </div>
 
-          {/* Sound Volume Shortcut (only in non-main apps where Settings tab isn't directly visible) */}
+          {/* Sound Volume & Explicit Settings Button (visible in non-main apps like PowerNetworkScheduler) */}
           {activeApp !== 'main' && (
             <button
               type="button"
@@ -1819,17 +1934,14 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 playSoundEffect('buttonClick');
                 setShowSettingsModal(true);
               }}
-              className={`flex items-center gap-1.5 px-2 py-1 border rounded text-[11px] transition-colors cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
-              title={L('알림음 및 환경설정 열기', 'Open Sound & App Settings')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 border rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
+              title={L('환경설정, 테마 및 알림음 설정 열기', 'Open Settings, Theme & Alert Audio')}
             >
-              {currentSoundVolume === 0 ? (
-                <VolumeX className="w-3.5 h-3.5 text-rose-500" />
-              ) : currentSoundVolume < 50 ? (
-                <Volume1 className="w-3.5 h-3.5 text-amber-500" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
-              )}
-              <span className="font-mono font-bold tabular-nums">{currentSoundVolume}%</span>
+              <Settings className="w-3.5 h-3.5 text-blue-500" />
+              <span>{L('설정', 'Settings')}</span>
+              <span className={`font-mono font-bold tabular-nums text-[10.5px] ${secondaryText}`}>
+                {currentSoundVolume}%
+              </span>
             </button>
           )}
 
@@ -1934,7 +2046,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
       </header>
 
       {/* Main Desktop Workspace Area */}
-      <main className={`flex-1 ${activeApp === 'main' ? 'p-3 sm:p-4' : 'p-3 sm:p-5'} flex flex-col items-center justify-start overflow-y-auto ${desktopBg}`}>
+      <main className={`flex-1 ${activeApp === 'main' ? 'p-3 sm:p-4' : 'p-3 sm:p-5'} flex flex-col items-center justify-start overflow-y-auto transition-opacity duration-300 ${desktopBg} ${effectiveEcoActive ? 'opacity-90' : 'opacity-100'}`}>
         {/* ========================================================================= */}
         {/* WINDOW 1: PowerController.exe (Clean End-User Desktop Utility Window)     */}
         {/* ========================================================================= */}
@@ -2028,28 +2140,45 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                       </div>
 
                       {/* Digital Counter Display */}
-                      <div className={`border rounded-md py-6 px-3 text-center flex-1 flex flex-col items-center justify-center ${cardBg}`}>
-                        <div className={`text-[11px] font-semibold mb-2 tabular-nums ${secondaryText}`}>
-                          {isTimerRunning
-                            ? isTimerPaused
-                              ? L('일시 정지 상태', 'Timer Paused')
-                              : L('카운트다운 실행 중', 'Countdown Running')
-                            : runType === 'schedule'
-                            ? L(
-                                `목표 시각: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`,
-                                `Target: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`
-                              )
-                            : L('대기 상태 (실행 준비)', 'Standby (Ready)')}
-                        </div>
-                        <div className={`text-4xl sm:text-[44px] leading-none font-mono font-bold tracking-wider tabular-nums ${
-                          isTimerRunning
-                            ? isTimerPaused
-                              ? isLight ? 'text-amber-700' : 'text-amber-400'
-                              : isLight ? 'text-emerald-700' : 'text-emerald-400'
-                            : isLight ? 'text-blue-700' : 'text-blue-400'
-                        }`}>
-                          {formatDigitalTime(remainingSeconds)}
-                        </div>
+                      {(() => {
+                        const isFinalTenSeconds = isFinalTenSecondsActive(isTimerRunning, remainingSeconds, isTimerPaused);
+                        return (
+                          <div className={`border rounded-md py-6 px-3 text-center flex-1 flex flex-col items-center justify-center transition-all duration-300 ${cardBg} ${
+                            isFinalTenSeconds
+                              ? isLight
+                                ? 'border-rose-500/80 ring-2 ring-rose-500/20 bg-rose-50/40'
+                                : 'border-rose-500/80 ring-2 ring-rose-500/25 shadow-lg shadow-rose-500/10'
+                              : ''
+                          }`}>
+                            <div className={`text-[11px] font-semibold mb-2 tabular-nums ${
+                              isFinalTenSeconds
+                                ? isLight ? 'text-rose-600 animate-pulse' : 'text-rose-400 animate-pulse'
+                                : secondaryText
+                            }`}>
+                              {isTimerRunning
+                                ? isTimerPaused
+                                  ? L('일시 정지 상태', 'Timer Paused')
+                                  : isFinalTenSeconds
+                                  ? L('잠시 후 동작 실행', 'Executing Imminently')
+                                  : L('카운트다운 실행 중', 'Countdown Running')
+                                : runType === 'schedule'
+                                ? L(
+                                    `목표 시각: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`,
+                                    `Target: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`
+                                  )
+                                : L('대기 상태 (실행 준비)', 'Standby (Ready)')}
+                            </div>
+                            <div className={`text-4xl sm:text-[44px] leading-none font-mono font-bold tracking-wider tabular-nums transition-colors duration-200 ${
+                              isTimerRunning
+                                ? isTimerPaused
+                                  ? isLight ? 'text-amber-700' : 'text-amber-400'
+                                  : isFinalTenSeconds
+                                  ? `${isLight ? 'text-rose-600' : 'text-rose-400'} animate-countdown-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.45)]`
+                                  : isLight ? 'text-emerald-700' : 'text-emerald-400'
+                                : isLight ? 'text-blue-700' : 'text-blue-400'
+                            }`}>
+                              {formatDigitalTime(remainingSeconds)}
+                            </div>
                         <div className={`text-[11px] mt-2.5 font-semibold ${secondaryText}`}>
                           {L('예정 동작:', 'Action:')}{' '}
                           <span className={primaryText}>
@@ -2067,6 +2196,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                           </span>
                         </div>
                       </div>
+                        );
+                      })()}
 
                       {/* Primary Execution Buttons */}
                       <div className="flex items-center gap-1.5">
@@ -2759,6 +2890,28 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                             onChange={(e) => handleVolumeChange(parseInt(e.target.value))}
                             className="flex-1 accent-emerald-500 cursor-pointer h-1.5"
                           />
+                          {isCppWebView2Runtime() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void invokeCppHostRpc<{ ok: boolean; muted?: boolean }>('set_system_mute', {
+                                  muted: currentSoundVolume > 0,
+                                }).then(res => {
+                                  if (res?.ok) {
+                                    showInAppToast(
+                                      res.muted
+                                        ? L('Windows OS 마스터 오디오가 음소거되었습니다.', 'Windows OS master audio muted.')
+                                        : L('Windows OS 마스터 오디오 음소거가 해제되었습니다.', 'Windows OS master audio unmuted.')
+                                    );
+                                  }
+                                });
+                              }}
+                              className={`px-2 py-1 rounded text-[10.5px] font-bold border cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
+                              title={L('AudioDimmerNative Core Audio 마스터 음소거 전환', 'Toggle Windows OS master mute via AudioDimmerNative')}
+                            >
+                              {L('OS 음소거', 'OS Mute')}
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -3984,6 +4137,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={minimizeToTray} onChange={e => handleMinimizeToTrayChange(e.target.checked)} />
                   <span>{L('최소화 버튼 클릭 시 작업표시줄 대신 트레이로 숨김', 'Hide to system tray instead of taskbar when minimized')}</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={isPinned} onChange={e => handleAlwaysOnTopChange(e.target.checked)} />
+                  <span>{L('창 항상 위에 고정 (Always on Top)', 'Keep window always on top')}</span>
                 </label>
               </div>
 

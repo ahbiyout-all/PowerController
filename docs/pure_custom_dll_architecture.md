@@ -2,7 +2,7 @@
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
 **문서 버전**: v3.0.0  
-**갱신 일자**: 2026-12-07  
+**갱신 일자**: 2026-12-16  
 **프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
 **저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
 

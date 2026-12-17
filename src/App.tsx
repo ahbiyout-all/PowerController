@@ -93,6 +93,7 @@ import {
   verifyLicenseKeyRemote,
 } from './utils/licenseV3';
 import { buildEnvelopeV3, ReplayGuardV3 } from './utils/protocolV3';
+import { isFinalTenSecondsActive } from './utils/timerHelpers';
 import {
   detectNativeAppRole,
   invokeCppHostRpc,
@@ -323,6 +324,8 @@ export default function App() {
   const [lowBatteryToast, setLowBatteryToast] = useState<{ level: number; charging: boolean } | null>(null);
   const [lowBatteryDismissed, setLowBatteryDismissed] = useState<boolean>(false);
   const lastWarnedLowBatteryLevelRef = useRef<number>(-1);
+  const [desktopTimerActive, setDesktopTimerActive] = useState<boolean>(false);
+  const [desktopTabRequest, setDesktopTabRequest] = useState<{ tab: 'control' | 'scheduler' | 'history' | 'settings'; nonce: number } | null>(null);
 
   // Compact Widget Customizer States
   const [widgetDesign, setWidgetDesign] = useState<CompactWidgetDesign>(() => {
@@ -1763,7 +1766,7 @@ export default function App() {
       return;
     }
 
-    const isTimerActive = timerState === 'running';
+    const isTimerActive = timerState === 'running' || desktopTimerActive;
     const battery = systemStatus?.battery;
 
     if (isTimerActive && battery && battery.level <= 15 && !battery.charging) {
@@ -1795,7 +1798,7 @@ export default function App() {
       setLowBatteryDismissed(false);
       lastWarnedLowBatteryLevelRef.current = -1;
     }
-  }, [lowBatteryAlert, timerState, systemStatus?.battery, lowBatteryDismissed, soundEnabled, soundTheme, lang]);
+  }, [lowBatteryAlert, timerState, desktopTimerActive, systemStatus?.battery, lowBatteryDismissed, soundEnabled, soundTheme, lang]);
 
   // System Idle Detection & Auto-Lock Session while Timer is Running
   useEffect(() => {
@@ -1809,23 +1812,49 @@ export default function App() {
     window.addEventListener('touchstart', handleUserActivity);
     window.addEventListener('scroll', handleUserActivity);
 
+    let idlePollInFlight = false;
+    const triggerWebAutoLock = () => {
+      setIsDesktopLocked(true);
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('lock_workstation');
+      }
+      if (soundEnabled) {
+        soundEngine.play(soundTheme, 'warningTick');
+      }
+      if (lang === 'en') {
+        addLog(`[Auto-Lock] Desktop session automatically locked due to system idle (${idleLockMinutes}m) while timer is running.`);
+      } else {
+        addLog(`[자동 화면 잠금] 타이머 가동 중 유휴 상태(${idleLockMinutes}분)가 감지되어 데스크톱 세션을 안전하게 잠갔습니다.`);
+      }
+    };
+
     const idleInterval = setInterval(() => {
       if (!idleLockEnabled || timerState !== 'running' || isDesktopLocked) return;
-      const elapsed = Date.now() - lastUserActivityRef.current;
       const threshold = idleLockMinutes * 60 * 1000;
+      if (isCppWebView2Runtime()) {
+        if (idlePollInFlight) return;
+        idlePollInFlight = true;
+        invokeCppHostRpc<{ id: string; ok: boolean; idle_ms?: number }>('get_system_idle_ms', {}, 800)
+          .then(resp => {
+            const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
+            const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
+            if (elapsed >= threshold) {
+              triggerWebAutoLock();
+            }
+          })
+          .catch(() => {
+            if (Date.now() - lastUserActivityRef.current >= threshold) {
+              triggerWebAutoLock();
+            }
+          })
+          .finally(() => {
+            idlePollInFlight = false;
+          });
+        return;
+      }
+      const elapsed = Date.now() - lastUserActivityRef.current;
       if (elapsed >= threshold) {
-        setIsDesktopLocked(true);
-        if (isCppWebView2Runtime()) {
-          postCppHostRpc('lock_workstation');
-        }
-        if (soundEnabled) {
-          soundEngine.play(soundTheme, 'warningTick');
-        }
-        if (lang === 'en') {
-          addLog(`[Auto-Lock] Desktop session automatically locked due to system idle (${idleLockMinutes}m) while timer is running.`);
-        } else {
-          addLog(`[자동 화면 잠금] 타이머 가동 중 유휴 상태(${idleLockMinutes}분)가 감지되어 데스크톱 세션을 안전하게 잠갔습니다.`);
-        }
+        triggerWebAutoLock();
       }
     }, 1000);
 
@@ -2516,6 +2545,8 @@ export default function App() {
           licenseInfo={licenseInfo}
           deviceHwid={deviceHwid}
           onOpenCommercialLicense={() => setIsCommercialLicenseOpen(true)}
+          requestedTab={desktopTabRequest}
+          onTimerActiveChange={setDesktopTimerActive}
         />
 
         <CommercialLicenseModal
@@ -2640,6 +2671,78 @@ Copyright (c) 2026 AhBiYout
                 </div>
               </motion.div>
             </div>
+          )}
+        </AnimatePresence>
+
+        {/* Startup Today Tasks Modal (Desktop Agent Client Only) */}
+        {resolvedActiveApp === 'main' && lockedNativeRole !== 'scheduler' && (
+          <StartupTodayTasksModal
+            isOpen={todayTasksModalOpen}
+            tasks={todayTasks}
+            lang={lang}
+            theme={theme}
+            onClose={() => setTodayTasksModalOpen(false)}
+            onNavigateToScheduler={() => {
+              setDesktopTabRequest({ tab: 'scheduler', nonce: Date.now() });
+              setTodayTasksModalOpen(false);
+            }}
+          />
+        )}
+
+        {/* Persistent Low Battery Warning Toast on Active Desktop Timer (<=15%) */}
+        <AnimatePresence>
+          {lowBatteryToast && (
+            <motion.div
+              initial={{ opacity: 0, y: 50, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.95 }}
+              className="fixed bottom-6 right-6 z-[10000] max-w-md w-full backdrop-blur-md bg-gradient-to-br from-rose-950/95 via-[#18181b]/95 to-amber-950/95 border-2 border-rose-500/80 rounded-2xl p-4 shadow-[0_10px_40px_rgba(244,63,94,0.4)] flex flex-col gap-2.5 text-white"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-400 animate-pulse shrink-0">
+                    <BatteryLow className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-[13.5px] text-rose-200">
+                        {lang === 'en' ? 'Critical Low Battery Alert' : '배터리 부족 긴급 지속 경고'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white font-mono font-bold text-xs animate-bounce shadow">
+                        {lowBatteryToast.level}%
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-amber-300 font-semibold flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping inline-block"></span>
+                      {lang === 'en' ? 'Power Timer is currently running' : '전원 제어 카운트다운 타이머 가동 중'}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setLowBatteryDismissed(true)}
+                  className="p-1 rounded-lg hover:bg-white/10 text-gray-300 hover:text-white transition-colors cursor-pointer"
+                  title={lang === 'en' ? 'Dismiss' : '닫기'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-[12px] text-gray-200 leading-relaxed pl-1">
+                {lang === 'en'
+                  ? `Battery level dropped below 15% (${lowBatteryToast.level}%). Please plug in AC power to prevent unexpected shutdown before your scheduled power timer completes.`
+                  : `타이머가 가동 중인 상태에서 배터리가 15% 이하(${lowBatteryToast.level}%)로 떨어졌습니다. 예약된 전원 제어 작업이 중단 없이 안전하게 완료될 수 있도록 전원 어댑터(충전기)를 즉시 연결해 주세요.`}
+              </p>
+              <div className="flex items-center justify-between pt-1 border-t border-rose-500/20">
+                <span className="text-[10.5px] text-rose-300/80">
+                  {lang === 'en' ? 'Persistent warning until plugged in' : '전원 연결 또는 닫기 시까지 유지됨'}
+                </span>
+                <button
+                  onClick={() => setLowBatteryDismissed(true)}
+                  className="px-3 py-1 bg-white/10 hover:bg-white/20 border border-white/20 text-gray-200 text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                >
+                  {lang === 'en' ? 'Dismiss' : '확인 (닫기)'}
+                </button>
+              </div>
+            </motion.div>
           )}
         </AnimatePresence>
       </div>
@@ -3177,25 +3280,40 @@ Copyright (c) 2026 AhBiYout
                 </div>
 
                 {/* Big Digital Clock Gauge Panel */}
-                <div className={`border rounded py-4 text-center select-all shadow-inner transition-colors duration-300 ${currentThemeConfig.panelBg} ${currentThemeConfig.panelBorder}`}>
-                  {timerState === 'idle' ? (
-                    <span className="text-4xl font-mono font-bold tracking-wider text-[#3b82f6] block">
-                      {runType === 'timer'
-                        ? `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:${inputS.toString().padStart(2, '0')}`
-                        : `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:00`
-                      }
-                    </span>
-                  ) : (
-                    <div className="space-y-0.5">
-                      <span className="text-4xl font-mono font-bold tracking-wider text-[#3b82f6] block">
-                        {formatTimeStr(secondsRemaining)}
-                      </span>
-                      <span className={`text-[13.5px] font-semibold uppercase tracking-widest font-mono ${currentThemeConfig.subtext}`}>
-                        {t.timerStateStatus[timerState]} • {getPowerModeKorean(powerMode)}
-                      </span>
+                {(() => {
+                  const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
+                  return (
+                    <div className={`border rounded py-4 text-center select-all shadow-inner transition-all duration-300 ${currentThemeConfig.panelBg} ${
+                      isFinalTenSeconds
+                        ? 'border-rose-500/80 ring-2 ring-rose-500/25 shadow-rose-500/15'
+                        : currentThemeConfig.panelBorder
+                    }`}>
+                      {timerState === 'idle' ? (
+                        <span className="text-4xl font-mono font-bold tracking-wider text-[#3b82f6] block">
+                          {runType === 'timer'
+                            ? `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:${inputS.toString().padStart(2, '0')}`
+                            : `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:00`
+                          }
+                        </span>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <span className={`text-4xl font-mono font-bold tracking-wider block transition-colors duration-200 ${
+                            isFinalTenSeconds
+                              ? 'text-rose-500 animate-countdown-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.45)]'
+                              : 'text-[#3b82f6]'
+                          }`}>
+                            {formatTimeStr(secondsRemaining)}
+                          </span>
+                          <span className={`text-[13.5px] font-semibold uppercase tracking-widest font-mono ${
+                            isFinalTenSeconds ? 'text-rose-400 animate-pulse' : currentThemeConfig.subtext
+                          }`}>
+                            {t.timerStateStatus[timerState]} • {getPowerModeKorean(powerMode)}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()}
 
                 {/* Real-time System Telemetry Panel (Live resource data) */}
                 <div className={`grid grid-cols-2 gap-2.5 p-2.5 rounded-xl border transition-all duration-300 ${currentThemeConfig.panelBg} ${currentThemeConfig.panelBorder}`}>

@@ -29,6 +29,17 @@
 
 ## 📝 작업 로그 (Work Log)
 
+### 📅 [2026-12-16] - 미적용 기능 전수 점검 및 복구 (12대 Native DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티)
+
+1. **`NativeHardwareSuite` 12대 DLL 전량 로드 및 하드웨어 RPC 완비 (`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)**:
+   - 4개 DLL만 로드하던 `loadAvailableDlls()`에 나머지 8개 DLL(`NetBeaconEngine`, `ScheduleCrypto`, `DiskFlushNative`, `AudioDimmerNative`, `DisplayDdcNative`, `LowLevelInputIdleNative`, `CommanderTcpDispatcherNative`, `CommanderPingScannerNative`)을 멱등 로드/해제로 연결.
+   - `executePowerAction()`에서 종료·절전 전 `preShutdownSync()`(`DiskFlushNative.dll`) 및 오디오 페이드(`AudioDimmerNative.dll`)를 실행하고, `get_system_idle_ms` / `set_display_brightness` / `set_system_mute` JSON-RPC 핸들러와 `cpp_v3_test` 검증 추가.
+2. **원격 이벤트 푸시 & 데스크톱 기능 패리티 복구 (`cpp/apps/power_controller_main.cpp`, `src/components/DesktopAppView.tsx`, `src/App.tsx`)**:
+   - `remote_command` WebView 이벤트 발행 및 `remote_command`·`rule_triggered` 프론트엔드 수신 처리 복구.
+   - 네이티브 `get_system_idle_ms` 기반 백그라운드 유휴 잠금, 스마트 절전(`<20%` 배터리) 표시·디밍·DDC 밝기 연동, `OS 음소거`, 관제 타워 상단 명시적 `설정` 버튼, 데스크톱 `StartupTodayTasksModal` 및 `<=15%` 저배터리 지속 경고 토스트 연동 완료.
+
+---
+
 ### 📅 [2026-12-16] - 12차 전수 자아성찰(Deep Audit) · 동시 큐 플러시 경합 · 다중 어댑터 버퍼 재할당 · 시작 레지스트리/패키징·문서 정합화
 
 1. **다중 NIC UDP `9985` 버퍼 재할당 & 동시 오프라인 대기 큐 플러시 직렬화 (`cpp/src/net_v3_transport.cpp`, `cpp/apps/network_scheduler_main.cpp`)**:

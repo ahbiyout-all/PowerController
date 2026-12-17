@@ -802,6 +802,17 @@ int main(int argc, char** argv) {
             hardware.executePowerAction(action, grace_sec, force_close);
         }
 
+        {
+            std::ostringstream ev;
+            ev << "{\"event\":\"remote_command\","
+               << "\"cmd_type\":\"" << jsonEscape(cmd_type) << "\","
+               << "\"action\":\"" << jsonEscape(action) << "\","
+               << "\"rule_name\":\"" << jsonEscape(rule_name) << "\","
+               << "\"peer_ip\":\"" << jsonEscape(peer_ip) << "\","
+               << "\"sender_hwid\":\"" << jsonEscape(env.sender_hwid) << "\"}";
+            pushWebEvent(ev.str());
+        }
+
         std::cout << "[PowerController v3.0] Verified command from " << peer_ip
                   << " | sender=" << env.sender_hwid << " | action=" << action << std::endl;
         return "{\"ok\": true, \"message\": \"Verified v3.0 ACK (" + jsonEscape(action) + ")\"}";
@@ -969,6 +980,7 @@ int main(int argc, char** argv) {
 
     std::thread scheduler_thread([&]() {
         std::unordered_map<std::string, std::string> last_fired;
+        bool sleep_prevented = false;
         while (bg_alive.load()) {
             std::time_t now_t = std::time(nullptr);
             std::tm tm_now{};
@@ -1004,6 +1016,7 @@ int main(int argc, char** argv) {
             std::string headless_timer_action;
             bool headless_force_close = true;
             bool tray_tick_needed = false;
+            bool want_sleep_prevent = false;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
                 for (const auto& r : state.rules) {
@@ -1023,6 +1036,7 @@ int main(int argc, char** argv) {
                     if (state.timer_deadline_utc > now_utc) {
                         state.remaining_seconds = static_cast<int>(state.timer_deadline_utc - now_utc);
                         tray_tick_needed = true;
+                        want_sleep_prevent = true;
                     } else if (host_owns_countdown) {
                         state.remaining_seconds = 0;
                         state.timer_running = false;
@@ -1033,6 +1047,11 @@ int main(int argc, char** argv) {
                         tray_tick_needed = true;
                     }
                 }
+            }
+
+            if (want_sleep_prevent != sleep_prevented) {
+                hardware.setSleepPrevention(want_sleep_prevent, false);
+                sleep_prevented = want_sleep_prevent;
             }
 
             if (tray_tick_needed) {
@@ -1071,6 +1090,9 @@ int main(int argc, char** argv) {
             for (int step = 0; step < 10 && bg_alive.load(); ++step) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
+        }
+        if (sleep_prevented) {
+            hardware.setSleepPrevention(false, false);
         }
     });
 

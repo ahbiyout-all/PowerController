@@ -86,6 +86,14 @@ NativeHardwareSuite::~NativeHardwareSuite() {
     freeMod(h_firewall_);
     freeMod(h_sys_hook_);
     freeMod(h_power_exec_);
+    freeMod(h_net_beacon_);
+    freeMod(h_sched_crypto_);
+    freeMod(h_disk_flush_);
+    freeMod(h_audio_dimmer_);
+    freeMod(h_display_ddc_);
+    freeMod(h_idle_input_);
+    freeMod(h_tcp_dispatch_);
+    freeMod(h_ping_scan_);
 #endif
 }
 
@@ -93,6 +101,7 @@ void NativeHardwareSuite::loadAvailableDlls() {
 #ifdef _WIN32
     std::string exe_dir = Win32WebView2Host::executableDirectory();
     auto tryLoad = [this, &exe_dir](const wchar_t* name, void*& slot) {
+        if (slot) return;
         HMODULE mod = nullptr;
         if (!exe_dir.empty()) {
             std::filesystem::path full = fsPathFromUtf8(exe_dir) / std::filesystem::path(name);
@@ -110,6 +119,111 @@ void NativeHardwareSuite::loadAvailableDlls() {
     tryLoad(L"FirewallNative.dll", h_firewall_);
     tryLoad(L"SysPowerHook.dll", h_sys_hook_);
     tryLoad(L"PowerExecNative.dll", h_power_exec_);
+    tryLoad(L"NetBeaconEngine.dll", h_net_beacon_);
+    tryLoad(L"ScheduleCrypto.dll", h_sched_crypto_);
+    tryLoad(L"DiskFlushNative.dll", h_disk_flush_);
+    tryLoad(L"AudioDimmerNative.dll", h_audio_dimmer_);
+    tryLoad(L"DisplayDdcNative.dll", h_display_ddc_);
+    tryLoad(L"LowLevelInputIdleNative.dll", h_idle_input_);
+    tryLoad(L"CommanderTcpDispatcherNative.dll", h_tcp_dispatch_);
+    tryLoad(L"CommanderPingScannerNative.dll", h_ping_scan_);
+#endif
+}
+
+bool NativeHardwareSuite::preShutdownSync() {
+#ifdef _WIN32
+    if (h_disk_flush_) {
+        using FnPreSync = BOOL(__stdcall*)(void);
+        auto fn = reinterpret_cast<FnPreSync>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_disk_flush_), "NativePreShutdownSync"));
+        if (fn) {
+            return fn() != FALSE;
+        }
+    }
+    return RegFlushKey(HKEY_CURRENT_USER) == ERROR_SUCCESS;
+#else
+    return true;
+#endif
+}
+
+uint64_t NativeHardwareSuite::getSystemIdleMs() {
+#ifdef _WIN32
+    if (h_idle_input_) {
+        using FnIdleMs = DWORD(__stdcall*)(void);
+        auto fn = reinterpret_cast<FnIdleMs>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_idle_input_), "NativeGetSystemIdleMilliseconds"));
+        if (fn) {
+            return static_cast<uint64_t>(fn());
+        }
+    }
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(LASTINPUTINFO);
+    if (GetLastInputInfo(&lii)) {
+        return static_cast<uint64_t>(static_cast<DWORD>(GetTickCount() - lii.dwTime));
+    }
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+bool NativeHardwareSuite::setHardwareBrightness(int percent) {
+    const int clamped = std::clamp(percent, 0, 100);
+#ifdef _WIN32
+    if (h_display_ddc_) {
+        using FnSetBrightness = int(__stdcall*)(int);
+        auto fn = reinterpret_cast<FnSetBrightness>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_display_ddc_), "NativeSetHardwareBrightness"));
+        if (fn) {
+            return fn(clamped) > 0;
+        }
+    }
+    return false;
+#else
+    (void)clamped;
+    return true;
+#endif
+}
+
+bool NativeHardwareSuite::setMasterMute(bool muted) {
+#ifdef _WIN32
+    if (h_audio_dimmer_) {
+        using FnSetMute = BOOL(__stdcall*)(BOOL);
+        auto fn = reinterpret_cast<FnSetMute>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_audio_dimmer_), "NativeSetMasterMute"));
+        if (fn) {
+            return fn(muted ? TRUE : FALSE) != FALSE;
+        }
+    }
+    return false;
+#else
+    (void)muted;
+    return true;
+#endif
+}
+
+bool NativeHardwareSuite::setSleepPrevention(bool prevent_sleep, bool keep_display) {
+#ifdef _WIN32
+    if (h_power_core_) {
+        using FnSleepPrev = BOOL(__stdcall*)(int, int);
+        auto fn = reinterpret_cast<FnSleepPrev>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_power_core_), "NativeSetSleepPrevention"));
+        if (fn) {
+            return fn(prevent_sleep ? 1 : 0, keep_display ? 1 : 0) != FALSE;
+        }
+    }
+    EXECUTION_STATE flags = ES_CONTINUOUS;
+    if (prevent_sleep) {
+        flags |= ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED;
+    }
+    if (keep_display) {
+        flags |= ES_DISPLAY_REQUIRED;
+    }
+    return SetThreadExecutionState(flags) != 0;
+#else
+    (void)prevent_sleep;
+    (void)keep_display;
+    return true;
 #endif
 }
 
@@ -142,6 +256,20 @@ bool NativeHardwareSuite::executePowerAction(const std::string& action, int grac
     }
     if (action == "alarm" || action == "notify") {
         return true;
+    }
+    if (action == "shutdown" || action == "restart" || action == "reboot" ||
+        action == "sleep" || action == "hibernate" ||
+        action == "logout" || action == "logoff") {
+        (void)setSleepPrevention(false, false);
+        (void)preShutdownSync();
+    }
+    if (h_audio_dimmer_ && (action == "shutdown" || action == "sleep" || action == "hibernate")) {
+        using FnFadeAudio = BOOL(__stdcall*)(float, int);
+        auto fn_fade = reinterpret_cast<FnFadeAudio>(
+            GetProcAddress(reinterpret_cast<HMODULE>(h_audio_dimmer_), "NativeFadeMasterVolume"));
+        if (fn_fade) {
+            (void)fn_fade(0.0f, 250);
+        }
     }
     if (h_power_exec_) {
         if (action == "shutdown" || action == "restart" || action == "reboot") {
@@ -1724,6 +1852,34 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
     if (method == "lock_workstation") {
         bool ok = hardware_.lockWorkstation();
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") + "}";
+    }
+
+    if (method == "get_system_idle_ms") {
+        uint64_t idle_ms = hardware_.getSystemIdleMs();
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"idle_ms\": " +
+               std::to_string(idle_ms) + "}";
+    }
+
+    if (method == "set_display_brightness") {
+        int pct = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "percent").value_or(50), 0, 100));
+        bool ok = hardware_.setHardwareBrightness(pct);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"percent\": " + std::to_string(pct) + "}";
+    }
+
+    if (method == "set_system_mute") {
+        bool muted = jsonExtractBool(rpc_json, "muted").value_or(true);
+        bool ok = hardware_.setMasterMute(muted);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"muted\": " + std::string(muted ? "true" : "false") + "}";
+    }
+
+    if (method == "set_sleep_prevention") {
+        bool prevent = jsonExtractBool(rpc_json, "prevent_sleep").value_or(true);
+        bool keep_display = jsonExtractBool(rpc_json, "keep_display").value_or(false);
+        bool ok = hardware_.setSleepPrevention(prevent, keep_display);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"prevent_sleep\": " + std::string(prevent ? "true" : "false") + "}";
     }
 
     if (method == "window_action") {

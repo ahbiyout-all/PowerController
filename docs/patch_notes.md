@@ -7,6 +7,14 @@
 
 ## [v3.0.0] - 2026-12-16 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
 
+### 🔧 0-3. 미적용·미연결 기능 전수 복구 (Native 12종 DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티) (2026-12-16)
+- **`NativeHardwareSuite` 12대 순수 창작 DLL 전량 로드 및 하드웨어 제어 브리지 완비 (`win32_webview2_host.hpp`, `win32_webview2_host.cpp`)**:
+  - 기존 4종만 로드되던 `NativeHardwareSuite::loadAvailableDlls()`를 12대 전체 DLL 멱등 로드·해제로 확장.
+  - 전원 전환 전 `preShutdownSync()` (`DiskFlushNative.dll`)·`NativeFadeMasterVolume` (`AudioDimmerNative.dll`) 호출 연계 및 `get_system_idle_ms` (`LowLevelInputIdleNative.dll`), `set_display_brightness` (`DisplayDdcNative.dll`), `set_system_mute` (`AudioDimmerNative.dll`) WebView2 JSON-RPC 브리지 완비.
+- **원격 명령 이벤트 푸시 & 백그라운드 유휴 잠금/스마트 절전/데스크톱 모달 패리티 복구 (`power_controller_main.cpp`, `DesktopAppView.tsx`, `App.tsx`)**:
+  - `remote_command` 이벤트 푸시 및 프론트엔드 `remote_command`·`rule_triggered` 실시간 로그/토스트/사운드 처리 복구.
+  - `get_system_idle_ms` 기반 네이티브 유휴 자동 잠금, 배터리 `<=20%` 스마트 절전(`ECO` 표시·디밍·DDC 밝기 제어), `OS 음소거`, 관제 앱 상단 명시적 `설정(Settings)` 버튼, 데스크톱 `StartupTodayTasksModal` 및 `<=15%` 저배터리 지속 경고 토스트 복구.
+
 ### 🛡️ 0-2. 12차 전수 자아성찰(Deep Audit) · 동시 큐 플러시 · 다중 어댑터 재할당 · 패키징/문서 정합화 (2026-12-16)
 - **다중 어댑터 UDP `9985` 버퍼 재할당 & 동시 큐 플러시 경합 해소 (`net_v3_transport.cpp`, `network_scheduler_main.cpp`)**:
   - `NetV3Transport::isLocalTargetMatch()`에 `GetAdaptersAddresses` `ERROR_BUFFER_OVERFLOW` 재시도를 추가하여 가상 어댑터 다수 PC에서도 실 LAN UDP `9985` 수신 정합성 확보.

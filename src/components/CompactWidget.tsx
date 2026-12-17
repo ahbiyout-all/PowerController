@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { PowerMode, TimerState } from '../types';
 import { PowerControllerLogo } from './PowerControllerLogo';
+import { isFinalTenSecondsActive } from '../utils/timerHelpers';
 
 export type CompactWidgetDesign = 'standard' | 'cyber_hud' | 'minimal_bar' | 'retro_led' | 'clean_card';
 
@@ -377,6 +378,8 @@ export default function CompactWidget({
     );
   };
 
+  const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
+
   // =========================================================================
   // DESIGN 1: STANDARD NEON RING
   // =========================================================================
@@ -475,7 +478,9 @@ export default function CompactWidget({
                   cy="64"
                   r="56"
                   className={`fill-none transition-all duration-1000 ${
-                    powerMode === 'shutdown' ? 'stroke-rose-500' : 'stroke-blue-500'
+                    isFinalTenSeconds
+                      ? 'stroke-rose-500 animate-pulse'
+                      : powerMode === 'shutdown' ? 'stroke-rose-500' : 'stroke-blue-500'
                   }`}
                   strokeWidth="5"
                   strokeDasharray={2 * Math.PI * 56}
@@ -497,7 +502,9 @@ export default function CompactWidget({
                 <span 
                   style={{ fontSize: `${timerFontSize}px` }} 
                   className={`font-mono font-bold tracking-tight tabnum leading-none transition-all duration-300 ease-in-out ${
-                    isLightTheme ? currentThemeConfig.text : 'text-white'
+                    isFinalTenSeconds
+                      ? `${isLightTheme ? 'text-rose-600' : 'text-rose-400'} animate-countdown-pulse drop-shadow-[0_0_10px_rgba(244,63,94,0.5)]`
+                      : isLightTheme ? currentThemeConfig.text : 'text-white'
                   }`}
                 >
                   {formatTimeStr(secondsRemaining)}
@@ -587,15 +594,23 @@ export default function CompactWidget({
 
             <div 
               style={{ fontSize: `${timerFontSize}px` }}
-              className="font-bold text-cyan-300 tracking-wider text-shadow-cyan transition-all duration-300 ease-in-out"
+              className={`font-bold tracking-wider transition-all duration-300 ease-in-out ${
+                isFinalTenSeconds
+                  ? 'text-rose-400 animate-countdown-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.65)]'
+                  : 'text-cyan-300 text-shadow-cyan'
+              }`}
             >
               [ {formatTimeStr(secondsRemaining)} ]
             </div>
 
             {/* Linear Progress Bar */}
-            <div className="w-full bg-cyan-950 h-1.5 rounded-full mt-2 overflow-hidden border border-cyan-800 shrink-0">
+            <div className={`w-full h-1.5 rounded-full mt-2 overflow-hidden border shrink-0 ${
+              isFinalTenSeconds ? 'bg-rose-950 border-rose-700' : 'bg-cyan-950 border-cyan-800'
+            }`}>
               <div
-                className="bg-cyan-400 h-full transition-all duration-500"
+                className={`h-full transition-all duration-500 ${
+                  isFinalTenSeconds ? 'bg-rose-500 animate-pulse' : 'bg-cyan-400'
+                }`}
                 style={{ width: `${totalSeconds ? (secondsRemaining / totalSeconds) * 100 : 0}%` }}
               />
             </div>
@@ -677,7 +692,14 @@ export default function CompactWidget({
                 {currentTimeFormatted}
               </span>
             )}
-            <span style={{ fontSize: `${timerFontSize}px` }} className="font-bold text-white tabnum transition-all duration-300 ease-in-out">
+            <span
+              style={{ fontSize: `${timerFontSize}px` }}
+              className={`font-bold tabnum transition-all duration-300 ease-in-out ${
+                isFinalTenSeconds
+                  ? 'text-rose-400 animate-countdown-pulse drop-shadow-[0_0_8px_rgba(244,63,94,0.55)]'
+                  : 'text-white'
+              }`}
+            >
               {formatTimeStr(secondsRemaining)}
             </span>
           </div>
@@ -788,7 +810,11 @@ export default function CompactWidget({
             )}
             <div 
               style={{ fontSize: `${timerFontSize}px` }} 
-              className="font-mono font-extrabold tracking-widest text-[#fbbf24] drop-shadow-[0_0_10px_rgba(245,158,11,0.5)] transition-all duration-300 ease-in-out"
+              className={`font-mono font-extrabold tracking-widest transition-all duration-300 ease-in-out ${
+                isFinalTenSeconds
+                  ? 'text-rose-400 animate-countdown-pulse drop-shadow-[0_0_12px_rgba(244,63,94,0.75)]'
+                  : 'text-[#fbbf24] drop-shadow-[0_0_10px_rgba(245,158,11,0.5)]'
+              }`}
             >
               {formatTimeStr(secondsRemaining)}
             </div>
@@ -895,7 +921,11 @@ export default function CompactWidget({
         <div className="flex-1 min-h-0 text-center py-2 flex flex-col items-center justify-center transition-all duration-300 ease-in-out">
           <div 
             style={{ fontSize: `${timerFontSize}px` }}
-            className={`font-bold tracking-tight font-mono transition-all duration-300 ease-in-out ${currentThemeConfig.text}`}
+            className={`font-bold tracking-tight font-mono transition-all duration-300 ease-in-out ${
+              isFinalTenSeconds
+                ? `${isLightTheme ? 'text-rose-600' : 'text-rose-400'} animate-countdown-pulse drop-shadow-[0_0_10px_rgba(244,63,94,0.45)]`
+                : currentThemeConfig.text
+            }`}
           >
             {formatTimeStr(secondsRemaining)}
           </div>

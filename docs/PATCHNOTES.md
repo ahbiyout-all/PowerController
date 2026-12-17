@@ -7,6 +7,16 @@
 
 ## [v3.0.0] - 2026-12-16 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
 
+### 🔧 0-3. 미적용·미연결 기능 전수 복구 (Native 12종 DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티) (2026-12-16)
+- **`NativeHardwareSuite` 12대 순수 창작 DLL 전량 로드 및 하드웨어 제어 브리지 완비 (`win32_webview2_host.hpp`, `win32_webview2_host.cpp`)**:
+  - 기존 4종(`PowerCoreNative`, `FirewallNative`, `SysPowerHook`, `PowerExecNative`)만 로드되던 `NativeHardwareSuite::loadAvailableDlls()`를 `DiskFlushNative`, `LowLevelInputIdleNative`, `DisplayDdcNative`, `AudioDimmerNative`, `NetBeaconEngine`, `ScheduleCrypto`, `CommanderTcpDispatcherNative`, `CommanderPingScannerNative` 포함 **12대 전체 DLL** 멱등 로드·해제로 확장.
+  - 전원 종료/재시작/절전/최대 절전/로그아웃 직전 `preShutdownSync()` (`DiskFlushNative.dll` `NativePreShutdownSync`)를 호출하여 NTFS 볼륨 및 레지스트리 하이브를 동기화하고, 종료·절전 진입 전 `AudioDimmerNative.dll` `NativeFadeMasterVolume(0.0f, 250)`으로 오디오 팝 노이즈 방지.
+  - WebView2 JSON-RPC에 `get_system_idle_ms` (`LowLevelInputIdleNative.dll`), `set_display_brightness` (`DisplayDdcNative.dll`), `set_system_mute` (`AudioDimmerNative.dll`) 핸들러 신설 및 `cpp_v3_test` `testTrayStateAndHostControls` 검증 보강.
+- **원격 명령 이벤트 푸시 & 백그라운드 유휴 잠금/스마트 절전/데스크톱 모달 패리티 복구 (`power_controller_main.cpp`, `DesktopAppView.tsx`, `App.tsx`)**:
+  - 클라이언트 에이전트 원격 명령 수신 시 `remote_command` WebView 이벤트를 발행하고, UI에서 `remote_command`·`rule_triggered` 이벤트를 수신해 즉시 로그·토스트·알람 사운드를 재생하도록 복구.
+  - 트레이 최소화·타 앱 작업 중에도 정확한 유휴 감지가 동작하도록 네이티브 모드 `idleLockEnabled`를 `get_system_idle_ms` Win32 유휴 시간 폴링과 연결.
+  - 데스크톱 뷰 스마트 절전(`<20%` 배터리) 실구동(상단 `ECO` 배지·화면 디밍·`set_display_brightness` 백라이트 절감·전환 로그), `OS 음소거` 버튼, `PowerNetworkScheduler` 상단 명시적 `설정(Settings)` 버튼, 데스크톱 모드 `StartupTodayTasksModal`·저배터리(`<=15%`) 지속 경고 토스트 연동 복구.
+
 ### 🛡️ 0-2. 12차 전수 자아성찰(Deep Audit) · 동시 큐 플러시 · 다중 어댑터 재할당 · 패키징/문서 정합화 (2026-12-16)
 - **다중 어댑터 UDP `9985` 버퍼 재할당 & 동시 큐 플러시 경합 해소 (`net_v3_transport.cpp`, `network_scheduler_main.cpp`)**:
   - `NetV3Transport::isLocalTargetMatch()`에 `GetAdaptersAddresses` `ERROR_BUFFER_OVERFLOW` 재시도를 추가하여 가상 네트워크 어댑터 다수 PC에서도 실 LAN UDP `9985` 수신 정합성 확보.

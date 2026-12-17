@@ -74,6 +74,11 @@ public:
     ~NativeHardwareSuite();
 
     void loadAvailableDlls();
+    bool preShutdownSync();
+    uint64_t getSystemIdleMs();
+    bool setHardwareBrightness(int percent);
+    bool setMasterMute(bool muted);
+    bool setSleepPrevention(bool prevent_sleep, bool keep_display = false);
     bool executePowerAction(const std::string& action, int grace_sec = 0, bool force_close = true);
     bool cancelScheduledPower();
     bool lockWorkstation();
@@ -92,6 +97,14 @@ private:
     void* h_firewall_ = nullptr;
     void* h_sys_hook_ = nullptr;
     void* h_power_exec_ = nullptr;
+    void* h_net_beacon_ = nullptr;
+    void* h_sched_crypto_ = nullptr;
+    void* h_disk_flush_ = nullptr;
+    void* h_audio_dimmer_ = nullptr;
+    void* h_display_ddc_ = nullptr;
+    void* h_idle_input_ = nullptr;
+    void* h_tcp_dispatch_ = nullptr;
+    void* h_ping_scan_ = nullptr;
 #endif
 };
 
