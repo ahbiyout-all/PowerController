@@ -259,7 +259,7 @@ void loadPrefsFromFile(ClientAgentState& state) {
     std::string content = ss.str();
     state.prefs.boot_to_tray = pc_v3::jsonExtractBool(content, "boot_to_tray").value_or(state.prefs.boot_to_tray);
     state.prefs.minimize_to_tray = pc_v3::jsonExtractBool(content, "minimize_to_tray").value_or(state.prefs.minimize_to_tray);
-    state.prefs.always_on_top = pc_v3::jsonExtractBool(content, "always_on_top").value_or(state.prefs.always_on_top);
+    state.prefs.always_on_top = false;
     state.prefs.force_close = pc_v3::jsonExtractBool(content, "force_close").value_or(state.prefs.force_close);
     state.prefs.receiver_enabled = pc_v3::jsonExtractBool(content, "receiver_enabled").value_or(state.prefs.receiver_enabled);
     if (auto lg = pc_v3::jsonExtractString(content, "lang")) {
@@ -1107,7 +1107,7 @@ int main(int argc, char** argv) {
     host_cfg.installer_prefix = "PowerController_Setup_";
     host_cfg.start_minimized_to_tray = start_tray || state.prefs.boot_to_tray;
     host_cfg.minimize_to_tray = state.prefs.minimize_to_tray;
-    host_cfg.always_on_top = state.prefs.always_on_top;
+    host_cfg.always_on_top = false;
     host_cfg.initial_width = 860;
     host_cfg.initial_height = 630;
     host_cfg.min_width = 760;
@@ -1340,10 +1340,8 @@ int main(int argc, char** argv) {
                         state.prefs.minimize_to_tray = *v;
                         host.setMinimizeToTray(*v);
                     }
-                    if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
-                        state.prefs.always_on_top = *v;
-                        host.setAlwaysOnTop(*v);
-                    }
+                    state.prefs.always_on_top = false;
+                    host.setAlwaysOnTop(false);
                     if (auto v = jsonExtractBool(rpc_json, "force_close")) state.prefs.force_close = *v;
                     if (auto v = jsonExtractBool(rpc_json, "receiver_enabled")) state.prefs.receiver_enabled = *v;
                     if (auto v = jsonExtractString(rpc_json, "lang")) {

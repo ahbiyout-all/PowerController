@@ -36,6 +36,12 @@ target_include_directories(pc_v3_core PUBLIC
 
 if (WIN32)
     target_compile_definitions(pc_v3_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(pc_v3_core PUBLIC
+        $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+        $<$<C_COMPILER_ID:MSVC>:/utf-8>
+        $<$<CXX_COMPILER_ID:GNU>:-finput-charset=UTF-8>
+        $<$<C_COMPILER_ID:GNU>:-finput-charset=UTF-8>
+    )
 
     # Optional Microsoft.Web.WebView2 NuGet/SDK headers (resolved via WEBVIEW2_SDK_DIR or cpp/third_party/webview2)
     set(WEBVIEW2_CANDIDATE_DIRS
@@ -94,6 +100,12 @@ if (WIN32 AND BUILD_NATIVE_DLLS)
     function(add_pc_native_dll target_name src_file)
         add_library(${target_name} SHARED "${NATIVE_DIR}/${src_file}")
         set_target_properties(${target_name} PROPERTIES PREFIX "" OUTPUT_NAME "${target_name}")
+        target_compile_options(${target_name} PRIVATE
+            $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+            $<$<C_COMPILER_ID:MSVC>:/utf-8>
+            $<$<CXX_COMPILER_ID:GNU>:-finput-charset=UTF-8>
+            $<$<C_COMPILER_ID:GNU>:-finput-charset=UTF-8>
+        )
         target_link_libraries(${target_name} PRIVATE ${ARGN})
     endfunction()
 

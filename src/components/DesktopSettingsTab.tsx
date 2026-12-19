@@ -25,6 +25,8 @@ import { SOUND_THEMES } from '../utils/soundEngine';
 import type { AppLang } from '../utils/i18n';
 import { isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 import { invokeCppHostRpc } from '../utils/cppWebViewBridge';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
+import { AlarmClockOptionsCard } from './AlarmClockOptionsCard';
 import type { SoundTestTrigger } from './WebSettingsModal';
 
 export interface DesktopSettingsTabProps {
@@ -63,6 +65,8 @@ export interface DesktopSettingsTabProps {
   handleDisconnectPairing: () => void;
   networkReceive: boolean;
   handleNetworkReceiveToggle: (checked: boolean) => void;
+  alarmClockSettings: AlarmClockSettings;
+  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
   showInAppToast: (msg: string) => void;
   panelBg: string;
   cardBg: string;
@@ -112,6 +116,8 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
   handleDisconnectPairing,
   networkReceive,
   handleNetworkReceiveToggle,
+  alarmClockSettings,
+  onAlarmClockSettingsChange,
   showInAppToast,
   panelBg,
   cardBg,
@@ -399,6 +405,22 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
             </label>
           </div>
         </div>
+      </div>
+
+      {/* Top-Right Alarm Clock Options */}
+      <div className="sm:col-span-2">
+        <AlarmClockOptionsCard
+          settings={alarmClockSettings}
+          onChange={onAlarmClockSettingsChange}
+          L={L}
+          isLight={isLight}
+          panelBg={panelBg}
+          cardBg={cardBg}
+          primaryText={primaryText}
+          secondaryText={secondaryText}
+          subtleDivider={subtleDivider}
+          subtleBtnBg={subtleBtnBg}
+        />
       </div>
 
       {/* Remote Control Tower Connection (Settings Only) */}

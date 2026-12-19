@@ -37,6 +37,12 @@ import { LowBatteryWarningToast } from './components/LowBatteryWarningToast';
 import { WebDashboardTopBanner, WebExplorerHeader } from './components/WebExplorerHeader';
 import { WebLogsTab } from './components/WebLogsTab';
 import { WebExplorerFooter } from './components/WebExplorerFooter';
+import { TopRightAlarmClock } from './components/TopRightAlarmClock';
+import {
+  loadAlarmClockSettings,
+  saveAlarmClockSettings,
+  type AlarmClockSettings,
+} from './utils/alarmClockHelpers';
 import { WEB_THEME_CONFIGS, applyWebThemeStyles } from './utils/themeConfigs';
 import {
   formatWebTimeStr,
@@ -144,6 +150,13 @@ export default function App() {
       return false;
     }
   });
+  const [alarmClockSettings, setAlarmClockSettings] = useState<AlarmClockSettings>(() =>
+    loadAlarmClockSettings()
+  );
+  const handleAlarmClockSettingsChange = (next: AlarmClockSettings) => {
+    setAlarmClockSettings(next);
+    saveAlarmClockSettings(next);
+  };
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('power_sound_enabled');
@@ -927,9 +940,6 @@ export default function App() {
     try {
       localStorage.setItem('power_always_on_top', String(updated));
     } catch {}
-    if (isCppWebView2Runtime()) {
-      postCppHostRpc('set_always_on_top', { enabled: updated });
-    }
     if (lang === 'en') {
       addLog(updated ? 'Compact floating widget mode activated.' : 'Explorer desktop view restored.');
     } else {
@@ -1720,6 +1730,20 @@ export default function App() {
         onPause={handlePauseTimer}
         onExtend={handleExtendTimer}
         onDismiss={() => setFinalWarningDismissed(true)}
+      />
+
+      {/* Default Top-Right Alarm Clock (Web View) */}
+      <TopRightAlarmClock
+        settings={alarmClockSettings}
+        onChangeSettings={handleAlarmClockSettingsChange}
+        lang={lang}
+        isLight={isLight}
+        isTimerRunning={timerState === 'running' || timerState === 'paused'}
+        isTimerPaused={timerState === 'paused'}
+        remainingSeconds={secondsRemaining}
+        powerMode={powerMode}
+        placement="floating"
+        topOffsetClass="top-3"
       />
 
     </div>

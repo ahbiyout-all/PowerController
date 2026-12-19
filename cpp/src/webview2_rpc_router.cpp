@@ -211,10 +211,8 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
     }
 
     if (method == "set_always_on_top") {
-        bool enabled = jsonExtractBool(rpc_json, "enabled").value_or(false);
-        setAlwaysOnTop(enabled);
-        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"always_on_top\": " +
-               std::string(enabled ? "true" : "false") + "}";
+        setAlwaysOnTop(false);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"always_on_top\": false}";
     }
 
     if (method == "get_auto_start") {

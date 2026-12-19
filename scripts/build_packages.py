@@ -199,7 +199,7 @@ def build_cpp_binaries():
             ):
                 out_path = os.path.join(dist_dir, target_exe)
                 res = subprocess.run(
-                    [gxx, "-std=c++20", "-O2", "-static", "-static-libgcc", "-static-libstdc++", *win_defs, *inc_flags, *core_srcs, app_src, "-o", out_path, *win_libs],
+                    [gxx, "-std=c++20", "-O2", "-finput-charset=UTF-8", "-static", "-static-libgcc", "-static-libstdc++", *win_defs, *inc_flags, *core_srcs, app_src, "-o", out_path, *win_libs],
                     cwd=ROOT_DIR,
                     check=False,
                 )
@@ -309,7 +309,7 @@ def compile_native_dlls():
         comp = cpp_comp if is_cpp else c_comp
         rc = 0
         if msvc_cl:
-            flags = ["/nologo", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/O2", "/MT", "/LD"]
+            flags = ["/nologo", "/utf-8", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/utf-8", "/O2", "/MT", "/LD"]
             res = subprocess.run(
                 [msvc_cl, *flags, src_path, f"/Fo:{obj_path}", f"/Fe:{out_root}", *msvc_libs, "/link", f"/IMPLIB:{imp_path}"],
                 cwd=ROOT_DIR, check=False
@@ -317,12 +317,12 @@ def compile_native_dlls():
             rc = res.returncode
         elif comp:
             res = subprocess.run(
-                [comp, "-O2", "-shared", "-static", "-static-libgcc", "-static-libstdc++", "-o", out_root, src_path, *gnu_libs],
+                [comp, "-O2", "-finput-charset=UTF-8", "-shared", "-static", "-static-libgcc", "-static-libstdc++", "-o", out_root, src_path, *gnu_libs],
                 cwd=ROOT_DIR, check=False
             )
             rc = res.returncode
         elif vcvars64_bat:
-            flags = ["/nologo", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/O2", "/MT", "/LD"]
+            flags = ["/nologo", "/utf-8", "/O2", "/MT", "/EHsc", "/LD"] if is_cpp else ["/nologo", "/utf-8", "/O2", "/MT", "/LD"]
             cmd_line = subprocess.list2cmdline(
                 ["cl", *flags, src_path, f"/Fo:{obj_path}", f"/Fe:{out_root}", *msvc_libs, "/link", f"/IMPLIB:{imp_path}"]
             )

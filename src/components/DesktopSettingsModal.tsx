@@ -24,6 +24,8 @@ import {
 import { SOUND_THEMES } from '../utils/soundEngine';
 import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 import { AppLang } from '../utils/i18n';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
+import { AlarmClockOptionsCard } from './AlarmClockOptionsCard';
 
 export type DesktopSoundTrigger =
   | 'buttonClick'
@@ -73,10 +75,10 @@ export interface DesktopSettingsModalProps {
   onBootToTrayChange: (val: boolean) => void;
   minimizeToTray: boolean;
   onMinimizeToTrayChange: (val: boolean) => void;
-  isPinned: boolean;
-  onAlwaysOnTopChange: (val: boolean) => void;
   forceClose: boolean;
   onForceCloseChange: (val: boolean) => void;
+  alarmClockSettings: AlarmClockSettings;
+  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
   networkReceive: boolean;
   onNetworkReceiveToggle: (val: boolean) => void;
   secretStatus: DesktopSecretStatus | null;
@@ -131,10 +133,10 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   onBootToTrayChange,
   minimizeToTray,
   onMinimizeToTrayChange,
-  isPinned,
-  onAlwaysOnTopChange,
   forceClose,
   onForceCloseChange,
+  alarmClockSettings,
+  onAlarmClockSettingsChange,
   networkReceive,
   onNetworkReceiveToggle,
   secretStatus,
@@ -308,15 +310,21 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                 )}
               </span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isPinned}
-                onChange={(e) => onAlwaysOnTopChange(e.target.checked)}
-              />
-              <span>{L('창 항상 위에 고정 (Always on Top)', 'Keep window always on top')}</span>
-            </label>
           </div>
+
+          <AlarmClockOptionsCard
+            settings={alarmClockSettings}
+            onChange={onAlarmClockSettingsChange}
+            L={L}
+            isLight={isLight}
+            panelBg={panelBg}
+            cardBg={cardBg}
+            primaryText={primaryText}
+            secondaryText={secondaryText}
+            subtleDivider={subtleDivider}
+            subtleBtnBg={subtleBtnBg}
+            title={L('1-1. 알람 시계 (우측 상단)', '1-1. Alarm Clock (Top-Right)')}
+          />
 
           <div className={`${panelBg} p-3 rounded space-y-2 border`}>
             <span className={`font-bold block ${primaryText}`}>

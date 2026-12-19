@@ -6,6 +6,11 @@ import {
   SoundTheme,
   ThemeType,
 } from '../types';
+import {
+  loadAlarmClockSettings,
+  saveAlarmClockSettings,
+  type AlarmClockSettings,
+} from '../utils/alarmClockHelpers';
 import { soundEngine, SOUND_THEMES } from '../utils/soundEngine';
 import { useGitHubReleaseCheck } from '../components/GitHubUpdateBanner';
 import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole, postCppHostRpc, subscribeCppHostEvents } from '../utils/cppWebViewBridge';
@@ -243,11 +248,13 @@ export function useDesktopController({
   }, [isTimerRunning, isTimerPaused, onTimerActiveChange]);
 
   // 2-column checkboxes (hydrated from C++ agent_prefs + Windows Run registry)
-  const [isPinned, setIsPinned] = useState(false);
   const [autoStart, setAutoStart] = useState(false);
   const [bootToTray, setBootToTray] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [forceClose, setForceClose] = useState(true);
+  const [alarmClockSettings, setAlarmClockSettings] = useState<AlarmClockSettings>(() =>
+    loadAlarmClockSettings()
+  );
 
   const [internalNetworkReceive, setInternalNetworkReceive] = useState(true);
   const networkReceive = propNetworkReceive ?? internalNetworkReceive;
@@ -755,13 +762,11 @@ export function useDesktopController({
         ok: boolean;
         boot_to_tray?: boolean;
         minimize_to_tray?: boolean;
-        always_on_top?: boolean;
         force_close?: boolean;
         receiver_enabled?: boolean;
         auto_start?: boolean;
       }>('get_agent_prefs');
       if (active && prefsResp?.ok) {
-        if (typeof prefsResp.always_on_top === 'boolean') setIsPinned(prefsResp.always_on_top);
         if (typeof prefsResp.auto_start === 'boolean') setAutoStart(prefsResp.auto_start);
         if (typeof prefsResp.boot_to_tray === 'boolean') setBootToTray(prefsResp.boot_to_tray);
         if (typeof prefsResp.minimize_to_tray === 'boolean') setMinimizeToTray(prefsResp.minimize_to_tray);
@@ -1251,13 +1256,9 @@ export function useDesktopController({
   }, [isTimerRunning, isTimerPaused, remainingSeconds, currentSoundTheme, soundFeedbackEnabled, powerMode, forceClose, isEn]);
 
   // Preference & Win32 host handlers
-  const handleAlwaysOnTopChange = (enabled: boolean) => {
-    setIsPinned(enabled);
-    if (isCppWebView2Runtime()) {
-      postCppHostRpc('set_always_on_top', { enabled });
-      postCppHostRpc('save_agent_prefs', { always_on_top: enabled });
-    }
-    showInAppToast(enabled ? L('창 상단 고정 활성화', 'Always on Top enabled') : L('창 상단 고정 해제', 'Always on Top disabled'));
+  const handleAlarmClockSettingsChange = (next: AlarmClockSettings) => {
+    setAlarmClockSettings(next);
+    saveAlarmClockSettings(next);
   };
 
   const handleAutoStartChange = async (enabled: boolean) => {
@@ -1534,11 +1535,12 @@ export function useDesktopController({
     isTimerRunning,
     isTimerPaused,
     pairingState,
-    isPinned,
     autoStart,
     bootToTray,
     minimizeToTray,
     forceClose,
+    alarmClockSettings,
+    handleAlarmClockSettingsChange,
     networkReceive,
     hostAuthToken,
     setHostAuthToken,
@@ -1603,7 +1605,6 @@ export function useDesktopController({
     clearRemoteLogs,
     handleDesktopLangSwitch,
     handleDesktopLangAutoReset,
-    handleAlwaysOnTopChange,
     handleAutoStartChange,
     handleBootToTrayChange,
     handleMinimizeToTrayChange,

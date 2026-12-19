@@ -143,7 +143,7 @@ void loadSchedulerPrefs(FleetControlState& state) {
     std::string content = ss.str();
     state.prefs.boot_to_tray = pc_v3::jsonExtractBool(content, "boot_to_tray").value_or(state.prefs.boot_to_tray);
     state.prefs.minimize_to_tray = pc_v3::jsonExtractBool(content, "minimize_to_tray").value_or(state.prefs.minimize_to_tray);
-    state.prefs.always_on_top = pc_v3::jsonExtractBool(content, "always_on_top").value_or(state.prefs.always_on_top);
+    state.prefs.always_on_top = false;
     if (auto lg = pc_v3::jsonExtractString(content, "lang")) {
         state.prefs.lang = *lg;
     }
@@ -978,7 +978,7 @@ int main(int argc, char** argv) {
     host_cfg.installer_prefix = "PowerNetworkScheduler_Setup_";
     host_cfg.start_minimized_to_tray = start_tray || fleet.prefs.boot_to_tray;
     host_cfg.minimize_to_tray = fleet.prefs.minimize_to_tray;
-    host_cfg.always_on_top = fleet.prefs.always_on_top;
+    host_cfg.always_on_top = false;
     host_cfg.initial_width = 1280;
     host_cfg.initial_height = 820;
     host_cfg.min_width = 1024;
@@ -1794,10 +1794,8 @@ int main(int argc, char** argv) {
                         fleet.prefs.minimize_to_tray = *v;
                         host.setMinimizeToTray(*v);
                     }
-                    if (auto v = jsonExtractBool(rpc_json, "always_on_top")) {
-                        fleet.prefs.always_on_top = *v;
-                        host.setAlwaysOnTop(*v);
-                    }
+                    fleet.prefs.always_on_top = false;
+                    host.setAlwaysOnTop(false);
                     if (auto v = jsonExtractString(rpc_json, "lang")) {
                         if (*v == "ko" || *v == "en" || v->empty()) {
                             fleet.prefs.lang = *v;

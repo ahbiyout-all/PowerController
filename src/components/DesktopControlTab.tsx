@@ -45,8 +45,6 @@ export interface DesktopControlTabProps {
   resetTimer: () => void;
   addPresetTime: (sec: number) => void;
   applyPresetSeconds: (sec: number) => void;
-  isPinned: boolean;
-  onAlwaysOnTopChange: (checked: boolean) => void;
   autoStart: boolean;
   onAutoStartChange: (checked: boolean) => void;
   bootToTray: boolean;
@@ -90,8 +88,6 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
   resetTimer,
   addPresetTime,
   applyPresetSeconds,
-  isPinned,
-  onAlwaysOnTopChange,
   autoStart,
   onAutoStartChange,
   bootToTray,
@@ -563,16 +559,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
 
           {/* Core Execution Options (Clean General-User Options) */}
           <div className={`border rounded-md p-2.5 ${cardBg}`}>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2 text-[11px]">
-              <label className={`flex items-center gap-1.5 cursor-pointer font-semibold ${primaryText}`}>
-                <input
-                  type="checkbox"
-                  checked={isPinned}
-                  onChange={(e) => onAlwaysOnTopChange(e.target.checked)}
-                  className="rounded text-blue-600 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
-                />
-                <span>{L('상단 고정', 'Always on Top')}</span>
-              </label>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
               <label className={`flex items-center gap-1.5 cursor-pointer font-semibold ${primaryText}`}>
                 <input
                   type="checkbox"
@@ -601,7 +588,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                 <span>{L('최소화 시 트레이', 'Min to Tray')}</span>
               </label>
               <label
-                className={`flex items-center gap-1.5 cursor-pointer font-semibold col-span-2 sm:col-span-2 ${
+                className={`flex items-center gap-1.5 cursor-pointer font-semibold ${
                   isLight ? 'text-emerald-700' : 'text-emerald-400'
                 }`}
                 title={L('저장되지 않은 작업 강제 닫기', 'Force close unsaved apps')}

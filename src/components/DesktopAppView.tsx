@@ -35,6 +35,7 @@ import { DesktopSettingsTab } from './DesktopSettingsTab';
 import { DesktopControlTab } from './DesktopControlTab';
 import { DesktopNetworkSchedulerWindow } from './DesktopNetworkSchedulerWindow';
 import { DesktopTopToolbar } from './DesktopTopToolbar';
+import { TopRightAlarmClock } from './TopRightAlarmClock';
 
 export type { DesktopWindowType };
 
@@ -164,11 +165,12 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     isTimerRunning,
     isTimerPaused,
     pairingState,
-    isPinned,
     autoStart,
     bootToTray,
     minimizeToTray,
     forceClose,
+    alarmClockSettings,
+    handleAlarmClockSettingsChange,
     networkReceive,
     setHostAuthToken,
     schedulerAuthToken,
@@ -232,7 +234,6 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     clearRemoteLogs,
     handleDesktopLangSwitch,
     handleDesktopLangAutoReset,
-    handleAlwaysOnTopChange,
     handleAutoStartChange,
     handleBootToTrayChange,
     handleMinimizeToTrayChange,
@@ -388,6 +389,22 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   );
                 })}
               </div>
+              {alarmClockSettings.displayMode === 'docked' && (
+                <div className="pb-1.5 shrink-0">
+                  <TopRightAlarmClock
+                    settings={alarmClockSettings}
+                    onChangeSettings={handleAlarmClockSettingsChange}
+                    lang={currentLang}
+                    isLight={isLight}
+                    isTimerRunning={isTimerRunning}
+                    isTimerPaused={isTimerPaused}
+                    remainingSeconds={remainingSeconds}
+                    powerMode={powerMode}
+                    rules={rules}
+                    placement="inline"
+                  />
+                </div>
+              )}
             </div>
 
             {/* In-app Toast Notification */}
@@ -424,8 +441,6 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   resetTimer={resetTimer}
                   addPresetTime={addPresetTime}
                   applyPresetSeconds={applyPresetSeconds}
-                  isPinned={isPinned}
-                  onAlwaysOnTopChange={handleAlwaysOnTopChange}
                   autoStart={autoStart}
                   onAutoStartChange={handleAutoStartChange}
                   bootToTray={bootToTray}
@@ -517,6 +532,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
                   handleDisconnectPairing={handleDisconnectPairing}
                   networkReceive={networkReceive}
                   handleNetworkReceiveToggle={handleNetworkReceiveToggle}
+                  alarmClockSettings={alarmClockSettings}
+                  onAlarmClockSettingsChange={handleAlarmClockSettingsChange}
                   showInAppToast={showInAppToast}
                   panelBg={panelBg}
                   cardBg={cardBg}
@@ -711,10 +728,10 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         onBootToTrayChange={handleBootToTrayChange}
         minimizeToTray={minimizeToTray}
         onMinimizeToTrayChange={handleMinimizeToTrayChange}
-        isPinned={isPinned}
-        onAlwaysOnTopChange={handleAlwaysOnTopChange}
         forceClose={forceClose}
         onForceCloseChange={handleForceCloseChange}
+        alarmClockSettings={alarmClockSettings}
+        onAlarmClockSettingsChange={handleAlarmClockSettingsChange}
         networkReceive={networkReceive}
         onNetworkReceiveToggle={handleNetworkReceiveToggle}
         secretStatus={secretStatus}
@@ -822,6 +839,23 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         onRefresh={checkUpdate}
         isChecking={isCheckingUpdates}
       />
+
+      {/* Floating Corner Alarm Clock (when user selects floating mode or in Control Tower view) */}
+      {(alarmClockSettings.displayMode === 'floating' || activeApp !== 'main') && (
+        <TopRightAlarmClock
+          settings={alarmClockSettings}
+          onChangeSettings={handleAlarmClockSettingsChange}
+          lang={currentLang}
+          isLight={isLight}
+          isTimerRunning={isTimerRunning}
+          isTimerPaused={isTimerPaused}
+          remainingSeconds={remainingSeconds}
+          powerMode={powerMode}
+          rules={rules}
+          placement="floating"
+          topOffsetClass="top-14"
+        />
+      )}
     </div>
   );
 };

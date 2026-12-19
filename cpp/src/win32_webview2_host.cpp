@@ -947,14 +947,15 @@ void Win32WebView2Host::setMinimizeToTray(bool enabled) {
     config_.minimize_to_tray = enabled;
 }
 
-void Win32WebView2Host::setAlwaysOnTop(bool enabled) {
-    config_.always_on_top = enabled;
+void Win32WebView2Host::setAlwaysOnTop(bool /*enabled*/) {
+    // Always-on-Top pinning feature is intentionally disabled across v3.0.1+.
+    config_.always_on_top = false;
 #ifdef _WIN32
     if (active_hwnd_) {
         HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
         SetWindowPos(
             hwnd,
-            enabled ? HWND_TOPMOST : HWND_NOTOPMOST,
+            HWND_NOTOPMOST,
             0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
         );
@@ -1382,7 +1383,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
 
     std::wstring wTitle = toWide(config_.app_title);
     HWND hwnd = CreateWindowExW(
-        config_.always_on_top ? WS_EX_TOPMOST : 0, wc.lpszClassName, wTitle.c_str(),
+        0, wc.lpszClassName, wTitle.c_str(),
         WS_OVERLAPPEDWINDOW,
         init_x, init_y, init_w, init_h,
         nullptr, nullptr, hInst, &ctx

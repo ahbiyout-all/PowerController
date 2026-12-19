@@ -323,7 +323,9 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     PC_REQUIRE(sec_status.find(secret) == std::string::npos);  // Must not leak plaintext site secret
 
     std::string pin_rpc = host.handleWebRpcMessage("{\"id\":\"9\",\"method\":\"set_always_on_top\",\"enabled\":true}");
-    PC_REQUIRE(pin_rpc.find("\"ok\": true") != std::string::npos && host.isAlwaysOnTop());
+    PC_REQUIRE(pin_rpc.find("\"ok\": true") != std::string::npos &&
+               pin_rpc.find("\"always_on_top\": false") != std::string::npos &&
+               !host.isAlwaysOnTop());
 
     std::string astart_rpc = host.handleWebRpcMessage("{\"id\":\"10\",\"method\":\"get_auto_start\"}");
     PC_REQUIRE(astart_rpc.find("\"ok\": true") != std::string::npos && astart_rpc.find("\"enabled\"") != std::string::npos);
@@ -876,7 +878,12 @@ void testTrayFormatter() {
 
     st.rules_count = 0;
     PC_REQUIRE(buildTrayHeaderOrTipTextForLang(AppRole::ClientAgent, st, false) == L"PowerController v3.0 - Ready in Tray");
-    std::cout << "[PASS] Portable C++20 Tray Text Formatter (KO/EN, Client/Scheduler)\n";
+
+    // Verify Korean tray strings are decoded as true Unicode Hangul code points (guards against missing /utf-8 on MSVC).
+    PC_REQUIRE(formatModeLabelW("sleep", true) == L"\uC808\uC804");
+    std::wstring idle_ko = buildTrayHeaderOrTipTextForLang(AppRole::ClientAgent, st, true);
+    PC_REQUIRE(idle_ko == L"PowerController v3.0 - \uB300\uAE30 \uC911 (\uD2B8\uB808\uC774 \uC0C1\uC8FC)");
+    std::cout << "[PASS] Portable C++20 Tray Text Formatter (KO/EN, Client/Scheduler, Unicode)\n";
 }
 
 int main() {

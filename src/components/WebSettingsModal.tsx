@@ -464,7 +464,7 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
               {/* 3. Compact Floating Widget Designs & Size Controls */}
               <div className="flex flex-col gap-2.5 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
                 <span className="text-[13.5px] font-bold text-indigo-400 flex items-center gap-1">
-                  {lang === 'en' ? 'Compact Widget Style & Size' : '상단고정창 디자인 및 크기 조절'}
+                  {lang === 'en' ? 'Compact Widget Style & Size' : '컴팩트 위젯 디자인 및 크기 조절'}
                 </span>
 
                 {/* Design Preset Selector */}

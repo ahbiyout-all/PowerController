@@ -13,6 +13,15 @@ import {
   buildEnvelopeV3,
   ReplayGuardV3,
 } from '../src/utils/protocolV3';
+import {
+  DEFAULT_ALARM_CLOCK_SETTINGS,
+  normalizeAlarmClockSettings,
+  formatAlarmClockTime,
+  formatAlarmClockDate,
+  getAlarmClockUrgency,
+  getAlarmClockPositionClass,
+  formatShortCountdown,
+} from '../src/utils/alarmClockHelpers';
 import { validateCommercialLicenseKeyServer } from '../server/licenseVerifier';
 import {
   DEFAULT_NETWORK_TCP_PORT,
@@ -1383,3 +1392,52 @@ test('TS-17-04: isWebSettingsDirty detects unsaved draft modifications', () => {
   assert.equal(isWebSettingsDirty({ ...baseline, soundVolume: 40 }, baseline), true);
   assert.equal(isWebSettingsDirty({ ...baseline, hostAuthToken: 'newsecret123' }, baseline), true);
 });
+
+test('TS-18-01: alarmClockHelpers defaults, normalization & clamping', () => {
+  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.enabled, true);
+  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.position, 'top-right');
+  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.displayMode, 'docked');
+  const norm = normalizeAlarmClockSettings({
+    enabled: false,
+    position: 'invalid-corner',
+    displayMode: 'floating',
+    size: 'xl',
+    opacity: 10,
+    showSeconds: false,
+  });
+  assert.equal(norm.enabled, false);
+  assert.equal(norm.position, 'top-right');
+  assert.equal(norm.displayMode, 'floating');
+  assert.equal(norm.size, 'md');
+  assert.equal(norm.opacity, 45);
+  assert.equal(norm.showSeconds, false);
+  assert.equal(normalizeAlarmClockSettings({ opacity: 250 }).opacity, 100);
+});
+
+test('TS-18-02: alarmClockHelpers formatting, urgency & position classes', () => {
+  const sample = new Date(2026, 11, 19, 14, 5, 9); // Sat Dec 19 2026 14:05:09
+  assert.deepEqual(formatAlarmClockTime(sample, true, true, 'ko'), { main: '14:05:09', meridiem: '' });
+  assert.deepEqual(formatAlarmClockTime(sample, true, false, 'en'), { main: '14:05', meridiem: '' });
+  assert.deepEqual(formatAlarmClockTime(sample, false, true, 'ko'), { main: '02:05:09', meridiem: '오후' });
+  assert.deepEqual(formatAlarmClockTime(sample, false, false, 'en'), { main: '02:05', meridiem: 'PM' });
+  assert.equal(formatAlarmClockDate(sample, 'ko'), '12/19 (토)');
+  assert.equal(formatAlarmClockDate(sample, 'en'), 'Sat 12/19');
+  assert.equal(getAlarmClockUrgency(false, false, 5), 'idle');
+  assert.equal(getAlarmClockUrgency(true, true, 5), 'paused');
+  assert.equal(getAlarmClockUrgency(true, false, 10), 'critical');
+  assert.equal(getAlarmClockUrgency(true, false, 45), 'warning');
+  assert.equal(getAlarmClockUrgency(true, false, 120), 'running');
+  assert.equal(getAlarmClockPositionClass('top-right', 'top-14'), 'top-14 right-3');
+  assert.equal(getAlarmClockPositionClass('bottom-left', 'top-14'), 'bottom-3 left-3');
+  assert.equal(formatShortCountdown(3665), '01:01:05');
+});
+
+test('TS-18-03: CMakeLists and build_packages enforce UTF-8 for Korean Windows tray strings', () => {
+  const cmake = fs.readFileSync(path.join(process.cwd(), 'cpp/CMakeLists.txt'), 'utf8');
+  assert.match(cmake, /\/utf-8/);
+  assert.match(cmake, /-finput-charset=UTF-8/);
+  const pkg = fs.readFileSync(path.join(process.cwd(), 'scripts/build_packages.py'), 'utf8');
+  assert.match(pkg, /"\/utf-8"/);
+  assert.match(pkg, /"-finput-charset=UTF-8"/);
+});
+
