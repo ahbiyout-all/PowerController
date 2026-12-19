@@ -3,12 +3,12 @@
 **Author & Developer**: AhBiYout (GitHub: AhBiYout-all)  
 **Official Blog**: https://ahbiyoutvibe.blogspot.com/  
 **Company**: (주)청운정보시스템 / Cheongun Information System Co., Ltd. (https://www.cisnet.co.kr)  
-**Current Version**: v3.0.0 Commercial  
+**Current Version**: v3.0.1 Commercial  
 
 ---
 
 ## 📌 Executive Summary
-This document tracks the verified tasks, engineering priorities, security audits, and release pipelines for the PowerController project following Semantic Versioning (v3.0.0 Commercial).
+This document tracks the verified tasks, engineering priorities, security audits, and release pipelines for the PowerController project following Semantic Versioning (v3.0.1 Commercial).
 
 ---
 
@@ -41,13 +41,14 @@ This document tracks the verified tasks, engineering priorities, security audits
 | **TSK-QA-008** | 9th/10th Deep Audit (Win32 System Tray Suite, Quick Timer Submenus, Balloon Notifications, Background Drift-Free Wall-Clock Timer, Visibility Restoration Sync, Build Gate & Static VC Runtime `/MT` + `-static` Linkage) | **P0** | `cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`, `cpp/apps/power_controller_main.cpp`, `cpp/apps/network_scheduler_main.cpp`, `cpp/tests/cpp_v3_test.cpp`, `cpp/CMakeLists.txt`, `scripts/build_packages.py`, `src/components/DesktopAppView.tsx`, `docs/*` | Role-separated Win32 tray menu (`ctx.role`), `SchedulerPrefs`, background `timer_deadline_utc`, KB135788 dismissal, wall-clock drift-free timer, visibilitychange sync, `--allow-stubs` packaging gate, `/MT`/`-static` standalone linkage, and `testTrayStateAndHostControls` verified | **`VERIFIED`** |
 | **TSK-QA-009** | 11th Deep Audit (Hidden-Window Tray Confirm Topmost Focus, Role-Distinct Window Classes, Tray Balloon OS Locale Auto-Detect, POSIX Data Path Isolation, Test Temp `.lic` Cleanup, `push_to_github.ps1` SSOT & `.gitignore` Hardening) | **P0** | `cpp/src/win32_webview2_host.cpp`, `cpp/apps/power_controller_main.cpp`, `cpp/tests/cpp_v3_test.cpp`, `push_to_github.ps1`, `scripts/sync_version.py`, `.gitignore`, `docs/*` | Topmost tray confirm dialogs when hidden, role-distinct Win32 window classes, `resolveTrayKoreanLang()` OS locale check, isolated POSIX data dir & clean temp `.lic` lifecycle, SSOT `v3.0.0` sync across `push_to_github.ps1`, `.data/`/`build_cpp/`/`*.lic` ignored | **`VERIFIED`** |
 | **TSK-QA-010** | 12th Deep Audit (Multi-Adapter `isLocalTargetMatch` Buffer Retry, Serialized `flushPendingQueueForHost`, Boot-to-Tray Run Key Parity, Clean Native DLL Temp Staging & vswhere Fallback, `PowerControllerSuite` Doc SSOT Alignment) | **P0** | `cpp/src/net_v3_transport.cpp`, `cpp/apps/network_scheduler_main.cpp`, `cpp/apps/power_controller_main.cpp`, `scripts/build_packages.py`, `docs/*`, `walkthrough.md` | `ERROR_BUFFER_OVERFLOW` retry in `isLocalTargetMatch`, mutex-serialized offline queue flushing without concurrent drops, Run-key `--tray` sync on `boot_to_tray` updates, temp-dir MSVC `.obj`/`.lib` isolation + `vswhere` fallback, `PowerControllerSuite` doc consistency | **`VERIFIED`** |
+| **TSK-UX-001** | v3.0.1 UX Polish & Safety Guards (Timers, Compact Widget, Scheduler, Settings/License Modals, Fleet Rail), `uxHelpers.ts`, `TS-17` Unit Tests & Docs/SSOT Sync | **P1** | `src/utils/uxHelpers.ts`, `src/components/WebTimerControlTab.tsx`, `src/components/DesktopControlTab.tsx`, `src/components/CompactWidget.tsx`, `src/components/AdvancedScheduler.tsx`, `src/components/WebSettingsModal.tsx`, `src/components/DesktopSettingsModal.tsx`, `src/components/CommercialLicenseModal.tsx`, `src/components/FleetCommandRail.tsx`, `tests/unit.test.ts`, `docs/*` | EULA reset bugfix, cumulative presets, Today/Tomorrow hints, `once` date picker, 2-step confirm guards, light-theme contrast, `Escape`/ARIA/unsaved badge, `36/36` unit tests + `5/5` API assertions, SSOT `v3.0.1` sync | **`VERIFIED`** |
 
 ---
 
 ## 🛠️ Verification Gates Evaluation
 - **Gate 1 (Source Integrity)**: PASS - C++20 core, Win32+WebView2 host, 12 Pure Custom DLLs, Express server, and TypeScript v3.0 sources verified.
 - **Gate 2 (Static Validation)**: PASS - `-Wall -Wextra -Werror`, TypeScript `tsc`, ESLint, and Python `py_compile` pass cleanly.
-- **Gate 3 (Functional Testing)**: PASS - `cpp_v3_test` (Debug/ASan+UBSan and `-O2 -DNDEBUG` Release builds: crypto vectors, ReplayGuard, HWID licensing, P-256 ECDH+SAS, loopback TCP 9988/9989/9990, UDP 9985/9986, WOL, cancel action) and live Express runtime tests passed.
+- **Gate 3 (Functional Testing)**: PASS - `tests/unit.test.ts` (`36/36`, `TS-01`..`TS-17`), `tests/api.test.ts` (`5/5` assertions, `TS-08`), and `cpp_v3_test` (Debug/ASan+UBSan and `-O2 -DNDEBUG` Release builds: crypto vectors, ReplayGuard, HWID licensing, P-256 ECDH+SAS, loopback TCP 9988/9989/9990, UDP 9985/9986, WOL, cancel action) passed.
 - **Gate 4 (Build Validation)**: PASS - Vite production bundle, esbuild server bundle, and C++20 build pipeline pass cleanly.
 - **Gate 5 (Runtime Validation)**: PASS - `--headless` timer/session runtime, Win32+WebView2 bridge, Express `/api/fleet/*` + RFC 6455 `/ws/fleet`, and web simulator operational.
-- **Gate 6 (Release Validation)**: PASS - Single source of truth `v3.0.0` (`AhBiYout-all/PowerController`), dual Inno Setup 6 installers (`PowerController_Setup_v3.0.0.exe` & `PowerNetworkScheduler_Setup_v3.0.0.exe`), and GitHub Actions WebView2 SDK CI workflow verified.
+- **Gate 6 (Release Validation)**: PASS - Single source of truth `v3.0.1` (`AhBiYout-all/PowerController`), dual Inno Setup 6 installers (`PowerController_Setup_v3.0.1.exe` & `PowerNetworkScheduler_Setup_v3.0.1.exe`), and GitHub Actions WebView2 SDK CI workflow verified.

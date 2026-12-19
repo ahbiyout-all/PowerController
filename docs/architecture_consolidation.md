@@ -29,6 +29,7 @@
    - 웹 대시보드 테마 설정 및 탐색기 셸(헤더·로그·상태바) 분리: `src/utils/themeConfigs.ts`, `src/components/WebExplorerHeader.tsx`, `src/components/WebLogsTab.tsx`, `src/components/WebExplorerFooter.tsx` (`src/App.tsx`에서 분리)
    - 시스템·배터리 텔레메트리 및 상용 v3.0 보안/라이선스/ReplayGuard 상태 훅 분리: `src/hooks/useSystemTelemetry.ts`, `src/hooks/useCommercialSecurity.ts` (`src/App.tsx`에서 분리)
    - 웹 안전 모니터(정각 알림·시작 작업 점검·저전력 경고·유휴 자동 잠금)·포맷 유틸 분리: `src/hooks/useWebSafetyMonitors.ts`, `src/utils/webPowerHelpers.ts` (`src/App.tsx`에서 분리, 미사용 레거시 핸들러 정리)
+   - UX 공용 순수 헬퍼 모듈 신설: `src/utils/uxHelpers.ts` (상대 시간 포맷, 정시 예약 오늘/내일 힌트, 파괴적 전원 동작 판별, `once`/주기 규칙 다음 실행일·요약 계산, 웹 설정 미저장 변경 감지; `tests/unit.test.ts::TS-17` 검증)
    - Express 라이선스 검증 모듈: `server/licenseVerifier.ts`
    - Express 시스템·보안 매니저 모듈: `server/systemSecurity.ts`
    - Express 네트워크/IPv4/SSRF/MAC/WOL 유틸리티 모듈: `server/networkUtils.ts`
@@ -58,7 +59,7 @@
 
 ## 3. 후속 단계 로드맵 (점진적 분리 권장)
 
-- **UI 모놀리스 분리**: `src/App.tsx`, `src/components/DesktopAppView.tsx`, `src/components/LabNetworkFleetPanel.tsx`의 탭·설정 모달·네트워크 스캐너를 별도 훅/컴포넌트로 점진 분리
+- **UI 모놀리스 주요 분리 완료**: `src/App.tsx`(`useSystemTelemetry`, `useCommercialSecurity`, `useWebSafetyMonitors`, `webPowerHelpers`, `themeConfigs`, `WebExplorerHeader`, `WebLogsTab`, `WebExplorerFooter`), `src/components/DesktopAppView.tsx`, `src/components/LabNetworkFleetPanel.tsx`의 핵심 탭·설정 모달·네트워크 드로어/레일 분리 완료 (잔여 세부 핸들러만 점진 정리)
 - **C++ 호스트 핵심 분리 완료**: `cpp/src/win32_webview2_host.cpp`에서 `NativeHardwareSuite`, `system_telemetry`, `tray_formatter`, `webview2_rpc_router` 분리 완료 (약 2,503줄 → 약 1,490줄)
 - **Batch → PowerShell/Python 통합**: `build_cpp.bat`을 `scripts/build_packages.py --cpp-only` 얇은 래퍼로 통합 완료 (`clean_release_assets.bat` 포함); `build.bat` 및 `Register_Firewall_Rules.bat`은 레거시 패키징 호환 유지
 - **C DLL의 C++ 전환 완료 (12/12)**: 기존 `native/*.c` 8종(`disk_flush_native`, `low_level_input_idle_native`, `power_exec_native`, `power_core_native`, `sys_power_hook`, `commander_ping_scanner`, `net_beacon_engine`, `schedule_crypto`)을 모두 `extern "C"` ABI를 유지한 채 RAII·`std::atomic`·`std::vector`·`std::array` 기반 `.cpp`로 통합 완료 (`CMakeLists.txt`·`build_packages.py`·`build.bat` 반영)

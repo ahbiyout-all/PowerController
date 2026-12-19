@@ -1,5 +1,5 @@
 # PowerController 오픈소스 라이선스 고지 및 권리 규정
-본 문서는 **PowerController v3.0.0 Commercial** (`AhBiYout` · `(주)청운정보시스템`)의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
+본 문서는 **PowerController v3.0.1 Commercial** (`AhBiYout` · `(주)청운정보시스템`)의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
 
 ---
 

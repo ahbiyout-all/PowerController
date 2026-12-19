@@ -1,0 +1,175 @@
+import type { PowerMode, PowerSchedule } from '../types';
+import type { DraftSettingsState } from '../components/WebSettingsModal';
+import { computeSecondsUntilClockTarget } from './timerHelpers';
+
+export interface ScheduleTargetHint {
+  isTomorrow: boolean;
+  formattedTime: string;
+  secondsUntil: number;
+  relativeLabel: string;
+  label: string;
+}
+
+/**
+ * Formats a duration in seconds as a compact relative string (e.g. "2h 15m", "45m", "< 1m").
+ */
+export function formatRelativeDuration(totalSeconds: number, lang: 'ko' | 'en' = 'en'): string {
+  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+
+  if (hours === 0 && mins === 0) {
+    return lang === 'en' ? '< 1m' : '1분 미만';
+  }
+  const parts: string[] = [];
+  if (hours > 0) parts.push(lang === 'en' ? `${hours}h` : `${hours}시간`);
+  if (mins > 0) parts.push(lang === 'en' ? `${mins}m` : `${mins}분`);
+  return parts.join(' ');
+}
+
+/**
+ * Computes whether an HH:MM clock target falls today or tomorrow, plus a readable hint label.
+ */
+export function getScheduleTargetHint(
+  targetHour: number,
+  targetMinute: number,
+  now: Date = new Date(),
+  lang: 'ko' | 'en' = 'en'
+): ScheduleTargetHint {
+  const h = Math.max(0, Math.min(23, Math.floor(Number.isFinite(targetHour) ? targetHour : 0)));
+  const m = Math.max(0, Math.min(59, Math.floor(Number.isFinite(targetMinute) ? targetMinute : 0)));
+  const formattedTime = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+
+  const candidate = new Date(now.getTime());
+  candidate.setHours(h, m, 0, 0);
+  const isTomorrow = candidate.getTime() <= now.getTime();
+  const secondsUntil = computeSecondsUntilClockTarget(h, m, now);
+  const relativeLabel = formatRelativeDuration(secondsUntil, lang);
+  const dayWord = lang === 'en' ? (isTomorrow ? 'Tomorrow' : 'Today') : (isTomorrow ? '내일' : '오늘');
+  const label =
+    lang === 'en'
+      ? `${dayWord} ${formattedTime} (in ${relativeLabel})`
+      : `${dayWord} ${formattedTime} (${relativeLabel} 후)`;
+
+  return { isTomorrow, formattedTime, secondsUntil, relativeLabel, label };
+}
+
+/**
+ * Returns true for power actions that can interrupt user work or drop sessions.
+ */
+export function isDestructivePowerAction(mode: PowerMode | 'reboot' | string): boolean {
+  return mode === 'shutdown' || mode === 'restart' || mode === 'reboot' || mode === 'logout' || mode === 'sleep';
+}
+
+/**
+ * Returns local calendar date formatted as YYYY-MM-DD (safe for `<input type="date">`).
+ */
+export function getTodayIsoLocal(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface ScheduleSummary {
+  total: number;
+  active: number;
+  nextRule: PowerSchedule | null;
+  nextDate: Date | null;
+}
+
+/**
+ * Computes the next trigger Date for a single schedule rule, or null if inactive/invalid.
+ */
+export function computeRuleNextDate(rule: PowerSchedule, now: Date = new Date()): Date | null {
+  if (!rule.isActive) return null;
+  const targetTimeStr = rule.time || '00:00';
+  const [rawH, rawM] = targetTimeStr.split(':').map(Number);
+  const tgtH = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 0;
+  const tgtM = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+
+  if (rule.type === 'once') {
+    const checkDate = new Date(now.getTime());
+    if (rule.date) {
+      const parsed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rule.date);
+      if (parsed) {
+        checkDate.setFullYear(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]));
+        checkDate.setHours(tgtH, tgtM, 0, 0);
+        return checkDate.getTime() > now.getTime() ? checkDate : null;
+      }
+    }
+    checkDate.setHours(tgtH, tgtM, 0, 0);
+    if (checkDate.getTime() <= now.getTime()) {
+      checkDate.setDate(checkDate.getDate() + 1);
+    }
+    return checkDate;
+  }
+
+  if (rule.type === 'daily') {
+    const checkDate = new Date(now.getTime());
+    checkDate.setHours(tgtH, tgtM, 0, 0);
+    if (checkDate.getTime() <= now.getTime()) {
+      checkDate.setDate(checkDate.getDate() + 1);
+    }
+    return checkDate;
+  }
+
+  if (rule.type === 'weekly') {
+    const allowedDays = rule.days || [];
+    if (allowedDays.length === 0) return null;
+    for (let i = 0; i <= 8; i++) {
+      const candidate = new Date(now.getTime());
+      candidate.setDate(candidate.getDate() + i);
+      candidate.setHours(tgtH, tgtM, 0, 0);
+      if (allowedDays.includes(candidate.getDay()) && candidate.getTime() > now.getTime()) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  if (rule.type === 'interval') {
+    const interval = Math.max(1, rule.intervalMinutes || 30);
+    const createdDate = new Date(rule.createdAt);
+    if (Number.isNaN(createdDate.getTime())) return null;
+    const elapsedMs = Math.max(0, now.getTime() - createdDate.getTime());
+    const elapsedMins = Math.floor(elapsedMs / 60000);
+    const nextIntervalCount = Math.floor(elapsedMins / interval) + 1;
+    return new Date(createdDate.getTime() + nextIntervalCount * interval * 60000);
+  }
+
+  return null;
+}
+
+/**
+ * Summarizes schedule rule counts and identifies the earliest upcoming active rule.
+ */
+export function summarizeScheduleRules(rules: PowerSchedule[], now: Date = new Date()): ScheduleSummary {
+  let active = 0;
+  let nextRule: PowerSchedule | null = null;
+  let nextDate: Date | null = null;
+
+  for (const rule of rules) {
+    if (!rule.isActive) continue;
+    active += 1;
+    const candidate = computeRuleNextDate(rule, now);
+    if (candidate && (!nextDate || candidate.getTime() < nextDate.getTime())) {
+      nextDate = candidate;
+      nextRule = rule;
+    }
+  }
+
+  return { total: rules.length, active, nextRule, nextDate };
+}
+
+/**
+ * Shallow-compares draft Web settings against the currently saved baseline settings.
+ */
+export function isWebSettingsDirty(
+  draft: DraftSettingsState | null,
+  baseline: DraftSettingsState
+): boolean {
+  if (!draft) return false;
+  const keys = Object.keys(baseline) as Array<keyof DraftSettingsState>;
+  return keys.some((k) => draft[k] !== baseline[k]);
+}

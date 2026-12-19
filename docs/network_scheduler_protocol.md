@@ -1,4 +1,4 @@
-# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.0.0 Commercial)
+# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.0.1 Commercial · Protocol `proto_ver: "3.0"`)
 
 > **목적 (Purpose)**
 > 본 문서는 상용 C++20 **PowerController(`PowerController.exe` 수신 에이전트)**, **PowerNetworkScheduler(`PowerNetworkScheduler.exe` 관제 타워)**, 그리고 **Win32+WebView2 / 웹 시뮬레이터 브리지(`cppWebViewBridge.ts` & `HostControlBridge`)** 간의 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 암호화 통신 규약, 리플레이 방어, HWID 라이선스 쿼터, 와이어 프레이밍(Wire Framing) 및 페이로드 스키마를 정의합니다.

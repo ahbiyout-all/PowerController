@@ -5,6 +5,27 @@
 
 ---
 
+## [v3.0.1] - 2026-12-19 (UX Polish · 안전 가드 강화 · 모듈 리팩토링 · TS-17 단위 테스트 추가)
+
+### ✨ 1. 5대 핵심 화면 UX 개선 및 위험 동작 안전 가드 강화
+- **웹·데스크톱 메인 타이머 (`WebTimerControlTab.tsx`, `DesktopControlTab.tsx`, `App.tsx`)**:
+  - EULA 버튼이 `onResetTimer()`를 호출하던 오작동 수정, `add:` 누적 시간 프리셋 실제 연장 연동(`onAddPresetTime` + `computeExtendedRemainingSeconds`), 데스크톱 실행 중 `+5m`/`+10m` 빠른 연장 버튼 추가.
+  - 타이머 시간 입력 상한 `23` → `99`(정시 예약 모드는 `23` 유지), 정시 예약 오늘/내일 및 상대 시간 힌트(`getScheduleTargetHint`), 라이트/베이지 `<option>` 대비 및 전원 모드 라벨(`Shutdown`/`Restart`/`Screen`/`Sign Out`) 명확화.
+- **컴팩트 플로팅 위젯 (`CompactWidget.tsx`)**:
+  - `lightDrawer` 라이트 테마 드로어 대비 보정, 즉시 전원 동작 2단계 인라인 확인(4초 자동 해제), `0–99`시간 다이얼러, `aria-label` 및 슬림 바 모드 전환 `<button>` 접근성 개선.
+- **고급 스케줄 규칙 편집기 (`AdvancedScheduler.tsx`)**:
+  - 일회성(`once`) 날짜 선택기(`<input type="date">`), 요약 바(`Active X / Y rules` · `Next: ...`), 삭제/파괴적 수동 테스트 2클릭 인라인 확인(4초 자동 해제), `Escape` 취소, 오래된 `errorMsg` 초기화, `role="switch"` / `role="checkbox"` 적용.
+- **환경 설정 및 상용 라이선스 모달 (`WebSettingsModal.tsx`, `DesktopSettingsModal.tsx`, `CommercialLicenseModal.tsx`)**:
+  - `Escape` 닫기, `role="dialog" aria-modal="true"`, `Unsaved changes` 배지(`isWebSettingsDirty`), 테마 대응 입력 컨트롤, 시크릿 표시/숨김 토글(`Eye`/`EyeOff`), Trial 초기화 2단계 확인(4초 자동 해제), 클립보드 복사 실패 인라인 피드백 추가.
+- **50대 관제 타워 (`FleetCommandRail.tsx`)**:
+  - PC 미선택 시 일괄 버튼 비활성화 및 안내 문구, 일괄 파괴적 전원 동작(`shutdown`/`reboot`/`sleep`) 대상 대수 확인 배너(5초 자동 해제), TCP `9988` ACK 콘솔 `Copy` 버튼 추가.
+
+### 🧱 2. 구조 정리 · 공용 유틸 분리 & 테스트 확장
+- **`src/utils/uxHelpers.ts` 신설**: 상대 시간 포맷, 정시 예약 힌트, 파괴적 전원 판별, 일회성 날짜·다음 실행 시각·요약 계산, 설정 변경 여부 판별 함수 분리.
+- **빌드·문서·테스트 정합화**: `build_cpp.bat` → `scripts/build_packages.py --cpp-only` 통합, `App.tsx` 훅/유틸 분리 반영, 12종 DLL `.cpp` 경로 현행화(`extern "C"` ABI 유지), `tests/unit.test.ts` `TS-17-01`~`TS-17-04` 추가(`36/36` 단위 테스트, `5/5` API 통합 테스트 통과).
+
+---
+
 ## [v3.0.0] - 2026-12-16 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
 
 ### 🔧 0-3. 미적용·미연결 기능 전수 복구 (Native 12종 DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티) (2026-12-16)

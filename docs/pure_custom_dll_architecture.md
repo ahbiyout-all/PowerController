@@ -1,8 +1,8 @@
 # PowerController 12대 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
-**문서 버전**: v3.0.0  
-**갱신 일자**: 2026-12-16  
+**문서 버전**: v3.0.1  
+**갱신 일자**: 2026-12-19  
 **프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
 **저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
 
@@ -107,14 +107,14 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 1. **`PowerCoreNative.dll`**: `CreateWaitableTimerW` + `SetWaitableTimer(..., fResume=TRUE)`로 마더보드 ACPI RTC 인터럽트 기상을 예약하며, `CreateToolhelp32Snapshot` 단일 스냅샷으로 메모리 내 프로세스 트리를 구축해 BFS/DFS(사이클 가드 포함)로 `taskkill.exe` 없이 자식 프로세스까지 무음 종료합니다.
 2. **`NetBeaconEngine.dll`**: 전용 워커 스레드 + `500ms SO_RCVTIMEO` 소켓으로 UDP 9986 비콘을 수신하며, 512슬롯 고정 순환 링버퍼에 원자적으로 적재합니다. `g_hBindEvent` 동기화 핸드셰이크를 통해 포트 바인딩 실패 시 즉시 `FALSE`를 반환합니다.
 3. **`FirewallNative.cpp`**: `netsh.exe`를 최대 14회 이상 연속 실행하는 대신 `INetFwPolicy2::get_Rules()` COM 컬렉션에 규칙을 직접 추가/삭제합니다. 호출 스레드의 COM 아파트먼트를 훼손하지 않기 위해 함수 진입/퇴출 시 `ScopedComInit` RAII 가드를 사용합니다.
-4. **`SysPowerHook.c`**: 숨겨진 메시지 전용 윈도우(`HWND_MESSAGE`)를 백그라운드 스레드 메시지 펌프로 구동해 `WM_WTSSESSION_CHANGE`(`WTS_SESSION_LOCK=7`, `UNLOCK=8`)를 실시간 수집합니다. 모니터 절전 시에는 `SendMessageTimeoutW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, ...)`를 사용하여 응답 없는 창 때문에 프로그램이 멈추는 현상을 방지합니다.
-5. **`ScheduleCrypto.c`**: 외부 라이브러리 없이 표준 C99로 SHA-256과 HMAC-SHA256을 구현하고, Windows `advapi32.dll`의 커널 CSPRNG(`SystemFunction036` / `RtlGenRandom`)로 16바이트 Salt를 생성합니다. 복호화 시에는 상수 시간 비교(`constant_time_compare`)로 HMAC 태그를 검증하여 타이밍 사이드채널 공격을 차단하고, 64바이트 블록 카운터 기반 키스트림 XOR 스펀지로 평문을 암·복호화합니다.
-6. **`DiskFlushNative.c`**: `GetLogicalDriveStringsW`로 고정/이동식/RAM 드라이브를 열거해 볼륨 핸들(`\\.\X:`)에 `FlushFileBuffers`를 수행하고, 비관리자 권한에서도 현재 사용자 설정이 손실되지 않도록 `RegFlushKey(HKEY_CURRENT_USER)`와 개별 파일 플러시(`NativeFlushFilePath`)를 지원합니다.
+4. **`SysPowerHook.cpp`**: 숨겨진 메시지 전용 윈도우(`HWND_MESSAGE`)를 백그라운드 스레드 메시지 펌프로 구동해 `WM_WTSSESSION_CHANGE`(`WTS_SESSION_LOCK=7`, `UNLOCK=8`)를 실시간 수집합니다. 모니터 절전 시에는 `SendMessageTimeoutW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, ...)`를 사용하여 응답 없는 창 때문에 프로그램이 멈추는 현상을 방지합니다.
+5. **`ScheduleCrypto.cpp`**: 외부 라이브러리 없이 표준 C99로 SHA-256과 HMAC-SHA256을 구현하고, Windows `advapi32.dll`의 커널 CSPRNG(`SystemFunction036` / `RtlGenRandom`)로 16바이트 Salt를 생성합니다. 복호화 시에는 상수 시간 비교(`constant_time_compare`)로 HMAC 태그를 검증하여 타이밍 사이드채널 공격을 차단하고, 64바이트 블록 카운터 기반 키스트림 XOR 스펀지로 평문을 암·복호화합니다.
+6. **`DiskFlushNative.cpp`**: `GetLogicalDriveStringsW`로 고정/이동식/RAM 드라이브를 열거해 볼륨 핸들(`\\.\X:`)에 `FlushFileBuffers`를 수행하고, 비관리자 권한에서도 현재 사용자 설정이 손실되지 않도록 `RegFlushKey(HKEY_CURRENT_USER)`와 개별 파일 플러시(`NativeFlushFilePath`)를 지원합니다.
 7. **`AudioDimmerNative.cpp`**: `IMMDeviceEnumerator -> GetDefaultAudioEndpoint -> IAudioEndpointVolume` 파이프라인을 페이드 루프 시작 시 **1회만 획득**하고, `QueryPerformanceCounter` 실측 경과 시간 기준 코사인($0.5(1-\cos(\pi t))$) 보간 곡선으로 부드럽게 볼륨을 감쇠합니다.
 8. **`DisplayDdcNative.cpp`**: `EnumDisplayMonitors`와 `dxva2.dll`의 `GetMonitorBrightness`를 함께 조회하여 모니터 제조사별 `dwMin..dwMax` 하드웨어 범위를 0~100% 스케일로 정확히 비례 환산해 `SetMonitorBrightness`를 호출합니다.
-9. **`LowLevelInputIdleNative.c`**: `GetLastInputInfo`의 마지막 입력 틱(`dwTime`)과 `GetTickCount()` 차이를 부호 없는 32비트 정수 감산(`(DWORD)(currentTick - lii.dwTime)`)으로 계산해 Windows 연속 가동 **49.7일 롤오버(Wrap-around) 경계에서도 0.001초 오차 없이** 유휴 시간을 산출합니다.
+9. **`LowLevelInputIdleNative.cpp`**: `GetLastInputInfo`의 마지막 입력 틱(`dwTime`)과 `GetTickCount()` 차이를 부호 없는 32비트 정수 감산(`(DWORD)(currentTick - lii.dwTime)`)으로 계산해 Windows 연속 가동 **49.7일 롤오버(Wrap-around) 경계에서도 0.001초 오차 없이** 유휴 시간을 산출합니다.
 10. **`CommanderTcpDispatcherNative.cpp`**: Winsock TCP `connect()`가 `SO_SNDTIMEO`를 무시해 오프라인 PC당 21초씩 멈추는 문제를 피하기 위해, `ioctlsocket(FIONBIO)` 논블로킹 전환 + `select()` + `getsockopt(SO_ERROR)`로 정확한 밀리초 타임아웃(`timeout_ms`)을 보장하며 전송 후 JSON ACK(`NativeSendRuleCommandWithAck`)까지 단일 호출로 수신합니다.
-11. **`CommanderPingScannerNative.c`**: 최대 32개 Win32 워커 스레드 풀로 `entries[]` 배열을 분할하여 `IcmpSendEcho` ICMP 응답과 `SendARP` L2 MAC 주소를 병렬 수집합니다. Windows 방화벽이 ICMP Ping을 차단하더라도 동일 서브넷의 ARP 응답이 확인되면 온라인 + MAC 주소를 정확히 식별합니다.
+11. **`CommanderPingScannerNative.cpp`**: 최대 32개 Win32 워커 스레드 풀로 `entries[]` 배열을 분할하여 `IcmpSendEcho` ICMP 응답과 `SendARP` L2 MAC 주소를 병렬 수집합니다. Windows 방화벽이 ICMP Ping을 차단하더라도 동일 서브넷의 ARP 응답이 확인되면 온라인 + MAC 주소를 정확히 식별합니다.
 
 ---
 
@@ -124,17 +124,17 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 | 모듈 | 발견된 결함 / 위험 (Audit Finding) | 적용된 수정 및 개선 내용 |
 | :--- | :--- | :--- |
-| **`schedule_crypto.c`** | ① Base64 디코드 테이블 `memset(dtable, 0x80, 256)`이 `int dtable[256]`(1024바이트)의 첫 64개 원소만 초기화하여 ASCII `>= 64` 문자의 스택 쓰레기값 참조 버그 존재<br>② 미시드 `rand() % 256` 예측 가능 Salt 사용 및 `memcmp` 타이밍 누출<br>③ 비최종 4문자 블록 내 `'='` 포함 등 잘못된 Base64 패딩 허용 가능성 | ① 256개 원소 전체를 `-1`로 초기화 + `len % 4 == 0` 검증 + `'='` 패딩 위치/개수 엄격 검증<br>② OS CSPRNG `RtlGenRandom`(`advapi32!SystemFunction036`) + QPC/PID/TID SHA-256 엔트로피 폴백 적용<br>③ `constant_time_compare()` 도입 및 빈 평문 방어 |
+| **`schedule_crypto.cpp`** | ① Base64 디코드 테이블 `memset(dtable, 0x80, 256)`이 `int dtable[256]`(1024바이트)의 첫 64개 원소만 초기화하여 ASCII `>= 64` 문자의 스택 쓰레기값 참조 버그 존재<br>② 미시드 `rand() % 256` 예측 가능 Salt 사용 및 `memcmp` 타이밍 누출<br>③ 비최종 4문자 블록 내 `'='` 포함 등 잘못된 Base64 패딩 허용 가능성 | ① 256개 원소 전체를 `-1`로 초기화 + `len % 4 == 0` 검증 + `'='` 패딩 위치/개수 엄격 검증<br>② OS CSPRNG `RtlGenRandom`(`advapi32!SystemFunction036`) + QPC/PID/TID SHA-256 엔트로피 폴백 적용<br>③ `constant_time_compare()` 도입 및 빈 평문 방어 |
 | **`commander_tcp_dispatcher.cpp`** | ① 블로킹 `connect()`가 `SO_SNDTIMEO`를 무시해 최대 21초 대기하는 동안 호출 함수의 `WaitForSingleObject(2000)`이 먼저 리턴하여 워커 스레드가 해제된 스택 변수(`job`)에 쓰는 **Use-After-Return 메모리 손상 위험** 존재<br>② `inet_addr()` 비표준 처리 및 `WSACleanup()` 누락 | ① 비동기 `FIONBIO` + `connect()` + `select()` 정밀 타임아웃 동기 호출로 구조 전면 개선(스택 UAF 원천 제거)<br>② `inet_pton(AF_INET, ...)` 및 `DLL_PROCESS_DETACH` `WSACleanup()` 추가<br>③ JSON ACK 동시 수신 API `NativeSendRuleCommandWithAck` 신설 |
 | **`firewall_native.cpp`** | ① **커스텀 COM GUID 불일치 (`IID_INetFwPolicy2`, `CLSID_NetFwRule`, `IID_INetFwRule`)로 `CoCreateInstance`/`QueryInterface` 실패 가능성**<br>② `DllMain` 내부 전역 COM 초기화(Loader Lock 데드락 위험) 및 `SysAllocString` NULL 체크 누락 | ① **Windows SDK 공식 GUID(`{98325047-...}`, `{2C5BC43E-...}`, `{AF230D27-...}`)로 정밀 복원**<br>② `DllMain` COM 호출 제거, 호출 스레드별 RAII `ScopedComInit` 적용<br>③ `SysAllocString` NULL 검사, 강제 NUL 종단, **TCP `9989` 규칙 추가 및 기본 버전 `L"3.0.0"` 일괄 동기화** |
 | **`audio_dimmer_native.cpp`** | ① **커스텀 `CLSID_MMDeviceEnumerator` 마지막 바이트 불일치 (`0xBCDE0380` 등)로 `REGDB_E_CLASSNOTREG` 실패**<br>② `DllMain` 전역 COM 초기화 문제 및 150회 루프 COM 반복 생성 | ① **공식 SDK `CLSID_MMDeviceEnumerator` (`{BCDE0395-E52F-467C-8E3D-C4579291692E}`) 복원**<br>② per-call RAII `ScopedAudioCom` 전환 및 단일 엔드포인트 재사용 + QPC 코사인 커브 페이드 |
-| **`net_beacon_engine.c`** | ① `NativeSendDirect`에서 deprecated `inet_addr()` 사용 시 잘못된 IP가 `INADDR_NONE`(`255.255.255.255` 브로드캐스트)으로 오인 전송되는 버그<br>② 리스너 스레드 포트 바인드 실패 시에도 `NativeStartBeaconListener`가 `TRUE` 반환<br>③ 512 슬롯 초과 시 최신 비콘 패킷 드롭 | ① `inet_pton` 엄격 검증 및 포트 범위(`1..65535`) 체크<br>② `g_hBindEvent` 수동 리셋 이벤트로 바인드 성패 동기 검증<br>③ 링버퍼 포화 시 가장 오래된 슬롯을 덮어쓰고 최신 비콘 유지 + `WSACleanup()` 추가 |
-| **`sys_power_hook.c`** | ① `NativeTurnOffMonitor`의 `SendMessage(HWND_BROADCAST, ...)` 영구 블로킹(데드락) 위험<br>② `NativeStartSessionHook()` 초기화 실패/타임아웃 시 `g_hWorkerThread` 핸들 및 `g_WorkerThreadId` 누수 가능성 | ① `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, ...)` + `SendNotifyMessageW` 폴백 적용<br>② `g_HookRunning == FALSE` 실패 경로 핸들/스레드 ID 정리 및 `lpvReserved == NULL` 가드, 64슬롯 큐 덮어쓰기 적용 |
-| **`power_core_native.c`** | ① 고정 크기 `allNodes[1024]` 초과 환경 프로세스 누락 및 순환 트리 무한 재귀 가능<br>② `DLL_PROCESS_DETACH` 시 프로세스 종료(`lpvReserved != NULL`) 상태에서도 `CriticalSection` 진입/삭제 시도 위험 | ① `realloc` 동적 확장(1024 ➔ 최대 16384개) + `visited[]` 사이클 가드 + `GetCurrentProcessId()` 자기 자신 제외<br>② `lpvReserved == NULL` 가드 추가로 프로세스 종료 데드락 원천 차단 및 `seconds` 상한 클램핑 |
+| **`net_beacon_engine.cpp`** | ① `NativeSendDirect`에서 deprecated `inet_addr()` 사용 시 잘못된 IP가 `INADDR_NONE`(`255.255.255.255` 브로드캐스트)으로 오인 전송되는 버그<br>② 리스너 스레드 포트 바인드 실패 시에도 `NativeStartBeaconListener`가 `TRUE` 반환<br>③ 512 슬롯 초과 시 최신 비콘 패킷 드롭 | ① `inet_pton` 엄격 검증 및 포트 범위(`1..65535`) 체크<br>② `g_hBindEvent` 수동 리셋 이벤트로 바인드 성패 동기 검증<br>③ 링버퍼 포화 시 가장 오래된 슬롯을 덮어쓰고 최신 비콘 유지 + `WSACleanup()` 추가 |
+| **`sys_power_hook.cpp`** | ① `NativeTurnOffMonitor`의 `SendMessage(HWND_BROADCAST, ...)` 영구 블로킹(데드락) 위험<br>② `NativeStartSessionHook()` 초기화 실패/타임아웃 시 `g_hWorkerThread` 핸들 및 `g_WorkerThreadId` 누수 가능성 | ① `SendMessageTimeoutW(..., SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, ...)` + `SendNotifyMessageW` 폴백 적용<br>② `g_HookRunning == FALSE` 실패 경로 핸들/스레드 ID 정리 및 `lpvReserved == NULL` 가드, 64슬롯 큐 덮어쓰기 적용 |
+| **`power_core_native.cpp`** | ① 고정 크기 `allNodes[1024]` 초과 환경 프로세스 누락 및 순환 트리 무한 재귀 가능<br>② `DLL_PROCESS_DETACH` 시 프로세스 종료(`lpvReserved != NULL`) 상태에서도 `CriticalSection` 진입/삭제 시도 위험 | ① `realloc` 동적 확장(1024 ➔ 최대 16384개) + `visited[]` 사이클 가드 + `GetCurrentProcessId()` 자기 자신 제외<br>② `lpvReserved == NULL` 가드 추가로 프로세스 종료 데드락 원천 차단 및 `seconds` 상한 클램핑 |
 | **`display_ddc_native.cpp`** | ① 전역 `CRITICAL_SECTION` 미초기화 및 `g_hDxva2Lib` 미해제<br>② 모니터 VESA `dwMin..dwMax` 비선형 범위 무시<br>③ 명세된 `NativeGetHardwareBrightness` 미구현 | ① `EnsureDxvaCS()` + `FreeLibrary` 해제<br>② `GetMonitorBrightness` 기반 동적 범위 스케일링<br>③ `NativeGetHardwareBrightness()` 정식 구현 |
-| **`disk_flush_native.c`** | ① 비관리자 환경에서 전체 볼륨 핸들 열기 실패 시 부분 성공 판단 오류 (`flushed > 0`만 검사)<br>② 단일 드라이브/단일 파일 플러시 부재 | ① `NativeFlushSingleDrive`, `NativeFlushFilePath` 추가<br>② `NativePreShutdownSync`가 `HKCU` 레지스트리 플러시 성공도 반영하도록 개선 |
-| **`low_level_input_idle_native.c`** | ① `currentTick >= dwTime` 분기 시 49.7일 롤오버 경계에서 `1ms` 오차(`0xFFFFFFFF - dwTime + currentTick`) | ① C 표준 부호 없는 32비트 감산 `(DWORD)(currentTick - lii.dwTime)` 단일식으로 1ms 오차 제거 |
-| **`commander_ping_scanner.c`** | ① `NativeSendWakeOnLan` 단독 호출 시 `WSAStartup` 미호출로 인한 `WSANOTINITIALISED (10093)` 실패 버그<br>② C 레벨 다중 PC 일괄 스캔 API 부재 | ① 스레드 안전 `EnsureScanWsa()` + `WSACleanup()` 추가<br>② `NativeSendWakeOnLanEx`(서브넷 브로드캐스트 병행) 및 32스레드 C 풀 `NativeBatchScanLanTargets` 신설 |
+| **`disk_flush_native.cpp`** | ① 비관리자 환경에서 전체 볼륨 핸들 열기 실패 시 부분 성공 판단 오류 (`flushed > 0`만 검사)<br>② 단일 드라이브/단일 파일 플러시 부재 | ① `NativeFlushSingleDrive`, `NativeFlushFilePath` 추가<br>② `NativePreShutdownSync`가 `HKCU` 레지스트리 플러시 성공도 반영하도록 개선 |
+| **`low_level_input_idle_native.cpp`** | ① `currentTick >= dwTime` 분기 시 49.7일 롤오버 경계에서 `1ms` 오차(`0xFFFFFFFF - dwTime + currentTick`) | ① C 표준 부호 없는 32비트 감산 `(DWORD)(currentTick - lii.dwTime)` 단일식으로 1ms 오차 제거 |
+| **`commander_ping_scanner.cpp`** | ① `NativeSendWakeOnLan` 단독 호출 시 `WSAStartup` 미호출로 인한 `WSANOTINITIALISED (10093)` 실패 버그<br>② C 레벨 다중 PC 일괄 스캔 API 부재 | ① 스레드 안전 `EnsureScanWsa()` + `WSACleanup()` 추가<br>② `NativeSendWakeOnLanEx`(서브넷 브로드캐스트 병행) 및 32스레드 C 풀 `NativeBatchScanLanTargets` 신설 |
 | **`native_bridge.py` & 앱 통합** | ① `lock_workstation_fast()` 및 `encrypt_schedule_payload()` 내 로컬 `import os` 섀도잉(`UnboundLocalError`) 위험<br>② 문서 명세 `set_hardware_brightness` 및 Core Audio·Idle 래퍼 함수 누락 | ① 로컬 `import os` 섀도잉 전면 제거 및 `set_hardware_brightness`, `get_master_volume`, `set_master_volume`, `set_master_mute`, `get_system_idle_ms`, `is_system_idle_for` 래퍼 완비<br>② `main.py`·`network_scheduler.py`·`schedule_share_builder.py`·`installer.py`·`build.bat`·`PowerController.iss`·`build_packages.py`·`scriptGenerators.ts` 전면 통합 |
 
 ---
@@ -154,8 +154,8 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 | 컴파일 방식 | 실행 스크립트 | 산출 위치 |
 | :--- | :--- | :--- |
-| **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` / `build.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (12개 DLL 자동 빌드 & 복사) |
-| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 12개 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.0.0.exe` & `PowerNetworkScheduler_Setup_v3.0.0.exe` |
+| **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` (`--cpp-only` 래퍼) / `build.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (12개 DLL 자동 빌드 & 복사) |
+| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 12개 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.0.1.exe` & `PowerNetworkScheduler_Setup_v3.0.1.exe` |
 | **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (12개 DLL 전체 Unpacked Multi-File 배포) |
 
 > **참고**: 상세 C ABI 시그니처와 개별 파라미터 규격은 [`docs/dll_specification.md`](./dll_specification.md)를 참조하십시오.

@@ -1,6 +1,6 @@
 # PowerController 강제 종료 플래그 (/f) 기술 및 운영 가이드 (Force Close Guide)
 
-본 문서는 **PowerController v2.6.0+** 및 **v3.0.0 Commercial (C++20 Win32 + WebView2)**에 걸쳐 적용되는 **실행 중인 프로그램 강제 종료 플래그(`force_close` / Windows `/f` 파라미터)**의 설계 배경, 기술적 동작 원리, 기본 활성화(Default: Enabled) 정책 및 안전 수칙을 기술합니다.
+본 문서는 **PowerController v2.6.0+** 및 **v3.0.1 Commercial (C++20 Win32 + WebView2)**에 걸쳐 적용되는 **실행 중인 프로그램 강제 종료 플래그(`force_close` / Windows `/f` 파라미터)**의 설계 배경, 기술적 동작 원리, 기본 활성화(Default: Enabled) 정책 및 안전 수칙을 기술합니다.
 
 ---
 

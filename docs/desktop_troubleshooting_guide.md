@@ -29,7 +29,7 @@
 
 ---
 
-### 🔴 원인 4: 설치 완료 후 `CreateProcess 실패; 코드 2. 지정된 파일을 찾을 수 없습니다.` (`PowerController.exe` 누락) (v3.0.0 해결)
+### 🔴 원인 4: 설치 완료 후 `CreateProcess 실패; 코드 2. 지정된 파일을 찾을 수 없습니다.` (`PowerController.exe` 누락) (v3.0.1 해결)
 * **상황**:
   * Visual Studio MSVC 컴파일 시 `<windows.h>`의 `min`/`max` 매크로가 C++20 `std::max`/`std::min`과 충돌하여 바이너리 빌드가 중단되거나, Inno Setup(`PowerController.iss`)에 `skipifsourcedoesntexist`가 지정되어 C++ 실행 파일이 빠져 있어도 설치 프로그램이 오류 없이 생성되던 문제가 있었습니다.
 * **영구 해결 조치**:
@@ -38,7 +38,7 @@
 
 ---
 
-### 🔴 원인 5: 대상 PC에서 `VCRUNTIME140.dll` / `MSVCP140.dll` 누락으로 앱이 실행되지 않는 현상 (v3.0.0 해결)
+### 🔴 원인 5: 대상 PC에서 `VCRUNTIME140.dll` / `MSVCP140.dll` 누락으로 앱이 실행되지 않는 현상 (v3.0.1 해결)
 * **상황**:
   * Visual C++ 재배포 가능 패키지(VC++ Redistributable)가 설치되지 않은 클린 Windows PC에서 동적 링크(`/MD`)된 C++ 바이너리나 12종 네이티브 DLL을 실행하면 시스템 오류 팝업과 함께 실행이 즉시 실패합니다.
 * **영구 해결 조치**:
@@ -46,10 +46,10 @@
 
 ---
 
-## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.0 적용 완료)
+## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.1 적용 완료)
 
 ### ✅ 해결책 A: `%LOCALAPPDATA%\PowerController\` 안전 저장소 격리 (`writableDataPath` & `executableDirectory`)
-PowerController v3.0.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
+PowerController v3.0.1 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
 
 1. **사용자 데이터 & WebView2 캐시 격리 (`writableDataPath`)**:
    * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장하며, 동일 PC 자동 연동 시 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`를 공유합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
@@ -60,7 +60,7 @@ PowerController v3.0.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 �
 
 ---
 
-### ✅ 해결책 B: 소스 코드 수정 후 C++20 & WebView2 재빌드 (`build_cpp.bat`)
+### ✅ 해결책 B: 소스 코드 수정 후 C++20 & WebView2 재빌드 (`build_cpp.bat` → `build_packages.py --cpp-only`)
 ```cmd
 npm run build
 build_cpp.bat
@@ -68,7 +68,7 @@ python scripts/build_packages.py
 ```
 1. `dist\index.html`, `dist\PowerController.png`, `dist\manifest.json` WebView2 UI 자산 최신화 (`npm run build`)
 2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증 (`build_packages.py`는 `--allow-stubs` 미지정 시 실제 Windows 바이너리/Inno Setup 빌드 성공을 강제 검증)
-3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.0.exe`** 및 **`PowerNetworkScheduler_Setup_v3.0.0.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
+3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.0.1.exe`** 및 **`PowerNetworkScheduler_Setup_v3.0.1.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
 
 ---
 
@@ -94,11 +94,11 @@ python scripts/build_packages.py
 
 ---
 
-## 📋 3. v3.0.0 Commercial 정상 반영 확인 체크리스트
+## 📋 3. v3.0.1 Commercial 정상 반영 확인 체크리스트
 
 빌드 완료 후 `PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
 
-- [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.0.0` / `proto_ver: "3.0"`으로 표시되는지 확인.
+- [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.0.1` / `proto_ver: "3.0"`으로 표시되는지 확인.
 - [ ] **헤더 로고 자산 및 베이지 초기 UI (`PowerController.exe`)**: 상단 인라인 `<PowerControllerLogo />`가 선명히 렌더링되고, 최초 시작 시 `beige` 테마·`860×630` 표준 4탭 유틸리티 화면(이모지 미노출, 설정 탭 내 간단한 연결 승인/해제만 표시)으로 동작하는지 확인.
 - [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 하위에 `WebView2Cache`, `.lic`, `site_secret.dat`, `pending_queue_v3.json`이 생성되고 재실행 후 유지되는지 확인.
 - [ ] **동일 PC 자동 연동 · LAN SAS 페어링 · TCP `9989` 상시 세션 (`PowerNetworkScheduler.exe`)**: 동일 PC 자동 연동(`same_pc_linked`) 및 원격 **[LAN 자동 탐지]** → 4자리 SAS 승인 페어링 → 오프라인 대기 큐 자동 전달 · 클라이언트 규칙 조회/동기화 · 타이머 일시정지/재개/취소가 동작하는지 확인.

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   RotateCcw,
@@ -66,6 +68,8 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
 
   const [keyInput, setKeyInput] = useState(licenseInfo.licenseKey || '');
   const [secretInput, setSecretInput] = useState(siteSecret);
+  const [showSecret, setShowSecret] = useState(false);
+  const [confirmResetArmed, setConfirmResetArmed] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedHwid, setCopiedHwid] = useState(false);
 
@@ -78,8 +82,27 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   }, [siteSecret]);
 
   useEffect(() => {
-    if (isOpen) setFeedback(null);
+    if (isOpen) {
+      setFeedback(null);
+      setConfirmResetArmed(false);
+      setShowSecret(false);
+    }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!confirmResetArmed) return;
+    const t = setTimeout(() => setConfirmResetArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmResetArmed]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -103,12 +126,23 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
 
   const mutedText = isLight ? (theme === 'beige' ? 'text-[#6c5942]' : 'text-slate-600') : 'text-slate-400';
 
-  const handleCopyHwid = () => {
+  const handleCopyHwid = async () => {
     try {
-      navigator.clipboard?.writeText(deviceHwid);
-    } catch {}
-    setCopiedHwid(true);
-    setTimeout(() => setCopiedHwid(false), 1600);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(deviceHwid);
+      setCopiedHwid(true);
+      setTimeout(() => setCopiedHwid(false), 1600);
+    } catch {
+      setFeedback({
+        ok: false,
+        text: L(
+          '클립보드 자동 복사가 차단되었습니다. HWID를 직접 선택해 복사하세요.',
+          'Clipboard copy was blocked. Please select and copy the HWID manually.'
+        ),
+      });
+    }
   };
 
   const handleActivate = async (e: React.FormEvent) => {
@@ -346,6 +380,11 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (licenseInfo.tier !== 'TRIAL' && !confirmResetArmed) {
+                      setConfirmResetArmed(true);
+                      return;
+                    }
+                    setConfirmResetArmed(false);
                     setKeyInput('');
                     onResetToTrial();
                     setFeedback({
@@ -353,10 +392,14 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                       text: L('Trial 에디션(최대 5대)으로 초기화되었습니다.', 'Reset to Trial edition (5 seats).'),
                     });
                   }}
-                  className={`px-2.5 py-2 border rounded-md font-semibold flex items-center gap-1 cursor-pointer ${inputBg}`}
+                  className={`px-2.5 py-2 border rounded-md font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                    confirmResetArmed
+                      ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+                      : inputBg
+                  }`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{L('초기화', 'Reset')}</span>
+                  <span>{confirmResetArmed ? L('초기화 확인?', 'Confirm Reset?') : L('초기화', 'Reset')}</span>
                 </button>
               </div>
             </form>
@@ -378,12 +421,24 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
               <label className={`text-[11px] font-semibold shrink-0 ${mutedText}`}>
                 {L('Site Shared Secret:', 'Site Shared Secret:')}
               </label>
-              <input
-                type="password"
-                value={secretInput}
-                onChange={e => setSecretInput(e.target.value)}
-                className={`flex-1 min-w-0 border rounded-md px-3 py-1.5 font-mono text-[11.5px] ${inputBg}`}
-              />
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type={showSecret ? 'text' : 'password'}
+                  aria-label={L('Site Shared Secret', 'Site Shared Secret')}
+                  value={secretInput}
+                  onChange={e => setSecretInput(e.target.value)}
+                  className={`w-full border rounded-md pl-3 pr-9 py-1.5 font-mono text-[11.5px] ${inputBg}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSecret((prev) => !prev)}
+                  aria-label={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
+                  title={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
+                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer hover:opacity-80 ${mutedText}`}
+                >
+                  {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleApplySecret}

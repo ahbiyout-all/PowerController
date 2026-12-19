@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Download,
   ExternalLink,
@@ -161,13 +161,27 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   onIdleLockMinutesChange,
   showInAppToast,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const L = (ko: string, en: string) => (isEn ? en : ko);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <div className={`w-full max-w-[480px] rounded-lg shadow-2xl overflow-hidden text-xs border ${windowBg}`}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={L('PowerController 환경설정', 'PowerController Settings')}
+        className={`w-full max-w-[480px] rounded-lg shadow-2xl overflow-hidden text-xs border ${windowBg}`}
+      >
         <div className={`border-b px-3.5 py-2.5 flex items-center justify-between font-bold ${titleBarBg}`}>
           <span className={`flex items-center gap-1.5 ${primaryText}`}>
             <Settings className="w-4 h-4 text-blue-500" />
@@ -175,6 +189,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
           </span>
           <button
             type="button"
+            aria-label={L('닫기', 'Close')}
             onClick={onClose}
             className="hover:bg-red-600 hover:text-white p-1 rounded cursor-pointer"
           >

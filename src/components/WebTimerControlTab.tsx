@@ -32,6 +32,7 @@ import {
 import { AppLang } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
 import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { getScheduleTargetHint } from '../utils/uxHelpers';
 import BatteryHistoryChart from './BatteryHistoryChart';
 import CommandCopier from './CommandCopier';
 import FavoritesManager from './FavoritesManager';
@@ -95,6 +96,7 @@ export interface WebTimerControlTabProps {
   onResetTimer: () => void;
   onTimerComplete: () => void;
   onQuickPreset: (minutes: number) => void;
+  onAddPresetTime?: (deltaSec: number) => void;
   onApplyDirectPreset: (totalSec: number) => void;
   onFavoriteSelect: (selectedMode: PowerMode, durationSec: number) => void;
   onNotify: (message: string, type?: 'info' | 'error' | 'success') => void;
@@ -134,6 +136,7 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
   onResetTimer,
   onTimerComplete,
   onQuickPreset,
+  onAddPresetTime,
   onApplyDirectPreset,
   onFavoriteSelect,
   onNotify,
@@ -149,6 +152,15 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
   });
 
   const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
+  const optionClass = isLight
+    ? theme === 'beige'
+      ? 'bg-[#f6efe4] text-[#2c2217]'
+      : 'bg-white text-slate-900'
+    : 'bg-gray-900 text-gray-100';
+  const scheduleHint =
+    runType === 'schedule' && timerState === 'idle'
+      ? getScheduleTargetHint(inputH, inputM, new Date(), lang)
+      : null;
 
   return (
     <div className="space-y-4 flex flex-col flex-1">
@@ -212,22 +224,22 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
                   : 'bg-black/20 dark:bg-white/5 border-gray-500/20 text-gray-100 hover:border-blue-500/50'
               }`}
             >
-              <option value="shutdown" className="bg-gray-900 text-gray-100">
+              <option value="shutdown" className={optionClass}>
                 1. {lang === 'en' ? 'Shutdown - Fully close apps & power off PC' : '시스템 종료 (Shutdown) - 모든 앱을 닫고 PC 전원을 완전히 끕니다'}
               </option>
-              <option value="restart" className="bg-gray-900 text-gray-100">
+              <option value="restart" className={optionClass}>
                 2. {lang === 'en' ? 'Restart - Safely reboot system OS' : '다시 시작 (Restart) - 운영체제를 안전하게 재부팅합니다'}
               </option>
-              <option value="sleep" className="bg-gray-900 text-gray-100">
+              <option value="sleep" className={optionClass}>
                 3. {lang === 'en' ? 'Sleep - Preserve memory into low-power standby' : '절전 모드 (Sleep) - 작업 상태를 RAM에 유지하고 저전력 대기로 전환'}
               </option>
-              <option value="screenoff" className="bg-gray-900 text-gray-100">
+              <option value="screenoff" className={optionClass}>
                 4. {lang === 'en' ? 'Screen Off - Turn display off while keeping tasks' : '화면 끄기 (Screen Off) - 백그라운드 유지 상태에서 모니터만 절전'}
               </option>
-              <option value="logout" className="bg-gray-900 text-gray-100">
+              <option value="logout" className={optionClass}>
                 5. {lang === 'en' ? 'Sign Out - Close user session safely' : '로그아웃 (Sign Out) - 현재 계정 세션을 안전하게 종료합니다'}
               </option>
-              <option value="alarm" className="bg-gray-900 text-gray-100">
+              <option value="alarm" className={optionClass}>
                 6. {lang === 'en' ? 'Alarm Only - Trigger alarm sound & alert without power off' : '알람 알림 (Alarm Only) - 전원 차단 없이 알림음과 팝업만 발생'}
               </option>
             </select>
@@ -246,14 +258,14 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
             {[
               {
                 id: 'shutdown' as const,
-                shortLabel: lang === 'en' ? 'Shut' : '종료',
+                shortLabel: lang === 'en' ? 'Shutdown' : '종료',
                 icon: Power,
                 activeBg: 'bg-gradient-to-b from-rose-500 to-rose-700 text-white shadow-lg shadow-rose-900/40 ring-1 ring-rose-400/50',
                 iconColor: 'text-rose-400 group-hover:text-rose-300',
               },
               {
                 id: 'restart' as const,
-                shortLabel: lang === 'en' ? 'Re' : '재시작',
+                shortLabel: lang === 'en' ? 'Restart' : '재시작',
                 icon: RotateCw,
                 activeBg: 'bg-gradient-to-b from-blue-500 to-blue-700 text-white shadow-lg shadow-blue-900/40 ring-1 ring-blue-400/50',
                 iconColor: 'text-blue-400 group-hover:text-blue-300',
@@ -267,14 +279,14 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
               },
               {
                 id: 'screenoff' as const,
-                shortLabel: lang === 'en' ? 'Scr' : '화면끔',
+                shortLabel: lang === 'en' ? 'Screen' : '화면끔',
                 icon: Monitor,
                 activeBg: 'bg-gradient-to-b from-amber-500 to-amber-700 text-white shadow-lg shadow-amber-900/40 ring-1 ring-amber-400/50',
                 iconColor: 'text-amber-400 group-hover:text-amber-300',
               },
               {
                 id: 'logout' as const,
-                shortLabel: lang === 'en' ? 'Log' : '로그아웃',
+                shortLabel: lang === 'en' ? 'Sign Out' : '로그아웃',
                 icon: LogOut,
                 activeBg: 'bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-lg shadow-emerald-900/40 ring-1 ring-emerald-400/50',
                 iconColor: 'text-emerald-400 group-hover:text-emerald-300',
@@ -292,6 +304,7 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
               return (
                 <button
                   key={modeItem.id}
+                  type="button"
                   onClick={() => onModeChange(modeItem.id)}
                   className={`group relative py-2.5 px-1 rounded-lg font-bold cursor-pointer transition-all duration-200 flex flex-col items-center justify-center gap-1.5 ${
                     active ? `${modeItem.activeBg} scale-[1.02]` : `${themeConfig.btnInactive} hover:scale-[1.02]`
@@ -362,11 +375,18 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
         }`}
       >
         {timerState === 'idle' ? (
-          <span className="text-4xl font-mono font-bold tracking-wider text-[#3b82f6] block">
-            {runType === 'timer'
-              ? `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:${inputS.toString().padStart(2, '0')}`
-              : `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:00`}
-          </span>
+          <div className="space-y-1">
+            <span className="text-4xl font-mono font-bold tracking-wider text-[#3b82f6] block">
+              {runType === 'timer'
+                ? `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:${inputS.toString().padStart(2, '0')}`
+                : `${inputH.toString().padStart(2, '0')}:${inputM.toString().padStart(2, '0')}:00`}
+            </span>
+            {scheduleHint && (
+              <span className={`text-xs font-semibold tabular-nums block ${themeConfig.subtext}`}>
+                {scheduleHint.label}
+              </span>
+            )}
+          </div>
         ) : (
           <div className="space-y-0.5">
             <span
@@ -516,10 +536,14 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
               </span>
               <input
                 type="number"
+                aria-label={runType === 'timer' ? (lang === 'en' ? 'Hours' : '시간') : (lang === 'en' ? 'Target Hour' : '실행 시')}
                 min={0}
-                max={23}
+                max={runType === 'schedule' ? 23 : 99}
                 value={inputH}
-                onChange={(e) => setInputH(Math.min(23, Math.max(0, parseInt(e.target.value, 10) || 0)))}
+                onChange={(e) => {
+                  const maxH = runType === 'schedule' ? 23 : 99;
+                  setInputH(Math.min(maxH, Math.max(0, parseInt(e.target.value, 10) || 0)));
+                }}
                 className={`w-16 text-center py-1.5 text-sm font-bold rounded font-mono transition-colors duration-300 focus:outline-none ${themeConfig.inputBox}`}
               />
             </div>
@@ -530,6 +554,7 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
               </span>
               <input
                 type="number"
+                aria-label={runType === 'timer' ? (lang === 'en' ? 'Minutes' : '분') : (lang === 'en' ? 'Target Minute' : '실행 분')}
                 min={0}
                 max={59}
                 value={inputM}
@@ -546,6 +571,7 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
                   </span>
                   <input
                     type="number"
+                    aria-label={lang === 'en' ? 'Seconds' : '초'}
                     min={0}
                     max={59}
                     value={inputS}
@@ -701,12 +727,17 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
               <div className="relative">
                 <select
                   defaultValue=""
+                  aria-label={lang === 'en' ? 'Quick time presets' : '빠른 시간 프리셋 선택'}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (!val) return;
                     if (val.startsWith('add:')) {
                       const mins = parseInt(val.split(':')[1], 10);
-                      onQuickPreset(mins);
+                      if (onAddPresetTime) {
+                        onAddPresetTime(mins * 60);
+                      } else {
+                        onQuickPreset(mins);
+                      }
                     } else if (val.startsWith('set:')) {
                       const totalSec = parseInt(val.split(':')[1], 10);
                       onApplyDirectPreset(totalSec);
@@ -714,28 +745,30 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
                     e.target.value = '';
                   }}
                   className={`w-full py-2 px-3 rounded-lg text-xs font-semibold appearance-none cursor-pointer pr-8 border shadow-inner ${
-                    theme === 'beige'
+                    theme === 'white'
+                      ? 'bg-white border-[#cbd5e1] text-[#0f172a]'
+                      : theme === 'beige'
                       ? 'bg-[#ebdcc9] border-[#c2aa8b] text-[#2c2217]'
                       : 'bg-black/20 dark:bg-white/5 border-gray-500/20 text-gray-200'
                   }`}
                 >
-                  <option value="">{lang === 'en' ? 'Frequently used time presets (Pull-down)...' : '자주 쓰는 시간 프리셋 풀다운...'}</option>
+                  <option value="" className={optionClass}>{lang === 'en' ? 'Frequently used time presets (Pull-down)...' : '자주 쓰는 시간 프리셋 풀다운...'}</option>
                   <optgroup label={lang === 'en' ? '+ Add Delay Time' : '+ 시간 추가 (현재 시간에 누적)'}>
-                    <option value="add:3">+3분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:5">+5분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:10">+10분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:15">+15분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:30">+30분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:45">+45분 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:60">+1시간 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:120">+2시간 {lang === 'en' ? 'Delay' : '추가'}</option>
-                    <option value="add:180">+3시간 {lang === 'en' ? 'Delay' : '추가'}</option>
+                    <option value="add:3" className={optionClass}>+3{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:5" className={optionClass}>+5{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:10" className={optionClass}>+10{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:15" className={optionClass}>+15{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:30" className={optionClass}>+30{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:45" className={optionClass}>+45{lang === 'en' ? 'm Add' : '분 추가'}</option>
+                    <option value="add:60" className={optionClass}>+1{lang === 'en' ? 'h Add' : '시간 추가'}</option>
+                    <option value="add:120" className={optionClass}>+2{lang === 'en' ? 'h Add' : '시간 추가'}</option>
+                    <option value="add:180" className={optionClass}>+3{lang === 'en' ? 'h Add' : '시간 추가'}</option>
                   </optgroup>
-                  <optgroup label={lang === 'en' ? 'Reset & Set Directly' : '즉시 지정 (지정 시간으로 타이머 리셋)'}>
-                    <option value="set:900">15분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                    <option value="set:1800">30분 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                    <option value="set:3600">1시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
-                    <option value="set:7200">2시간 {lang === 'en' ? 'Quick Preset' : '빠른 타이머 설정'}</option>
+                  <optgroup label={lang === 'en' ? 'Set Directly (Idle/Reset)' : '즉시 지정 (지정 시간으로 설정)'}>
+                    <option value="set:900" className={optionClass}>{lang === 'en' ? '15m Quick Preset' : '15분 빠른 타이머 설정'}</option>
+                    <option value="set:1800" className={optionClass}>{lang === 'en' ? '30m Quick Preset' : '30분 빠른 타이머 설정'}</option>
+                    <option value="set:3600" className={optionClass}>{lang === 'en' ? '1h Quick Preset' : '1시간 빠른 타이머 설정'}</option>
+                    <option value="set:7200" className={optionClass}>{lang === 'en' ? '2h Quick Preset' : '2시간 빠른 타이머 설정'}</option>
                   </optgroup>
                 </select>
                 <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -820,10 +853,8 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
             </a>
           </div>
           <button
-            onClick={() => {
-              onResetTimer();
-              onOpenLicense();
-            }}
+            type="button"
+            onClick={onOpenLicense}
             className={`${isLight ? (theme === 'white' ? 'text-slate-700 hover:text-blue-700' : 'text-[#5c4d38] hover:text-blue-700') : 'text-gray-300 hover:text-blue-400'} underline cursor-pointer font-semibold`}
           >
             {lang === 'en' ? 'View License & Terms Agreement Notice (EULA)' : '라이선스 및 약관 동의 고지서 (EULA)'}

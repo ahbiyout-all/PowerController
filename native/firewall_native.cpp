@@ -294,7 +294,7 @@ FIREWALL_API int NativeBatchRegisterSuite(const wchar_t* target_dir, const wchar
         wcsncpy(ver, version_str, 31);
         ver[31] = L'\0';
     } else {
-        wcscpy(ver, L"3.0.0");
+        wcscpy(ver, L"3.0.1");
     }
 
     /* Build executable paths */
@@ -414,7 +414,7 @@ FIREWALL_API int NativeBatchRemoveSuite(const wchar_t* version_str) {
         wcsncpy(ver, version_str, 31);
         ver[31] = L'\0';
     } else {
-        wcscpy(ver, L"3.0.0");
+        wcscpy(ver, L"3.0.1");
     }
 
     wchar_t cleanList[32][128];

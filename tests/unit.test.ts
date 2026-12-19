@@ -94,6 +94,17 @@ import {
   computeSecondsUntilClockTarget,
 } from '../src/utils/timerHelpers';
 import {
+  computeRuleNextDate,
+  formatRelativeDuration,
+  getScheduleTargetHint,
+  getTodayIsoLocal,
+  isDestructivePowerAction,
+  isWebSettingsDirty,
+  summarizeScheduleRules,
+} from '../src/utils/uxHelpers';
+import type { DraftSettingsState } from '../src/components/WebSettingsModal';
+import type { PowerSchedule } from '../src/types';
+import {
   detectBrowserLanguage,
   getInitialLanguage,
   saveLanguagePreference,
@@ -1245,8 +1256,130 @@ test('TS-16-01: attachFleetWsUpgrade enforces CSWSH, handles RFC 6455 control fr
   }
 });
 
+// ============================================================================
+// TS-17: UX Polish Helper Utilities Unit Tests
+// ============================================================================
 
+test('TS-17-01: formatRelativeDuration and getScheduleTargetHint distinguish Today vs Tomorrow', () => {
+  assert.equal(formatRelativeDuration(45, 'en'), '< 1m');
+  assert.equal(formatRelativeDuration(45, 'ko'), '1분 미만');
+  assert.equal(formatRelativeDuration(3 * 3600 + 15 * 60, 'en'), '3h 15m');
+  assert.equal(formatRelativeDuration(2 * 3600, 'ko'), '2시간');
 
+  const now = new Date(2026, 11, 19, 14, 30, 0, 0);
+  const todayHintEn = getScheduleTargetHint(16, 45, now, 'en');
+  assert.equal(todayHintEn.isTomorrow, false);
+  assert.equal(todayHintEn.formattedTime, '16:45');
+  assert.equal(todayHintEn.label, 'Today 16:45 (in 2h 15m)');
 
+  const tomorrowHintKo = getScheduleTargetHint(8, 0, now, 'ko');
+  assert.equal(tomorrowHintKo.isTomorrow, true);
+  assert.equal(tomorrowHintKo.formattedTime, '08:00');
+  assert.equal(tomorrowHintKo.label, '내일 08:00 (17시간 30분 후)');
+});
 
+test('TS-17-02: isDestructivePowerAction flags disruptive power modes accurately', () => {
+  assert.equal(isDestructivePowerAction('shutdown'), true);
+  assert.equal(isDestructivePowerAction('restart'), true);
+  assert.equal(isDestructivePowerAction('reboot'), true);
+  assert.equal(isDestructivePowerAction('sleep'), true);
+  assert.equal(isDestructivePowerAction('logout'), true);
+  assert.equal(isDestructivePowerAction('screenoff'), false);
+  assert.equal(isDestructivePowerAction('alarm'), false);
+});
 
+test('TS-17-03: getTodayIsoLocal, computeRuleNextDate, and summarizeScheduleRules handle once/daily/weekly/interval rules', () => {
+  const now = new Date(2026, 11, 19, 10, 0, 0, 0); // Saturday
+  assert.equal(getTodayIsoLocal(now), '2026-12-19');
+
+  const rules: PowerSchedule[] = [
+    {
+      id: 'r-past-once',
+      label: 'Expired once',
+      type: 'once',
+      mode: 'shutdown',
+      date: '2026-12-19',
+      time: '09:00',
+      forceCloseApps: true,
+      warningNotification: true,
+      isActive: true,
+      createdAt: now.toISOString(),
+    },
+    {
+      id: 'r-future-once',
+      label: 'Future once',
+      type: 'once',
+      mode: 'sleep',
+      date: '2026-12-20',
+      time: '08:30',
+      forceCloseApps: false,
+      warningNotification: true,
+      isActive: true,
+      createdAt: now.toISOString(),
+    },
+    {
+      id: 'r-daily-soon',
+      label: 'Lunch break',
+      type: 'daily',
+      mode: 'screenoff',
+      time: '12:00',
+      forceCloseApps: false,
+      warningNotification: false,
+      isActive: true,
+      createdAt: now.toISOString(),
+    },
+    {
+      id: 'r-inactive',
+      label: 'Disabled rule',
+      type: 'daily',
+      mode: 'shutdown',
+      time: '10:05',
+      forceCloseApps: true,
+      warningNotification: true,
+      isActive: false,
+      createdAt: now.toISOString(),
+    },
+  ];
+
+  assert.equal(computeRuleNextDate(rules[0], now), null);
+  assert.ok(computeRuleNextDate(rules[1], now) !== null);
+  assert.equal(computeRuleNextDate(rules[3], now), null);
+
+  const summary = summarizeScheduleRules(rules, now);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.active, 3);
+  assert.equal(summary.nextRule?.id, 'r-daily-soon');
+  assert.equal(summary.nextDate?.getHours(), 12);
+});
+
+test('TS-17-04: isWebSettingsDirty detects unsaved draft modifications', () => {
+  const baseline: DraftSettingsState = {
+    theme: 'beige',
+    soundTheme: 'classic',
+    soundVolume: 80,
+    soundFeedbackEnabled: true,
+    showCurrentTimeCompact: true,
+    widgetOpacity: 95,
+    mainOpacity: 100,
+    selectedFont: 'font-sans',
+    graceSeconds: 60,
+    hourlyChime: false,
+    startupTasksAlert: true,
+    lowBatteryAlert: true,
+    powerSavingMode: false,
+    widgetDesign: 'standard',
+    widgetWidth: 320,
+    clockFontSize: 12,
+    timerFontSize: 24,
+    forceCloseEnabled: true,
+    idleLockEnabled: false,
+    idleLockMinutes: 5,
+    networkReceiveEnabled: true,
+    hostAuthToken: '',
+  };
+
+  assert.equal(isWebSettingsDirty(null, baseline), false);
+  assert.equal(isWebSettingsDirty({ ...baseline }, baseline), false);
+  assert.equal(isWebSettingsDirty({ ...baseline, soundVolume: 40 }, baseline), true);
+  assert.equal(isWebSettingsDirty({ ...baseline, hostAuthToken: 'newsecret123' }, baseline), true);
+});

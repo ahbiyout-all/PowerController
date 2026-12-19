@@ -8,6 +8,7 @@ import {
 import { PowerMode, TimerState } from '../types';
 import { PowerControllerLogo } from './PowerControllerLogo';
 import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { isDestructivePowerAction } from '../utils/uxHelpers';
 
 export type CompactWidgetDesign = 'standard' | 'cyber_hud' | 'minimal_bar' | 'retro_led' | 'clean_card';
 
@@ -96,6 +97,7 @@ export default function CompactWidget({
 }: CompactWidgetProps) {
   const [showConfigDrawer, setShowConfigDrawer] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [confirmTriggerArmed, setConfirmTriggerArmed] = useState<boolean>(false);
 
   useEffect(() => {
     if (!showCurrentTimeCompact) return;
@@ -103,6 +105,16 @@ export default function CompactWidget({
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [showCurrentTimeCompact]);
+
+  useEffect(() => {
+    if (!confirmTriggerArmed) return;
+    const timeout = setTimeout(() => setConfirmTriggerArmed(false), 4000);
+    return () => clearTimeout(timeout);
+  }, [confirmTriggerArmed]);
+
+  useEffect(() => {
+    setConfirmTriggerArmed(false);
+  }, [powerMode, timerState]);
 
   const isLightTheme =
     Boolean(currentThemeConfig?.text?.includes('#0f172a')) ||
@@ -189,72 +201,76 @@ export default function CompactWidget({
 
           {/* Window Width Slider */}
           <div>
-            <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
+            <div className={`flex items-center justify-between font-medium mb-1 ${lightDrawer ? 'text-slate-700' : 'text-gray-400'}`}>
               <span>{lang === 'en' ? 'Window Width' : '상단창 가로 크기'}</span>
-              <span className="font-mono text-blue-400 font-bold">{widgetWidth}px</span>
+              <span className={`font-mono font-bold ${lightDrawer ? 'text-blue-700' : 'text-blue-400'}`}>{widgetWidth}px</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[13.5px] text-gray-500">260</span>
+              <span className={`text-[13.5px] ${lightDrawer ? 'text-slate-500' : 'text-gray-500'}`}>260</span>
               <input
                 type="range"
+                aria-label={lang === 'en' ? 'Widget width' : '상단창 가로 크기'}
                 min={260}
                 max={440}
                 step={10}
                 value={widgetWidth}
                 onChange={(e) => setWidgetWidth(parseInt(e.target.value, 10))}
-                className="flex-1 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                className={`flex-1 h-1 rounded-lg appearance-none cursor-pointer accent-blue-500 ${lightDrawer ? 'bg-slate-300' : 'bg-gray-700'}`}
               />
-              <span className="text-[13.5px] text-gray-500">440</span>
+              <span className={`text-[13.5px] ${lightDrawer ? 'text-slate-500' : 'text-gray-500'}`}>440</span>
             </div>
           </div>
 
           {/* Clock & Timer Font Size Sliders */}
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
+              <div className={`flex items-center justify-between font-medium mb-1 ${lightDrawer ? 'text-slate-700' : 'text-gray-400'}`}>
                 <span>{lang === 'en' ? 'Clock Size' : '시계 크기'}</span>
-                <span className="font-mono text-blue-400 font-bold">{clockFontSize}px</span>
+                <span className={`font-mono font-bold ${lightDrawer ? 'text-blue-700' : 'text-blue-400'}`}>{clockFontSize}px</span>
               </div>
               <input
                 type="range"
+                aria-label={lang === 'en' ? 'Clock font size' : '시계 크기'}
                 min={8}
                 max={28}
                 step={1}
                 value={clockFontSize}
                 onChange={(e) => setClockFontSize(parseInt(e.target.value, 10))}
-                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                className={`w-full h-1 rounded-lg appearance-none cursor-pointer accent-blue-500 ${lightDrawer ? 'bg-slate-300' : 'bg-gray-700'}`}
               />
             </div>
             <div>
-              <div className="flex items-center justify-between text-gray-400 font-medium mb-1">
+              <div className={`flex items-center justify-between font-medium mb-1 ${lightDrawer ? 'text-slate-700' : 'text-gray-400'}`}>
                 <span>{lang === 'en' ? 'Timer Size' : '타이머 크기'}</span>
-                <span className="font-mono text-blue-400 font-bold">{timerFontSize}px</span>
+                <span className={`font-mono font-bold ${lightDrawer ? 'text-blue-700' : 'text-blue-400'}`}>{timerFontSize}px</span>
               </div>
               <input
                 type="range"
+                aria-label={lang === 'en' ? 'Timer font size' : '타이머 크기'}
                 min={16}
                 max={38}
                 step={1}
                 value={timerFontSize}
                 onChange={(e) => setTimerFontSize(parseInt(e.target.value, 10))}
-                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                className={`w-full h-1 rounded-lg appearance-none cursor-pointer accent-blue-500 ${lightDrawer ? 'bg-slate-300' : 'bg-gray-700'}`}
               />
             </div>
           </div>
 
           {/* Opacity & Current Time Toggle */}
           <div className={`flex items-center justify-between pt-1 border-t ${lightDrawer ? 'border-black/10' : 'border-gray-700/50'}`}>
-            <div className={`flex items-center gap-1.5 ${lightDrawer ? 'text-slate-600' : 'text-gray-400'}`}>
+            <div className={`flex items-center gap-1.5 ${lightDrawer ? 'text-slate-700' : 'text-gray-400'}`}>
               <Eye className="w-3 h-3 text-blue-500" />
               <span>{widgetOpacity}%</span>
               <input
                 type="range"
+                aria-label={lang === 'en' ? 'Widget opacity' : '위젯 투명도'}
                 min={20}
                 max={100}
                 step={5}
                 value={widgetOpacity}
                 onChange={(e) => handleWidgetOpacityChange(parseInt(e.target.value, 10))}
-                className="w-16 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                className={`w-16 h-1 rounded-lg appearance-none cursor-pointer accent-blue-500 ${lightDrawer ? 'bg-slate-300' : 'bg-gray-700'}`}
               />
             </div>
 
@@ -275,12 +291,15 @@ export default function CompactWidget({
   };
 
   // Common Action Controls (Start/Pause/Reset)
-  const renderControlButtons = () => (
+  const renderControlButtons = () => {
+    const needsConfirm = isDestructivePowerAction(powerMode);
+    return (
     <div className="grid grid-cols-2 gap-2">
       {timerState === 'idle' ? (
         <button
+          type="button"
           onClick={handleStartTimer}
-          className="col-span-2 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-[13.5px] font-bold transition-transform active:scale-95 flex items-center justify-center gap-1.5 shadow-md"
+          className="col-span-2 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-[13.5px] font-bold transition-transform active:scale-95 flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
         >
           <Play className="w-3.5 h-3.5 fill-white" />
           {lang === 'en' ? 'Start Timer' : '타이머 가동 시작'}
@@ -289,39 +308,61 @@ export default function CompactWidget({
         <>
           {timerState === 'running' ? (
             <button
+              type="button"
               onClick={handlePauseTimer}
-              className="py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-xl text-[13.5px] font-semibold flex items-center justify-center gap-1 shadow"
+              className="py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-xl text-[13.5px] font-semibold flex items-center justify-center gap-1 shadow cursor-pointer"
             >
               <Pause className="w-3.5 h-3.5" />
               {lang === 'en' ? 'Pause' : '일시정지'}
             </button>
           ) : (
             <button
+              type="button"
               onClick={handleResumeTimer}
-              className="py-2 bg-green-600 hover:bg-green-500 text-white rounded-xl text-[13.5px] font-semibold flex items-center justify-center gap-1 shadow"
+              className="py-2 bg-green-600 hover:bg-green-500 text-white rounded-xl text-[13.5px] font-semibold flex items-center justify-center gap-1 shadow cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-white" />
               {lang === 'en' ? 'Resume' : '재개'}
             </button>
           )}
           <button
+            type="button"
             onClick={handleResetTimer}
-            className={`py-2 bg-gray-500/20 hover:bg-gray-500/30 rounded-xl text-[13.5px] font-semibold border border-gray-500/25 flex items-center justify-center gap-1 ${currentThemeConfig.text}`}
+            className={`py-2 bg-gray-500/20 hover:bg-gray-500/30 rounded-xl text-[13.5px] font-semibold border border-gray-500/25 flex items-center justify-center gap-1 cursor-pointer ${currentThemeConfig.text}`}
           >
             <RotateCcw className="w-3.5 h-3.5" />
             {lang === 'en' ? 'Reset' : '리셋'}
           </button>
           <button
-            onClick={handleTimerComplete}
-            className="col-span-2 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-[13.5px] font-bold flex items-center justify-center gap-1 shadow-sm"
+            type="button"
+            onClick={() => {
+              if (needsConfirm && !confirmTriggerArmed) {
+                setConfirmTriggerArmed(true);
+                return;
+              }
+              setConfirmTriggerArmed(false);
+              handleTimerComplete();
+            }}
+            className={`col-span-2 py-1.5 text-white rounded-xl text-[13.5px] font-bold flex items-center justify-center gap-1 shadow-sm cursor-pointer transition-colors ${
+              confirmTriggerArmed
+                ? 'bg-red-700 hover:bg-red-600 ring-2 ring-amber-400'
+                : 'bg-rose-600 hover:bg-rose-500'
+            }`}
           >
             <Power className="w-3 h-3" />
-            {lang === 'en' ? 'Trigger Action Now' : '즉시 예약 동작 격발'}
+            {confirmTriggerArmed
+              ? lang === 'en'
+                ? `Click Again: Confirm ${getPowerModeKorean(powerMode)}`
+                : `한 번 더 클릭: [${getPowerModeKorean(powerMode)}] 실행`
+              : lang === 'en'
+              ? 'Trigger Action Now'
+              : '즉시 예약 동작 격발'}
           </button>
         </>
       )}
     </div>
-  );
+    );
+  };
 
   // Time dialing input for idle state
   const renderDialerInput = (forceDark = false) => {
@@ -334,28 +375,31 @@ export default function CompactWidget({
         <div className={`flex items-center justify-center gap-1.5 my-1 ${lightDialer ? 'text-slate-700' : 'text-white'}`}>
           <input
             type="number"
+            aria-label={lang === 'en' ? 'Hours' : '시간'}
             min={0}
-            max={23}
+            max={99}
             value={inputH}
-            onChange={(e) => setInputH(Math.min(23, Math.max(0, parseInt(e.target.value) || 0)))}
+            onChange={(e) => setInputH(Math.min(99, Math.max(0, parseInt(e.target.value, 10) || 0)))}
             className={dialerInputCls}
           />
           <span>:</span>
           <input
             type="number"
+            aria-label={lang === 'en' ? 'Minutes' : '분'}
             min={0}
             max={59}
             value={inputM}
-            onChange={(e) => setInputM(Math.min(59, Math.max(0, parseInt(e.target.value) || 0)))}
+            onChange={(e) => setInputM(Math.min(59, Math.max(0, parseInt(e.target.value, 10) || 0)))}
             className={dialerInputCls}
           />
           <span>:</span>
           <input
             type="number"
+            aria-label={lang === 'en' ? 'Seconds' : '초'}
             min={0}
             max={59}
             value={inputS}
-            onChange={(e) => setInputS(Math.min(59, Math.max(0, parseInt(e.target.value) || 0)))}
+            onChange={(e) => setInputS(Math.min(59, Math.max(0, parseInt(e.target.value, 10) || 0)))}
             className={dialerInputCls}
           />
         </div>
@@ -666,7 +710,8 @@ export default function CompactWidget({
       >
         <div className="rounded-full shadow-2xl border border-blue-500/50 bg-gray-900/95 px-3 py-2 text-white flex items-center justify-between gap-2 transition-colors duration-300 ease-in-out">
           {/* Mode icon indicator */}
-          <div 
+          <button
+            type="button"
             onClick={() => {
               const nextIdx = (actionItems.findIndex(a => a.id === powerMode) + 1) % actionItems.length;
               handleModeChange(actionItems[nextIdx].id);
@@ -675,10 +720,11 @@ export default function CompactWidget({
               powerMode === 'shutdown' ? 'bg-rose-600 text-white' : 'bg-blue-600 text-white'
             }`}
             title={lang === 'en' ? 'Click to cycle mode' : '클릭하여 전원 동작 변경'}
+            aria-label={lang === 'en' ? 'Cycle power mode' : '전원 동작 변경'}
           >
             <Power className="w-3 h-3" />
             <span>{getPowerModeKorean(powerMode)}</span>
-          </div>
+          </button>
 
           {/* Center / Middle Content: Clock & Timer */}
           <div className="flex-1 min-h-0 flex items-center justify-center gap-2 font-mono transition-all duration-300 ease-in-out">
@@ -785,10 +831,22 @@ export default function CompactWidget({
             )}
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => setShowConfigDrawer(!showConfigDrawer)} className="p-1 hover:text-white">
+            <button
+              type="button"
+              onClick={() => setShowConfigDrawer(!showConfigDrawer)}
+              className="p-1 hover:text-white cursor-pointer"
+              aria-label={lang === 'en' ? 'Widget options' : '위젯 옵션'}
+              title={lang === 'en' ? 'Widget options' : '위젯 옵션'}
+            >
               <Sliders className="w-3 h-3" />
             </button>
-            <button onClick={toggleAlwaysOnTop} className="p-1 hover:text-white">
+            <button
+              type="button"
+              onClick={toggleAlwaysOnTop}
+              className="p-1 hover:text-white cursor-pointer"
+              aria-label={lang === 'en' ? 'Maximize to main window' : '전체 창으로 복귀'}
+              title={lang === 'en' ? 'Maximize to main window' : '전체 창으로 복귀'}
+            >
               <Maximize2 className="w-3 h-3" />
             </button>
           </div>

@@ -4,11 +4,11 @@
 
 ---
 
-## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요 (Commercial v3.0.0)
+## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요 (Commercial v3.0.1)
 
-PowerController v3.0.0 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 기반의 암호화 포트 및 인증 계층을 사용합니다:
+PowerController v3.0.1 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 기반의 암호화 포트 및 인증 계층을 사용합니다:
 
-| 포트 번호 | 프로토콜 | 용도 및 기능 | v3.0.0 기본 보안 요구사항 |
+| 포트 번호 | 프로토콜 | 용도 및 기능 | v3.0.1 기본 보안 요구사항 |
 | :--- | :--- | :--- | :--- |
 | **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 제한된 `lan_discover` / `pair_request` 핸드셰이크, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±60s` / Nonce `ReplayGuard` (사전 페어링 평문은 `isAllowedPairingOp` 4종만 허용) |
 | **TCP 9989** | TCP | 상시 양방향 실시간 세션 (타이머/규칙 푸시, 원격 타이머 제어, 대기 큐 플러시) | `EnvelopeV3` NDJSON 프레임 + `ReplayGuard` 필수 검증 + `session_auth` 검증 + 시크릿 회전 시 `disconnectAllSessions()` 즉시 종료 |

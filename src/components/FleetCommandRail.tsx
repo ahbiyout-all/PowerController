@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
+  Check,
   CheckSquare,
+  Copy,
   FileSpreadsheet,
   Monitor,
   Moon,
@@ -18,6 +21,7 @@ import {
 import { LabDevice, LabScheduleProfile } from '../types';
 import { AppLang } from '../utils/i18n';
 import { LAB_SCHEDULE_PROFILES } from '../utils/fleetRosterUtils';
+import { isDestructivePowerAction } from '../utils/uxHelpers';
 import type { FleetBatchActionOpts } from './FleetHostMatrix';
 
 export interface FleetCommandRailProps {
@@ -77,6 +81,47 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
 }) => {
   const isEn = lang === 'en';
   const L = (ko: string, en: string) => (isEn ? en : ko);
+
+  const [armedBatchAction, setArmedBatchAction] = useState<{
+    label: string;
+    cmd: 'shutdown' | 'reboot' | 'sleep';
+  } | null>(null);
+  const [copiedLogs, setCopiedLogs] = useState(false);
+
+  useEffect(() => {
+    if (!armedBatchAction) return;
+    const t = setTimeout(() => setArmedBatchAction(null), 5000);
+    return () => clearTimeout(t);
+  }, [armedBatchAction]);
+
+  useEffect(() => {
+    if (selectedIps.length === 0) setArmedBatchAction(null);
+  }, [selectedIps.length]);
+
+  const noSelection = selectedIps.length === 0;
+
+  const triggerPowerAction = (label: string, cmd: 'shutdown' | 'reboot' | 'sleep' | 'screenoff' | 'alarm') => {
+    if (noSelection || batchRunning) return;
+    if (isDestructivePowerAction(cmd) && (cmd === 'shutdown' || cmd === 'reboot' || cmd === 'sleep')) {
+      if (armedBatchAction?.cmd !== cmd) {
+        setArmedBatchAction({ label, cmd });
+        return;
+      }
+      setArmedBatchAction(null);
+    }
+    onRunBatch(label, selectedIps, { kind: 'power', cmd });
+  };
+
+  const handleCopyLogs = async () => {
+    if (consoleLogs.length === 0) return;
+    try {
+      await navigator.clipboard?.writeText(consoleLogs.join('\n'));
+      setCopiedLogs(true);
+      setTimeout(() => setCopiedLogs(false), 1600);
+    } catch {
+      setCopiedLogs(false);
+    }
+  };
 
   return (
     <div className="lg:col-span-4 lg:sticky lg:top-3 space-y-2.5 min-w-0">
@@ -194,48 +239,97 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
             TCP 9988
           </span>
         </div>
+        {noSelection && (
+          <div className={`text-[10.5px] px-2 py-1.5 rounded border ${cardSurface} ${subText}`}>
+            {L(
+              '선택된 PC가 없습니다. 위 목록에서 대상 PC를 선택하거나 [표시 전체] / [온라인만]을 클릭하세요.',
+              'No PCs selected. Pick hosts from the matrix or click All Visible / Online Only.'
+            )}
+          </div>
+        )}
+        {armedBatchAction && selectedIps.length > 0 && (
+          <div
+            className={`text-[10.5px] px-2.5 py-2 rounded border flex items-center justify-between gap-2 ${
+              isLight
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 font-bold min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+              <span className="truncate">
+                {L(
+                  `${selectedIps.length}대에 [${armedBatchAction.label}] 실행 확인`,
+                  `Confirm ${armedBatchAction.label} on ${selectedIps.length} PC${selectedIps.length === 1 ? '' : 's'}?`
+                )}
+              </span>
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => triggerPowerAction(armedBatchAction.label, armedBatchAction.cmd)}
+                className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white font-bold cursor-pointer"
+              >
+                {L('실행', 'Run')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setArmedBatchAction(null)}
+                className={`px-1.5 py-0.5 rounded border font-semibold cursor-pointer ${subtleBtn}`}
+              >
+                {L('취소', 'Cancel')}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
-            disabled={batchRunning}
-            onClick={() => onRunBatch(L('즉시 종료', 'Shutdown'), selectedIps, { kind: 'power', cmd: 'shutdown' })}
-            className="py-1.5 px-2 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+            disabled={batchRunning || noSelection}
+            onClick={() => triggerPowerAction(L('즉시 종료', 'Shutdown'), 'shutdown')}
+            className={`py-1.5 px-2 bg-red-600 hover:bg-red-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+              armedBatchAction?.cmd === 'shutdown' ? 'ring-2 ring-amber-400' : ''
+            }`}
           >
             <Power className="w-3 h-3 shrink-0" />
             <span>{L('종료', 'Shutdown')}</span>
           </button>
           <button
             type="button"
-            disabled={batchRunning}
-            onClick={() => onRunBatch(L('즉시 재시작', 'Reboot'), selectedIps, { kind: 'power', cmd: 'reboot' })}
-            className="py-1.5 px-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+            disabled={batchRunning || noSelection}
+            onClick={() => triggerPowerAction(L('즉시 재시작', 'Reboot'), 'reboot')}
+            className={`py-1.5 px-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+              armedBatchAction?.cmd === 'reboot' ? 'ring-2 ring-amber-300' : ''
+            }`}
           >
             <RotateCw className="w-3 h-3 shrink-0" />
             <span>{L('재시작', 'Reboot')}</span>
           </button>
           <button
             type="button"
-            disabled={batchRunning}
-            onClick={() => onRunBatch(L('절전', 'Sleep'), selectedIps, { kind: 'power', cmd: 'sleep' })}
-            className="py-1.5 px-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+            disabled={batchRunning || noSelection}
+            onClick={() => triggerPowerAction(L('절전', 'Sleep'), 'sleep')}
+            className={`py-1.5 px-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${
+              armedBatchAction?.cmd === 'sleep' ? 'ring-2 ring-amber-400' : ''
+            }`}
           >
             <Moon className="w-3 h-3 shrink-0" />
             <span>{L('절전', 'Sleep')}</span>
           </button>
           <button
             type="button"
-            disabled={batchRunning}
-            onClick={() => onRunBatch(L('화면끔', 'ScreenOff'), selectedIps, { kind: 'power', cmd: 'screenoff' })}
-            className="py-1.5 px-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+            disabled={batchRunning || noSelection}
+            onClick={() => triggerPowerAction(L('화면끔', 'ScreenOff'), 'screenoff')}
+            className="py-1.5 px-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Monitor className="w-3 h-3 shrink-0" />
             <span>{L('화면끔', 'Screen')}</span>
           </button>
           <button
             type="button"
-            disabled={batchRunning}
-            onClick={() => onRunBatch(L('비상 알람', 'Alarm'), selectedIps, { kind: 'power', cmd: 'alarm' })}
-            className="col-span-2 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+            disabled={batchRunning || noSelection}
+            onClick={() => triggerPowerAction(L('비상 알람', 'Alarm'), 'alarm')}
+            className="col-span-2 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Bell className="w-3 h-3 shrink-0" />
             <span>{L('비상 알람 송출', 'Send Alarm')}</span>
@@ -307,7 +401,7 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
           </select>
           <button
             type="button"
-            disabled={batchRunning}
+            disabled={batchRunning || noSelection}
             onClick={() => {
               const daysCsv = activeProfile.id === 'weekend-maint' ? '0' : '1,2,3,4,5';
               onRunBatch(
@@ -326,7 +420,7 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
                 }
               );
             }}
-            className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Send className="w-3 h-3" />
             <span>{L('일괄 배포', 'Deploy')}</span>
@@ -346,9 +440,20 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
             <Terminal className="w-3.5 h-3.5 text-emerald-500" />
             <span>{L('TCP 9988 ACK 실시간 콘솔', 'TCP 9988 ACK Console')}</span>
           </span>
-          <button type="button" onClick={onClearConsoleLogs} className="hover:underline cursor-pointer">
-            {L('비우기', 'Clear')}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={consoleLogs.length === 0}
+              onClick={handleCopyLogs}
+              className="hover:underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
+            >
+              {copiedLogs ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedLogs ? L('복사됨', 'Copied') : L('복사', 'Copy')}</span>
+            </button>
+            <button type="button" onClick={onClearConsoleLogs} className="hover:underline cursor-pointer">
+              {L('비우기', 'Clear')}
+            </button>
+          </div>
         </div>
         <div className="max-h-36 overflow-y-auto space-y-1 [scrollbar-width:thin]">
           {consoleLogs.length === 0 ? (

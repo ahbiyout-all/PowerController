@@ -16,6 +16,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { getScheduleTargetHint } from '../utils/uxHelpers';
 
 export type PowerModeType = 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm';
 export type SoundEffectTrigger = 'buttonClick' | 'warningTick' | 'hourlyChime' | 'timerAlarm' | 'actionSuccess';
@@ -120,6 +121,11 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
   });
 
   const isFinalTenSeconds = isFinalTenSecondsActive(isTimerRunning, remainingSeconds, isTimerPaused);
+  const langKey = L('ko', 'en') as 'ko' | 'en';
+  const scheduleHint =
+    !isTimerRunning && runType === 'schedule'
+      ? getScheduleTargetHint(inputH, inputM, new Date(), langKey)
+      : null;
 
   return (
     <div className="space-y-3">
@@ -182,11 +188,8 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                   : isFinalTenSeconds
                   ? L('잠시 후 동작 실행', 'Executing Imminently')
                   : L('카운트다운 실행 중', 'Countdown Running')
-                : runType === 'schedule'
-                ? L(
-                    `목표 시각: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`,
-                    `Target: ${String(Math.min(23, inputH)).padStart(2, '0')}:${String(Math.min(59, inputM)).padStart(2, '0')} (24h)`
-                  )
+                : runType === 'schedule' && scheduleHint
+                ? L(`목표: ${scheduleHint.label}`, `Target: ${scheduleHint.label}`)
                 : L('대기 상태 (실행 준비)', 'Standby (Ready)')}
             </div>
             <div
@@ -224,6 +227,24 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                   : L('알람 알림', 'Alarm Only')}
               </span>
             </div>
+            {isTimerRunning && (
+              <div className="mt-3 flex items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addPresetTime(5 * 60)}
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-bold font-mono tabular-nums border cursor-pointer transition-colors ${subtleBtnBg}`}
+                >
+                  {L('+5분 연장', '+5m Extend')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addPresetTime(10 * 60)}
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-bold font-mono tabular-nums border cursor-pointer transition-colors ${subtleBtnBg}`}
+                >
+                  {L('+10분 연장', '+10m Extend')}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Primary Execution Buttons */}
@@ -374,6 +395,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                   <div className={`flex items-center border rounded ${inputFieldBg}`}>
                     <input
                       type="number"
+                      aria-label={runType === 'schedule' ? L('실행 시', 'Target Hour') : L('시간', 'Hours')}
                       min="0"
                       max={runType === 'schedule' ? 23 : 99}
                       value={inputH}
@@ -386,15 +408,17 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                     <div className={`flex flex-col border-l ${subtleDivider}`}>
                       <button
                         type="button"
+                        aria-label={L('시간 증가', 'Increase hours')}
                         onClick={() => setInputH((prev) => Math.min(runType === 'schedule' ? 23 : 99, prev + 1))}
-                        className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                        className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                       >
                         <ChevronUp className="w-2.5 h-2.5" />
                       </button>
                       <button
                         type="button"
+                        aria-label={L('시간 감소', 'Decrease hours')}
                         onClick={() => setInputH((prev) => Math.max(0, prev - 1))}
-                        className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                        className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                       >
                         <ChevronDown className="w-2.5 h-2.5" />
                       </button>
@@ -408,6 +432,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                   <div className={`flex items-center border rounded ${inputFieldBg}`}>
                     <input
                       type="number"
+                      aria-label={runType === 'schedule' ? L('실행 분', 'Target Minute') : L('분', 'Minutes')}
                       min="0"
                       max="59"
                       value={inputM}
@@ -417,15 +442,17 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                     <div className={`flex flex-col border-l ${subtleDivider}`}>
                       <button
                         type="button"
+                        aria-label={L('분 증가', 'Increase minutes')}
                         onClick={() => setInputM((prev) => Math.min(59, prev + 1))}
-                        className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                        className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                       >
                         <ChevronUp className="w-2.5 h-2.5" />
                       </button>
                       <button
                         type="button"
+                        aria-label={L('분 감소', 'Decrease minutes')}
                         onClick={() => setInputM((prev) => Math.max(0, prev - 1))}
-                        className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                        className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                       >
                         <ChevronDown className="w-2.5 h-2.5" />
                       </button>
@@ -440,6 +467,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                     <div className={`flex items-center border rounded ${inputFieldBg}`}>
                       <input
                         type="number"
+                        aria-label={L('초', 'Seconds')}
                         min="0"
                         max="59"
                         value={inputS}
@@ -449,15 +477,17 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
                       <div className={`flex flex-col border-l ${subtleDivider}`}>
                         <button
                           type="button"
+                          aria-label={L('초 증가', 'Increase seconds')}
                           onClick={() => setInputS((prev) => Math.min(59, prev + 1))}
-                          className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                          className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                         >
                           <ChevronUp className="w-2.5 h-2.5" />
                         </button>
                         <button
                           type="button"
+                          aria-label={L('초 감소', 'Decrease seconds')}
                           onClick={() => setInputS((prev) => Math.max(0, prev - 1))}
-                          className={`px-1 ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
+                          className={`px-1 cursor-pointer ${isLight ? 'hover:bg-black/10 text-slate-700' : 'hover:bg-white/10 text-slate-300'}`}
                         >
                           <ChevronDown className="w-2.5 h-2.5" />
                         </button>

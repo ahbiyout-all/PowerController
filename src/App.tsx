@@ -52,6 +52,7 @@ import {
   shouldShowFinalWarningOverlay,
   computeExtendedRemainingSeconds,
 } from './utils/timerHelpers';
+import { isWebSettingsDirty } from './utils/uxHelpers';
 import { FinalWarningOverlay } from './components/FinalWarningOverlay';
 import { DesktopSessionLockOverlay } from './components/DesktopSessionLockOverlay';
 import {
@@ -1440,6 +1441,29 @@ export default function App() {
                 onResetTimer={handleResetTimer}
                 onTimerComplete={handleTimerComplete}
                 onQuickPreset={handleQuickPreset}
+                onAddPresetTime={(deltaSec) => {
+                  const baseSec =
+                    timerState === 'idle'
+                      ? inputH * 3600 + inputM * 60 + inputS
+                      : secondsRemaining;
+                  const nextSec = computeExtendedRemainingSeconds(baseSec, deltaSec);
+                  const h = Math.floor(nextSec / 3600);
+                  const m = Math.floor((nextSec % 3600) / 60);
+                  const s = nextSec % 60;
+                  setInputH(h);
+                  setInputM(m);
+                  setInputS(s);
+                  setTotalSeconds(Math.max(totalSeconds, nextSec));
+                  setSecondsRemaining(nextSec);
+                  soundEngine.play(soundTheme, 'buttonClick');
+                  const minsAdded = Math.round(deltaSec / 60);
+                  triggerNotification(
+                    lang === 'en'
+                      ? `Added +${minsAdded >= 60 ? `${minsAdded / 60}h` : `${minsAdded}m`} (${formatTimeStr(nextSec)})`
+                      : `+${minsAdded >= 60 ? `${minsAdded / 60}시간` : `${minsAdded}분`} 추가됨 (${formatTimeStr(nextSec)})`,
+                    'success'
+                  );
+                }}
                 onApplyDirectPreset={(totalSec) => {
                   const h = Math.floor(totalSec / 3600);
                   const m = Math.floor((totalSec % 3600) / 60);
@@ -1637,6 +1661,30 @@ export default function App() {
         onResetLangAuto={handleResetLangAuto}
         windowBgClass={currentThemeConfig.windowBg}
         textClass={currentThemeConfig.text}
+        hasUnsavedChanges={isWebSettingsDirty(draftSettings, {
+          theme,
+          soundTheme,
+          soundVolume,
+          soundFeedbackEnabled,
+          showCurrentTimeCompact,
+          widgetOpacity,
+          mainOpacity,
+          selectedFont,
+          graceSeconds,
+          hourlyChime,
+          startupTasksAlert,
+          lowBatteryAlert,
+          powerSavingMode,
+          widgetDesign,
+          widgetWidth,
+          clockFontSize,
+          timerFontSize,
+          forceCloseEnabled,
+          idleLockEnabled,
+          idleLockMinutes,
+          networkReceiveEnabled,
+          hostAuthToken,
+        })}
       />
 
       {/* Full-screen Desktop Session Lock Overlay */}

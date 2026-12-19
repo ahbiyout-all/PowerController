@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.0.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit) 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.0.1 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX 개선 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,21 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-19] - v3.0.1 UX 개선 · 안전 가드 강화 · 모듈 리팩토링 · TS-17 단위 테스트 및 문서/버전 SSOT 동기화
+
+1. **5대 핵심 화면 UX 개선 및 파괴적 동작 안전 가드 (`src/utils/uxHelpers.ts`, `src/components/*`, `src/App.tsx`)**:
+   - `WebTimerControlTab.tsx` / `DesktopControlTab.tsx`: EULA 버튼의 `onResetTimer()` 오호출 수정, `add:` 누적 시간 프리셋 연장 배선(`onAddPresetTime` + `computeExtendedRemainingSeconds`), 데스크톱 실행 중 `+5m`/`+10m` 연장 버튼, 타이머 시간 상한 `99`시간 확장, 정시 예약 오늘/내일 힌트 및 명확한 전원 모드 라벨 정비.
+   - `CompactWidget.tsx`: 라이트/베이지 드로어 대비 보정, 즉시 실행 2단계 확인 가드(4초 자동 해제), `0–99`시간 다이얼러 및 접근성(`aria-label`, `<button>` 전환).
+   - `AdvancedScheduler.tsx`: 일회성(`once`) 날짜 선택기, 활성/다음 실행 요약 바, 삭제/파괴적 테스트 2클릭 인라인 확인, `Escape` 취소, 오래된 오류 자동 초기화 및 `role="switch"`/`role="checkbox"` 적용.
+   - `WebSettingsModal.tsx` / `DesktopSettingsModal.tsx` / `CommercialLicenseModal.tsx`: `Escape` 닫기, `role="dialog"`, `Unsaved changes` 배지, 시크릿 키 표시/숨김 토글, Trial 초기화 2단계 확인, 클립보드 복사 실패 피드백 추가.
+   - `FleetCommandRail.tsx`: PC 미선택 시 일괄 버튼 비활성화·안내, 파괴적 일괄 전원 동작 확인 배너(5초 자동 해제), ACK 콘솔 `Copy` 버튼 추가.
+2. **구조 정리 · 테스트 확장 · SemVer `v3.0.1` 문서/버전 동기화**:
+   - `build_cpp.bat` → `scripts/build_packages.py --cpp-only` 얇은 래퍼 통합 및 `App.tsx` 핵심 훅/유틸/셸 분리 현황을 `architecture_consolidation.md`에 반영.
+   - `tests/unit.test.ts`에 `TS-17-01`~`TS-17-04` 추가(`36/36` 단위 테스트, `5/5` API 통합 테스트 통과).
+   - `package.json` `3.0.1` 승격 및 `scripts/sync_version.py`로 코드·인스톨러·방화벽·버전 리소스·`docs/` 22종 전면 동기화(`proto_ver: "3.0"` 유지).
+
+---
 
 ### 📅 [2026-12-16] - 미적용 기능 전수 점검 및 복구 (12대 Native DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티)
 

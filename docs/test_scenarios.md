@@ -1,6 +1,6 @@
 # PowerController v3.0 테스트 시나리오 및 단위 테스트 명세
 
-본 문서는 **PowerController v3.0.0** 및 **PowerNetworkScheduler v3.0.0**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다.
+본 문서는 **PowerController v3.0.1** 및 **PowerNetworkScheduler v3.0.1**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `36/36`, API 통합 검증 `5/5` 통과)
 
 ---
 
@@ -24,6 +24,7 @@
 | **TS-14** | Fleet 페어링·큐·원격 규칙 정규화 | `tests/unit.test.ts` | `src/utils/fleetRosterUtils.ts` `normalizePairRequest`, `normalizeQueueItem`, `normalizeRemoteRule` 스네이크/카멜 호환 및 기본값 |
 | **TS-15** | 서버 LAN 리스너·HWID DHCP 마이그레이션 | `tests/unit.test.ts` | `server/lanListeners.ts` DHCP IP 변경 시 로스터·규칙·큐 이관 및 TCP/UDP 리스너 생명주기 |
 | **TS-16** | 서버 WebSocket 업그레이드·Fleet 라우터 | `tests/unit.test.ts` | `server/wsUpgrade.ts` CSWSH 403 차단·Ping/Pong 제어 프레임, `server/fleetRoutes.ts` SSRF 차단 및 대기 큐 응답 |
+| **TS-17** | UX 공용 헬퍼 유틸리티 (`uxHelpers.ts`) | `tests/unit.test.ts` | 상대 시간 포맷, 정시 예약 오늘/내일 힌트, 파괴적 전원 판별, `once`/매일/요일/간격 규칙 다음 실행일·요약 계산, 설정 미저장 변경 감지 |
 
 ---
 
@@ -137,6 +138,12 @@
 
 ### TS-16: 서버 WebSocket 업그레이드 & Fleet 라우터 (`server/wsUpgrade.ts`, `server/fleetRoutes.ts`)
 - **TS-16-01 (CSWSH 방어·RFC 6455 제어 프레임·라우터 검증)**: 교차 출처 WebSocket 업그레이드 `403` 거부, 동일 출처 `101` 전환 후 마스크된 Ping→Pong 제어 프레임 응답, `/api/fleet/dispatch`의 비-LAN SSRF IP 차단(`400`) 및 `/api/fleet/queue` 정상 응답 검증.
+
+### TS-17: UX 공용 헬퍼 유틸리티 (`src/utils/uxHelpers.ts`)
+- **TS-17-01 (상대 시간 포맷 & 정시 예약 오늘/내일 힌트)**: `formatRelativeDuration` 및 `getScheduleTargetHint`가 당일 미도래 시각(`Today`)과 경과 시각(`Tomorrow`)을 한국어/영어에서 정확히 구분하는지 검증.
+- **TS-17-02 (파괴적 전원 동작 판별)**: `isDestructivePowerAction`이 `shutdown`/`restart`/`reboot`/`logout`/`sleep`을 `true`로, `screen`/`alarm`/`lock` 등 비파괴적 모드를 `false`로 판별하는지 검증.
+- **TS-17-03 (일회성 날짜·다음 실행일·규칙 요약 계산)**: `getTodayIsoLocal`, `computeRuleNextDate`, `summarizeScheduleRules`가 `once`/`daily`/`weekly`/`interval` 규칙의 활성 개수와 가장 빠른 다음 실행 규칙을 정확히 계산하는지 검증.
+- **TS-17-04 (웹 설정 미저장 변경 감지)**: `isWebSettingsDirty`가 기준선 대비 변경 없음(`false`)과 드래프트 필드 변경(`true`)을 정확히 감지하는지 검증.
 
 ---
 

@@ -16,7 +16,7 @@ Copyright (c) 2026 AhBiYout
 --------------------------------------------------
 2. 구성 아키텍처 및 사용된 오픈소스 라이브러리 고지
 --------------------------------------------------
-본 소프트웨어(PowerController v3.0.0 Commercial)는 고성능 네이티브 OS 제어 및 안정적인 LAN 전원 관제를 위해 아래 구성 요소와 오픈소스 라이브러리를 사용합니다:
+본 소프트웨어(PowerController v3.0.1 Commercial)는 고성능 네이티브 OS 제어 및 안정적인 LAN 전원 관제를 위해 아래 구성 요소와 오픈소스 라이브러리를 사용합니다:
 
 ■ Microsoft Edge WebView2 SDK
   - 라이선스: Microsoft Edge WebView2 SDK License Terms (재배포 로더 포함)

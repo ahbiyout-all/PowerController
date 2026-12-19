@@ -5,6 +5,32 @@
 
 ---
 
+## [v3.0.1] - 2026-12-19 (UX Polish · 안전 가드 강화 · 모듈 리팩토링 · TS-17 단위 테스트 추가)
+
+### ✨ 1. 5대 핵심 화면 UX 개선 및 위험 동작 안전 가드 강화
+- **웹·데스크톱 메인 타이머 (`WebTimerControlTab.tsx`, `DesktopControlTab.tsx`, `App.tsx`)**:
+  - EULA 버튼 클릭 시 타이머가 초기화되던 오작동 수정(`onResetTimer()` 호출 제거).
+  - `+` 누적 시간 프리셋(`add:`)이 실제로 남은 시간을 연장(`computeExtendedRemainingSeconds`)하도록 `onAddPresetTime` 배선 및 데스크톱 실행 중 `+5m`/`+10m` 빠른 연장 버튼 추가.
+  - 타이머 입력 최대 시간을 `23`시간 → `99`시간으로 확장(정시 예약 모드는 `23`시간 유지), 정시 예약 대기 중 오늘/내일 및 남은 상대 시간 힌트(`getScheduleTargetHint`) 표시, 테마 대응 `<option>` 가독성 및 명확한 한글/영문 라벨(`Shutdown`, `Restart`, `Screen`, `Sign Out`) 정비.
+- **컴팩트 플로팅 위젯 (`CompactWidget.tsx`)**:
+  - 라이트/베이지 테마(`lightDrawer`) 설정 드로어의 하드코딩된 다크 텍스트·트랙 대비 수정.
+  - 파괴적 전원 모드 즉시 실행(`Trigger Action Now`)에 2단계 인라인 확인 가드(4초 자동 해제) 적용, `0–99`시간 입력, `aria-label` 및 슬림 바 모드 전환 `<button>` 접근성 보강.
+- **고급 스케줄 규칙 편집기 (`AdvancedScheduler.tsx`)**:
+  - 일회성(`once`) 규칙용 날짜 선택기(`<input type="date">`) 및 저장/복원 상태 연동, 상단 요약 바(`Active X / Y rules` · `Next: ...`) 추가.
+  - 삭제·파괴적 수동 테스트 버튼 2클릭 인라인 확인 가드(4초 자동 해제), `Escape` 편집 취소, 오래된 `errorMsg` 자동 초기화, `role="switch"` / `role="checkbox"` 접근성 개선.
+- **환경 설정 및 상용 라이선스 모달 (`WebSettingsModal.tsx`, `DesktopSettingsModal.tsx`, `CommercialLicenseModal.tsx`)**:
+  - `Escape` 닫기, `role="dialog" aria-modal="true"`, 미저장 변경 사항 배지(`isWebSettingsDirty`), 테마 대응 입력 컨트롤, 시크릿 키 표시/숨김 토글(`Eye`/`EyeOff`), Trial 초기화 2단계 확인(4초 자동 해제) 및 클립보드 복사 실패 인라인 피드백 추가.
+- **50대 관제 타워 (`FleetCommandRail.tsx`)**:
+  - PC 미선택(`selectedIps.length === 0`) 시 일괄 제어 버튼 비활성화 및 안내 문구 표시.
+  - 일괄 `shutdown`/`reboot`/`sleep` 실행 전 대상 대수 명시 2단계 확인 배너(`Confirm ... on N PCs?`, 5초 자동 해제) 및 TCP `9988` ACK 콘솔 `Copy` 버튼 추가.
+
+### 🧱 2. 구조 정리 · 공용 유틸 분리 & 테스트 확장
+- **UX 순수 헬퍼 모듈 신설 (`src/utils/uxHelpers.ts`)**: `formatRelativeDuration`, `getScheduleTargetHint`, `isDestructivePowerAction`, `getTodayIsoLocal`, `computeRuleNextDate`, `summarizeScheduleRules`, `isWebSettingsDirty` 분리.
+- **빌드·모듈 정리 & 문서 정합화**: `build_cpp.bat` → `scripts/build_packages.py --cpp-only` 얇은 래퍼 통합, `App.tsx` 핵심 훅/유틸/셸 컴포넌트 분리, 전체 12종 네이티브 DLL `.cpp` 표기(`extern "C"` ABI 유지) 현행화 및 `docs/` 색인·버전 정책 동기화.
+- **단위 테스트 확장 (`tests/unit.test.ts`)**: `TS-17-01`~`TS-17-04` 추가(`36/36` 단위 테스트, `5/5` API 통합 테스트 통과).
+
+---
+
 ## [v3.0.0] - 2026-12-16 (Commercial Release · C++20 Win32 + WebView2 전면 전환 · v3.0 암호화 프로토콜 · 시스템 트레이 & VC 런타임 독립형 정적 링크)
 
 ### 🔧 0-3. 미적용·미연결 기능 전수 복구 (Native 12종 DLL 전량 연동 · 유휴 잠금 · 스마트 절전 · 데스크톱 UI 패리티) (2026-12-16)

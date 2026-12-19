@@ -1,7 +1,7 @@
 # PowerController 12대 순수 창작 DLL 명세서 (DLL C ABI Specification)
 
-**버전**: v3.0.0  
-**갱신 일자**: 2026-12-07  
+**버전**: v3.0.1  
+**갱신 일자**: 2026-12-19  
 
 ---
 
@@ -12,7 +12,7 @@
 
 ## 📜 C ABI 함수 명세 (12대 Pure Custom DLLs)
 
-### [A] `PowerCoreNative.dll` (`native/power_core_native.c`)
+### [A] `PowerCoreNative.dll` (`native/power_core_native.cpp`)
 하드웨어 RTC 웨이크업, 절전 방지 및 무음 프로세스 트리 제어 엔진
 
 * `BOOL NativeIsHardwareWakeSupported(void)`: ACPI 웨이크업 타이머 생성 가능 여부 반환 (`TRUE`/`FALSE`).
@@ -24,7 +24,7 @@
 
 ---
 
-### [B] `NetBeaconEngine.dll` (`native/net_beacon_engine.c`)
+### [B] `NetBeaconEngine.dll` (`native/net_beacon_engine.cpp`)
 Winsock2 비동기 UDP 비콘(Port 9985/9986) 리스너 및 512슬롯 FIFO 링버퍼 엔진
 
 * `BOOL NativeStartBeaconListener(int port)`: 지정 포트(`1..65535`)로 백그라운드 UDP 리스너 스레드 가동 (`g_hBindEvent` 동기화 바인딩 검증).
@@ -48,7 +48,7 @@ Windows Defender Firewall `INetFwPolicy2` / `INetFwRules` COM 직결 제어기 (
 
 ---
 
-### [D] `SysPowerHook.dll` (`native/sys_power_hook.c`)
+### [D] `SysPowerHook.dll` (`native/sys_power_hook.cpp`)
 Windows 세션 변경 알림 훅, 하드웨어 배터리 감시 및 비차단 전원 액션 트리거
 
 * `BOOL NativeStartSessionHook(void)`: `HWND_MESSAGE` + `WTSRegisterSessionNotification` 백그라운드 세션 감시 스레드 시작.
@@ -63,7 +63,7 @@ Windows 세션 변경 알림 훅, 하드웨어 배터리 감시 및 비차단 �
 
 ---
 
-### [E] `ScheduleCrypto.dll` (`native/schedule_crypto.c`)
+### [E] `ScheduleCrypto.dll` (`native/schedule_crypto.cpp`)
 외부 의존성 없는 순수 C99 SHA-256, HMAC-SHA256, CSPRNG 암호화 봉투 엔진
 
 * `BOOL NativeComputeSHA256(const unsigned char* data, int data_len, char* out_hex, int max_hex_len)`: SHA-256 64자리 16진수 계산.
@@ -74,7 +74,7 @@ Windows 세션 변경 알림 훅, 하드웨어 배터리 감시 및 비차단 �
 
 ---
 
-### [F] `DiskFlushNative.dll` (`native/disk_flush_native.c`)
+### [F] `DiskFlushNative.dll` (`native/disk_flush_native.cpp`)
 시스템 전원 차단 직전 파일시스템 버퍼 및 레지스트리 하이브 물리 동기화 엔진
 
 * `BOOL NativeFlushSingleDrive(wchar_t drive_letter)`: 지정 논리 드라이브(예: `L'C'`) raw 볼륨 캐시 플러시.
@@ -102,7 +102,7 @@ Dxva2.dll VESA DDC/CI 물리 모니터 백라이트 밝기 제어기
 
 ---
 
-### [I] `LowLevelInputIdleNative.dll` (`native/low_level_input_idle_native.c`)
+### [I] `LowLevelInputIdleNative.dll` (`native/low_level_input_idle_native.cpp`)
 Win32 `GetLastInputInfo` 기반 32비트 롤오버 안전 유휴 시간 측정기
 
 * `DWORD NativeGetSystemIdleMilliseconds(void)`: `(DWORD)(GetTickCount() - lii.dwTime)` 모듈로 감산으로 49.7일 오버플로우 오차 없는 유휴 밀리초 반환.
@@ -120,7 +120,7 @@ Win32 `GetLastInputInfo` 기반 32비트 롤오버 안전 유휴 시간 측정�
 
 ---
 
-### [K] `CommanderPingScannerNative.dll` (`native/commander_ping_scanner.c`)
+### [K] `CommanderPingScannerNative.dll` (`native/commander_ping_scanner.cpp`)
 커맨더 전용 32스레드 병렬 ICMP Echo + `SendARP` 스캐너 및 Wake-on-LAN 송출기
 
 * `BOOL NativePingSingleTarget(const char* ip_str, DWORD timeout_ms, DWORD* out_rtt_ms)`: `IcmpSendEcho` 단일 IP 생존 및 RTT(ms) 측정.
@@ -131,7 +131,7 @@ Win32 `GetLastInputInfo` 기반 32비트 롤오버 안전 유휴 시간 측정�
 
 ---
 
-### [L] `PowerExecNative.dll` (`native/power_exec_native.c`) *(신규)*
+### [L] `PowerExecNative.dll` (`native/power_exec_native.cpp`) *(신규)*
 Win32 토큰 특권(`SE_SHUTDOWN_NAME`) 획득 및 서브프로세스 없는 OS 전원 실행 엔진
 
 * `BOOL NativeEnableShutdownPrivilege(void)`: `OpenProcessToken` + `AdjustTokenPrivileges(SE_SHUTDOWN_NAME)` + `GetLastError() == ERROR_SUCCESS` 엄격 검증.
@@ -180,7 +180,7 @@ ack_bytes = native_bridge.send_payload_with_ack("192.168.0.10", 9988, b'{"action
 mac = native_bridge.resolve_mac_via_arp("192.168.0.10")
 
 # 4. 방화벽 COM 일괄 등록 / 유휴 감시 / 디스플레이 DDC / 오디오 페이드
-native_bridge.batch_register_firewall_suite("C:\\Program Files\\PowerController", "3.0.0")
+native_bridge.batch_register_firewall_suite("C:\\Program Files\\PowerController", "3.0.1")
 idle_sec = native_bridge.get_system_idle_seconds()
 native_bridge.set_hardware_brightness(25)
 native_bridge.fade_master_volume_sync(0.0, 500)
@@ -191,17 +191,17 @@ native_bridge.fade_master_volume_sync(0.0, 500)
 ## 🛠️ 12대 DLL 수동 컴파일 명령 (MinGW-w64)
 
 ```cmd
-gcc -O2 -shared -o PowerCoreNative.dll            native/power_core_native.c           -lkernel32 -luser32
-gcc -O2 -shared -o NetBeaconEngine.dll            native/net_beacon_engine.c           -lkernel32 -luser32 -lws2_32
-g++ -O2 -shared -o FirewallNative.dll             native/firewall_native.cpp           -lole32 -loleaut32
-gcc -O2 -shared -o SysPowerHook.dll               native/sys_power_hook.c              -lkernel32 -luser32 -lwtsapi32
-gcc -O2 -shared -o ScheduleCrypto.dll             native/schedule_crypto.c             -lkernel32 -ladvapi32
-gcc -O2 -shared -o DiskFlushNative.dll            native/disk_flush_native.c           -lkernel32 -ladvapi32
-g++ -O2 -shared -o AudioDimmerNative.dll          native/audio_dimmer_native.cpp       -lkernel32 -lole32
-g++ -O2 -shared -o DisplayDdcNative.dll           native/display_ddc_native.cpp        -lkernel32 -luser32 -ldxva2
-gcc -O2 -shared -o LowLevelInputIdleNative.dll    native/low_level_input_idle_native.c -lkernel32 -luser32
-g++ -O2 -shared -o CommanderTcpDispatcherNative.dll native/commander_tcp_dispatcher.cpp -lkernel32 -lws2_32
-gcc -O2 -shared -o CommanderPingScannerNative.dll native/commander_ping_scanner.c      -lkernel32 -lws2_32 -liphlpapi
-gcc -O2 -shared -o PowerExecNative.dll            native/power_exec_native.c           -lkernel32 -luser32 -ladvapi32 -lpowrprof
+g++ -std=c++17 -O2 -shared -o PowerCoreNative.dll            native/power_core_native.cpp           -lkernel32 -luser32
+g++ -std=c++17 -O2 -shared -o NetBeaconEngine.dll            native/net_beacon_engine.cpp           -lkernel32 -luser32 -lws2_32
+g++ -std=c++17 -O2 -shared -o FirewallNative.dll             native/firewall_native.cpp             -lole32 -loleaut32
+g++ -std=c++17 -O2 -shared -o SysPowerHook.dll               native/sys_power_hook.cpp              -lkernel32 -luser32 -lwtsapi32
+g++ -std=c++17 -O2 -shared -o ScheduleCrypto.dll             native/schedule_crypto.cpp             -lkernel32 -ladvapi32
+g++ -std=c++17 -O2 -shared -o DiskFlushNative.dll            native/disk_flush_native.cpp           -lkernel32 -ladvapi32
+g++ -std=c++17 -O2 -shared -o AudioDimmerNative.dll          native/audio_dimmer_native.cpp         -lkernel32 -lole32
+g++ -std=c++17 -O2 -shared -o DisplayDdcNative.dll           native/display_ddc_native.cpp          -lkernel32 -luser32 -ldxva2
+g++ -std=c++17 -O2 -shared -o LowLevelInputIdleNative.dll    native/low_level_input_idle_native.cpp -lkernel32 -luser32
+g++ -std=c++17 -O2 -shared -o CommanderTcpDispatcherNative.dll native/commander_tcp_dispatcher.cpp  -lkernel32 -lws2_32
+g++ -std=c++17 -O2 -shared -o CommanderPingScannerNative.dll native/commander_ping_scanner.cpp      -lkernel32 -lws2_32 -liphlpapi
+g++ -std=c++17 -O2 -shared -o PowerExecNative.dll            native/power_exec_native.cpp           -lkernel32 -luser32 -ladvapi32 -lpowrprof
 ```
-> 루트 `build_cpp.bat` 또는 `python scripts/build_packages.py` 실행 시 12대 DLL 전체를 빌드·스테이징한 뒤 `PowerController.iss` 및 `PowerNetworkScheduler.iss` 인스톨러에 번들링합니다.
+> 루트 `build_cpp.bat` (`scripts/build_packages.py --cpp-only` 래퍼) 또는 `python scripts/build_packages.py` 실행 시 12대 DLL 전체(`.cpp`, `extern "C"` ABI 유지)를 빌드·스테이징한 뒤 `PowerController.iss` 및 `PowerNetworkScheduler.iss` 인스톨러에 번들링합니다.

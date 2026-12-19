@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 --------------------------------------------------
 2. Architecture Components & Third-Party Disclosures
 --------------------------------------------------
-PowerController v3.0.0 Commercial incorporates the following libraries and runtimes to deliver native Win32/WebView2 performance and secure LAN power control:
+PowerController v3.0.1 Commercial incorporates the following libraries and runtimes to deliver native Win32/WebView2 performance and secure LAN power control:
 
 ■ Microsoft Edge WebView2 SDK
   - License: Microsoft Edge WebView2 SDK License Terms (Redistributable Loader)

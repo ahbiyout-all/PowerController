@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Palette, X, ChevronDown, Volume2, VolumeX, Play } from 'lucide-react';
 import { APP_VERSION, SoundTheme, ThemeType } from '../types';
@@ -50,6 +50,7 @@ export interface WebSettingsModalProps {
   onResetLangAuto: () => void;
   windowBgClass: string;
   textClass: string;
+  hasUnsavedChanges?: boolean;
 }
 
 export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
@@ -64,8 +65,26 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
   onResetLangAuto,
   windowBgClass,
   textClass,
+  hasUnsavedChanges = false,
 }) => {
   const [webSoundTestTrigger, setWebSoundTestTrigger] = useState<SoundTestTrigger>('preview');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onCancel]);
+
+  const isLightTheme =
+    draftSettings?.theme === 'white' || draftSettings?.theme === 'beige';
+  const selectLightClass = isLightTheme
+    ? draftSettings?.theme === 'beige'
+      ? 'bg-[#fbf7f0] text-[#2c2217] border-[#c2aa8b]'
+      : 'bg-white text-slate-900 border-slate-300'
+    : 'bg-gray-800 text-gray-200 border-gray-700';
 
   return (
     <AnimatePresence>
@@ -82,6 +101,9 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
 
           {/* Modal Body */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'en' ? 'Preferences & Customization' : '환경 설정 및 맞춤화'}
             initial={{ opacity: 0, scale: 0.95, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -90,7 +112,7 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-gray-500/10 pb-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Palette className="w-4 h-4 text-blue-400" />
                 <span className="font-bold text-[13.5px]">
                   {lang === 'en' ? 'Preferences & Customization' : '환경 설정 및 맞춤화'}
@@ -98,8 +120,15 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                 <span className="text-[13.5px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-400 font-mono font-semibold border border-blue-500/30">
                   v{APP_VERSION}
                 </span>
+                {hasUnsavedChanges && (
+                  <span className="text-[10.5px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 font-bold border border-amber-500/30">
+                    {lang === 'en' ? 'Unsaved changes' : '변경사항 미저장'}
+                  </span>
+                )}
               </div>
               <button
+                type="button"
+                aria-label={lang === 'en' ? 'Cancel & Close' : '취소 후 닫기'}
                 onClick={onCancel}
                 className="p-1 rounded-lg hover:bg-white/10 transition-colors text-gray-400 hover:text-white cursor-pointer"
                 title={lang === 'en' ? 'Cancel & Close' : '취소 후 닫기'}
@@ -753,7 +782,7 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                       setDraftSettings({ ...draftSettings, idleLockMinutes: parseInt(e.target.value, 10) })
                     }
                     disabled={!draftSettings.idleLockEnabled}
-                    className={`bg-gray-800 text-gray-300 text-[13.5px] rounded px-2 py-1 border border-gray-700 focus:outline-none focus:border-blue-500 cursor-pointer ${
+                    className={`${selectLightClass} text-[13.5px] rounded px-2 py-1 border focus:outline-none focus:border-blue-500 cursor-pointer ${
                       !draftSettings.idleLockEnabled ? 'opacity-50 cursor-not-allowed' : ''
                     }`}
                   >
@@ -801,7 +830,7 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                         ? 'Enter 8+ chars to rotate (leave blank to keep)'
                         : '변경 시 8자+ 입력 (비워두면 기존 키 유지)'
                     }
-                    className="w-full bg-gray-800 text-gray-200 text-xs font-mono rounded px-2.5 py-1.5 border border-gray-700 focus:outline-none focus:border-cyan-500"
+                    className={`w-full ${selectLightClass} text-xs font-mono rounded px-2.5 py-1.5 border focus:outline-none focus:border-cyan-500`}
                   />
                 </div>
               </div>
@@ -810,12 +839,14 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
             {/* Confirm / Cancel Buttons */}
             <div className="grid grid-cols-2 gap-2 mt-1">
               <button
+                type="button"
                 onClick={onCancel}
                 className="py-2 rounded-xl bg-gray-700 hover:bg-gray-600 text-gray-200 font-semibold text-[13.5px] cursor-pointer transition-all"
               >
                 {lang === 'en' ? 'Cancel' : '취소'}
               </button>
               <button
+                type="button"
                 onClick={onConfirm}
                 className="py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-[13.5px] cursor-pointer transition-all shadow-md active:scale-[0.98]"
               >

@@ -18,6 +18,12 @@ import {
   Edit2
 } from 'lucide-react';
 import { PowerMode, PowerSchedule, ScheduleType, ThemeType } from '../types';
+import {
+  formatRelativeDuration,
+  getTodayIsoLocal,
+  isDestructivePowerAction,
+  summarizeScheduleRules,
+} from '../utils/uxHelpers';
 
 interface AdvancedSchedulerProps {
   onTriggerRule: (mode: PowerMode, label: string, forceCloseApps: boolean, warningNotification: boolean) => void;
@@ -82,11 +88,14 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [deletingRuleId, setDeletingRuleId] = useState<string | null>(null);
+  const [confirmingTestId, setConfirmingTestId] = useState<string | null>(null);
 
   // Form State fields
   const [label, setLabel] = useState('');
   const [type, setType] = useState<ScheduleType>('daily');
   const [mode, setMode] = useState<PowerMode>('shutdown');
+  const [onceDate, setOnceDate] = useState<string>(() => getTodayIsoLocal());
   const [timeH, setTimeH] = useState('22');
   const [timeM, setTimeM] = useState('00');
   const [intervalMins, setIntervalMins] = useState(60);
@@ -98,6 +107,29 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
   const [nowTime, setNowTime] = useState<Date>(new Date());
   const schedulerTimerRef = useRef<NodeJS.Timeout | null>(null);
   const formContainerRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if (!deletingRuleId) return;
+    const t = setTimeout(() => setDeletingRuleId(null), 4000);
+    return () => clearTimeout(t);
+  }, [deletingRuleId]);
+
+  useEffect(() => {
+    if (!confirmingTestId) return;
+    const t = setTimeout(() => setConfirmingTestId(null), 4000);
+    return () => clearTimeout(t);
+  }, [confirmingTestId]);
+
+  useEffect(() => {
+    if (!showAddForm) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        resetForm();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddForm]);
 
   // Load persisted schedules only (no synthetic defaults)
   useEffect(() => {
@@ -346,22 +378,28 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     setLabel('');
     setType('daily');
     setMode('shutdown');
+    setOnceDate(getTodayIsoLocal());
     setTimeH('22');
     setTimeM('00');
     setIntervalMins(60);
     setSelectedDays([1, 2, 3, 4, 5]);
     setForceCloseApps(true);
     setWarningNotification(true);
+    setErrorMsg('');
     setEditingRuleId(null);
     setShowAddForm(false);
   };
 
   const handleStartEdit = (rule: PowerSchedule, e: React.MouseEvent) => {
     e.stopPropagation();
+    setErrorMsg('');
+    setDeletingRuleId(null);
+    setConfirmingTestId(null);
     setEditingRuleId(rule.id);
     setLabel(rule.label);
     setType(rule.type);
     setMode(rule.mode);
+    setOnceDate(rule.date || getTodayIsoLocal());
     if (rule.time) {
       const [h, m] = rule.time.split(':');
       setTimeH(h);
@@ -412,6 +450,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
             label: trimmedLabel,
             type,
             mode,
+            date: type === 'once' ? onceDate || getTodayIsoLocal() : undefined,
             time: type !== 'interval' ? `${timeH.padStart(2, '0')}:${timeM.padStart(2, '0')}` : undefined,
             days: type === 'weekly' ? selectedDays : undefined,
             intervalMinutes: type === 'interval' ? intervalMins : undefined,
@@ -430,6 +469,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
         label: trimmedLabel,
         type,
         mode,
+        date: type === 'once' ? onceDate || getTodayIsoLocal() : undefined,
         time: type !== 'interval' ? `${timeH.padStart(2, '0')}:${timeM.padStart(2, '0')}` : undefined,
         days: type === 'weekly' ? selectedDays : undefined,
         intervalMinutes: type === 'interval' ? intervalMins : undefined,
@@ -448,6 +488,12 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
   const handleDeleteRule = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (deletingRuleId !== id) {
+      setDeletingRuleId(id);
+      setConfirmingTestId(null);
+      return;
+    }
+    setDeletingRuleId(null);
     const filtered = rules.filter(r => r.id !== id);
     saveRules(filtered);
     addLog(lang === 'en' ? 'Schedule rule completely deleted.' : '스케줄 규칙을 데이터베이스에서 삭제했습니다.');
@@ -472,6 +518,12 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
   const handleManualTrigger = (rule: PowerSchedule, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isDestructivePowerAction(rule.mode) && confirmingTestId !== rule.id) {
+      setConfirmingTestId(rule.id);
+      setDeletingRuleId(null);
+      return;
+    }
+    setConfirmingTestId(null);
     if (lang === 'en') {
       addLog(`Manual override triggered for schedule rule "${rule.label}".`);
     } else {
@@ -488,30 +540,57 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     }
   };
 
+  const summary = summarizeScheduleRules(rules, nowTime);
+  const nextDiffSec = summary.nextDate
+    ? Math.max(0, Math.floor((summary.nextDate.getTime() - nowTime.getTime()) / 1000))
+    : null;
+
   return (
     <div className={`rounded-xl border p-4 transition-all duration-300 flex flex-col flex-1 h-full select-none text-left ${currentSchedTheme.container}`}>
-      <div className="flex items-center justify-between mb-3 border-b border-gray-100/10 pb-2.5">
-        <div className="flex items-center gap-1.5">
-          <Calendar className="w-4.5 h-4.5 text-blue-500" />
-          <h3 className="font-display font-semibold text-sm">
+      <div className="flex items-center justify-between mb-2.5 border-b border-gray-100/10 pb-2.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Calendar className="w-4.5 h-4.5 text-blue-500 shrink-0" />
+          <h3 className="font-display font-semibold text-sm truncate">
             {lang === 'en' ? 'Adaptive Multi-Scheduler Engine' : '고성능 전력 다중 스케줄러'}
           </h3>
         </div>
         
         <button
           id="btn-toggle-add-sched"
+          type="button"
           onClick={() => {
+            setErrorMsg('');
             if (editingRuleId) {
               resetForm();
             } else {
               setShowAddForm(!showAddForm);
             }
           }}
-          className={`text-xs flex items-center gap-1 ${editingRuleId ? 'bg-amber-500 hover:bg-amber-600' : 'bg-blue-500 hover:bg-blue-600'} active:scale-95 text-white px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-all shadow`}
+          className={`text-xs flex items-center gap-1 shrink-0 ${editingRuleId ? 'bg-amber-500 hover:bg-amber-600' : 'bg-blue-500 hover:bg-blue-600'} active:scale-95 text-white px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-all shadow`}
         >
           {editingRuleId ? (lang === 'en' ? 'Cancel Edit' : '수정 취소') : (showAddForm ? (lang === 'en' ? 'Collapse' : '접기') : (lang === 'en' ? 'Create Rule' : '규칙 생성'))}
           <Plus className={`w-3.5 h-3.5 transition-transform duration-200 ${showAddForm || editingRuleId ? 'rotate-45' : ''}`} />
         </button>
+      </div>
+
+      {/* Compact status summary strip */}
+      <div className={`flex flex-wrap items-center justify-between gap-2 text-[11px] mb-3 px-2.5 py-1.5 rounded-lg border ${currentSchedTheme.form}`}>
+        <span className={`font-semibold tabular-nums ${currentSchedTheme.cardSubtext}`}>
+          {lang === 'en'
+            ? `Active ${summary.active} / ${summary.total} rules`
+            : `활성 ${summary.active} / 전체 ${summary.total}개 규칙`}
+        </span>
+        {summary.nextRule && nextDiffSec !== null ? (
+          <span className="font-mono tabular-nums font-semibold text-blue-500 truncate max-w-[260px]">
+            {lang === 'en'
+              ? `Next: ${summary.nextRule.label} (in ${formatRelativeDuration(nextDiffSec, 'en')})`
+              : `다음: ${summary.nextRule.label} (${formatRelativeDuration(nextDiffSec, 'ko')} 후)`}
+          </span>
+        ) : (
+          <span className={currentSchedTheme.cardSubtext}>
+            {lang === 'en' ? 'No upcoming active rule' : '예정된 활성 규칙 없음'}
+          </span>
+        )}
       </div>
 
       <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-3 leading-relaxed">
@@ -629,8 +708,19 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
               <label className="block text-[10px] uppercase font-bold text-gray-400 mb-1">
                 {lang === 'en' ? 'Trigger Time (24 Hour Format)' : '정밀 알람 격발 시각 (24시)'}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {type === 'once' && (
+                  <input
+                    type="date"
+                    aria-label={lang === 'en' ? 'Execution date' : '실행 날짜'}
+                    value={onceDate}
+                    min={getTodayIsoLocal()}
+                    onChange={(e) => setOnceDate(e.target.value)}
+                    className={`text-xs rounded-md p-1 font-mono focus:outline-none ${currentSchedTheme.input}`}
+                  />
+                )}
                 <select
+                  aria-label={lang === 'en' ? 'Execution hour' : '실행 시'}
                   value={timeH}
                   onChange={(e) => setTimeH(e.target.value)}
                   className={`text-xs rounded-md p-1 font-mono w-16 focus:outline-none ${currentSchedTheme.input}`}
@@ -642,6 +732,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                 </select>
                 <span className="text-gray-400 font-bold">:</span>
                 <select
+                  aria-label={lang === 'en' ? 'Execution minute' : '실행 분'}
                   value={timeM}
                   onChange={(e) => setTimeM(e.target.value)}
                   className={`text-xs rounded-md p-1 font-mono w-16 focus:outline-none ${currentSchedTheme.input}`}
@@ -746,27 +837,39 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
           {/* Flags Toggles */}
           <div className="bg-white/40 dark:bg-black/20 p-2.5 rounded-lg border border-gray-200/50 dark:border-gray-800/40 space-y-2 text-[11px] font-medium text-gray-600 dark:text-gray-300">
-            <div className="flex items-center justify-between cursor-pointer text-left" onClick={() => setForceCloseApps(!forceCloseApps)}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={forceCloseApps}
+              className="w-full flex items-center justify-between cursor-pointer text-left"
+              onClick={() => setForceCloseApps(!forceCloseApps)}
+            >
               <span>
                 {lang === 'en' ? 'Force close active background apps (/f)' : '구동 중인 파일/프로그램 강제 종료 (/f)'}
               </span>
               {forceCloseApps ? (
-                <CheckSquare className="w-4.5 h-4.5 text-blue-500" />
+                <CheckSquare className="w-4.5 h-4.5 text-blue-500 shrink-0" />
               ) : (
-                <Square className="w-4.5 h-4.5 text-gray-400" />
+                <Square className="w-4.5 h-4.5 text-gray-400 shrink-0" />
               )}
-            </div>
+            </button>
 
-            <div className="flex items-center justify-between cursor-pointer text-left" onClick={() => setWarningNotification(!warningNotification)}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={warningNotification}
+              className="w-full flex items-center justify-between cursor-pointer text-left"
+              onClick={() => setWarningNotification(!warningNotification)}
+            >
               <span>
                 {lang === 'en' ? 'Sound alarm warnings 1 minute before action' : '종료 예정 1분 전 비프 경고 가동'}
               </span>
               {warningNotification ? (
-                <CheckSquare className="w-4.5 h-4.5 text-blue-500" />
+                <CheckSquare className="w-4.5 h-4.5 text-blue-500 shrink-0" />
               ) : (
-                <Square className="w-4.5 h-4.5 text-gray-400" />
+                <Square className="w-4.5 h-4.5 text-gray-400 shrink-0" />
               )}
-            </div>
+            </button>
           </div>
 
           {errorMsg && (
@@ -841,7 +944,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                       </span>
                     </div>
  
-                    <h4 className={`text-xs font-extrabold mt-1 uppercase tracking-tight line-clamp-1 ${
+                    <h4 className={`text-xs font-extrabold mt-1 tracking-tight line-clamp-1 ${
                       theme === 'white' ? 'text-[#0f172a]' : theme === 'beige' ? 'text-[#4a3e2b]' : 'text-gray-100'
                     }`}>
                       {rule.label}
@@ -852,9 +955,14 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                       {rule.type !== 'interval' && (
                         <p className="flex items-center gap-1">
                           <Clock className="w-3 h-3 text-blue-500 font-bold" />
-                          <span>{lang === 'en' ? 'Trigger time: ' : '기동 시간: '}<strong className={`${
-                            theme === 'white' ? 'text-[#0f172a]' : theme === 'beige' ? 'text-[#4a3e2b]' : 'text-gray-300'
-                          }`}>{rule.time}</strong></span>
+                          <span>
+                            {lang === 'en' ? 'Trigger time: ' : '기동 시간: '}
+                            <strong className={`${
+                              theme === 'white' ? 'text-[#0f172a]' : theme === 'beige' ? 'text-[#4a3e2b]' : 'text-gray-300'
+                            }`}>
+                              {rule.type === 'once' && rule.date ? `${rule.date} ${rule.time}` : rule.time}
+                            </strong>
+                          </span>
                         </p>
                       )}
                       
@@ -885,9 +993,13 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                   <div className="flex flex-col items-end gap-2.5">
                     {/* Toggle Slide Switch */}
                     <button
+                      type="button"
                       id={`btn-toggle-sched-on-${rule.id}`}
+                      role="switch"
+                      aria-checked={isThemeActive}
+                      aria-label={lang === 'en' ? `Toggle ${rule.label}` : `${rule.label} 활성화 전환`}
                       onClick={(e) => toggleRuleActive(rule.id, e)}
-                      className={`relative w-8.5 h-5 rounded-full transition-colors cursor-pointer outline-none focus:outline-none ${
+                      className={`relative w-8.5 h-5 rounded-full transition-colors cursor-pointer outline-none focus:ring-2 focus:ring-blue-500/40 ${
                         isThemeActive ? 'bg-blue-500 shadow-sm shadow-blue-500/25' : 'bg-gray-300 dark:bg-gray-700'
                       }`}
                     >
@@ -900,17 +1012,27 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                     <div className="flex items-center gap-1 flex-wrap justify-end">
                       {/* Execute test button */}
                       <button
+                        type="button"
                         id={`btn-sched-trigger-${rule.id}`}
                         onClick={(e) => handleManualTrigger(rule, e)}
-                        className="flex items-center gap-1 px-1.5 py-1 rounded bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 dark:text-blue-400 hover:text-blue-600 border border-blue-500/10 text-[10px] font-bold cursor-pointer transition-colors shadow-sm"
-                        title={lang === 'en' ? 'Run rule now' : '예약 동작을 즉시 실행해 봅니다.'}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded border text-[10px] font-bold cursor-pointer transition-colors shadow-sm ${
+                          confirmingTestId === rule.id
+                            ? 'bg-red-600 text-white border-red-500 hover:bg-red-500'
+                            : 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 dark:text-blue-400 hover:text-blue-600 border-blue-500/10'
+                        }`}
+                        title={
+                          confirmingTestId === rule.id
+                            ? lang === 'en' ? 'Click again to run immediately' : '한 번 더 클릭하여 즉시 실행'
+                            : lang === 'en' ? 'Run rule now' : '예약 동작을 즉시 실행해 봅니다.'
+                        }
                       >
                         <Play className="w-3 h-3 fill-current" />
-                        <span>{lang === 'en' ? 'Test' : '테스트'}</span>
+                        <span>{confirmingTestId === rule.id ? (lang === 'en' ? 'Confirm Run?' : '실행 확인?') : (lang === 'en' ? 'Test' : '테스트')}</span>
                       </button>
 
                       {/* Edit action button */}
                       <button
+                        type="button"
                         id={`btn-sched-edit-${rule.id}`}
                         onClick={(e) => handleStartEdit(rule, e)}
                         className="flex items-center gap-1 px-1.5 py-1 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 dark:text-amber-400 hover:text-amber-600 border border-amber-500/10 text-[10px] font-bold cursor-pointer transition-colors shadow-sm"
@@ -922,13 +1044,22 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
                       {/* Trash action button */}
                       <button
+                        type="button"
                         id={`btn-sched-delete-${rule.id}`}
                         onClick={(e) => handleDeleteRule(rule.id, e)}
-                        className="flex items-center gap-1 px-1.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-rose-400 hover:text-rose-600 border border-rose-500/10 text-[10px] font-bold cursor-pointer transition-colors shadow-sm"
-                        title={lang === 'en' ? 'Delete safety rule' : '인덱스 데이터 영구 파기'}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded border text-[10px] font-bold cursor-pointer transition-colors shadow-sm ${
+                          deletingRuleId === rule.id
+                            ? 'bg-rose-600 text-white border-rose-500 hover:bg-rose-500'
+                            : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 dark:text-rose-400 hover:text-rose-600 border-rose-500/10'
+                        }`}
+                        title={
+                          deletingRuleId === rule.id
+                            ? lang === 'en' ? 'Click again to delete permanently' : '한 번 더 클릭하여 영구 삭제'
+                            : lang === 'en' ? 'Delete rule' : '규칙 삭제'
+                        }
                       >
                         <Trash2 className="w-3 h-3" />
-                        <span>{lang === 'en' ? 'Delete' : '삭제'}</span>
+                        <span>{deletingRuleId === rule.id ? (lang === 'en' ? 'Confirm?' : '삭제 확인?') : (lang === 'en' ? 'Delete' : '삭제')}</span>
                       </button>
                     </div>
                   </div>

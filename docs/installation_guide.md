@@ -1,17 +1,17 @@
 # PowerController 설치 및 패키징 가이드 (Inno Setup 6 Packaging Guide)
 
-본 문서는 **PowerController v3.0.0 Commercial**의 C++20 Win32+WebView2 네이티브 바이너리 컴파일과 **Inno Setup 6** 기반 소프트웨어 패키징, 레지스트리 등록, 무인 설치(Silent Install) 및 클린 언인스톨 파이프라인에 대한 엔지니어링 가이드입니다.
+본 문서는 **PowerController v3.0.1 Commercial**의 C++20 Win32+WebView2 네이티브 바이너리 컴파일과 **Inno Setup 6** 기반 소프트웨어 패키징, 레지스트리 등록, 무인 설치(Silent Install) 및 클린 언인스톨 파이프라인에 대한 엔지니어링 가이드입니다.
 
 ---
 
 ## 🛠 1. 배포 패키지 아키텍처 (C++20 CMake + WebView2 + Inno Setup 6)
 
-PowerController v3.0.0 배포 시스템은 C++20 네이티브 컴파일(`build_cpp.bat` / `scripts/build_packages.py`)과 **Inno Setup 6 이중 인스톨러(`PowerController.iss`, `PowerNetworkScheduler.iss`)**를 결합해 초경량 상용 패키징을 제공합니다.
+PowerController v3.0.1 배포 시스템은 C++20 네이티브 컴파일(`build_cpp.bat` / `scripts/build_packages.py`)과 **Inno Setup 6 이중 인스톨러(`PowerController.iss`, `PowerNetworkScheduler.iss`)**를 결합해 초경량 상용 패키징을 제공합니다.
 
 ### 🌟 인스톨러 핵심 엔지니어링 특징
 1. **극대화된 압축률 (LZMA2/Ultra64 Solid)**: 고효율 압축으로 설치 파일 크기를 최소화하고 고속 전개를 지원.
-2. **C++20 Win32+WebView2 & 12대 순수 창작 DLL 통합 전개 (v3.0.0)**:
-   - `PowerController_Setup_v3.0.0.exe` (`PowerController.exe`) 및 `PowerNetworkScheduler_Setup_v3.0.0.exe` (`PowerNetworkScheduler.exe`)로 역할별 완전 분리 배포되며, WebView2 UI 번들(`dist\index.html`, `dist\PowerController.png`, `dist\manifest.json`, `dist\assets\`), `WebView2Loader.dll`, `Register_Firewall_Rules.bat`, 한/영 라이선스 문서가 `{app}`에 전개됩니다.
+2. **C++20 Win32+WebView2 & 12대 순수 창작 DLL 통합 전개 (v3.0.1)**:
+   - `PowerController_Setup_v3.0.1.exe` (`PowerController.exe`) 및 `PowerNetworkScheduler_Setup_v3.0.1.exe` (`PowerNetworkScheduler.exe`)로 역할별 완전 분리 배포되며, WebView2 UI 번들(`dist\index.html`, `dist\PowerController.png`, `dist\manifest.json`, `dist\assets\`), `WebView2Loader.dll`, `Register_Firewall_Rules.bat`, 한/영 라이선스 문서가 `{app}`에 전개됩니다.
    - **12대 순수 창작 네이티브 DLL 자동 번들링**: `PowerCoreNative.dll`, `NetBeaconEngine.dll`, `FirewallNative.dll`, `SysPowerHook.dll`, `ScheduleCrypto.dll`, `DiskFlushNative.dll`, `AudioDimmerNative.dll`, `DisplayDdcNative.dll`, `LowLevelInputIdleNative.dll`, `CommanderTcpDispatcherNative.dll`, `CommanderPingScannerNative.dll`, `PowerExecNative.dll`이 함께 설치됩니다.
    - **UAC 무충돌 사용자 데이터 분리**: 런타임 설정·`.lic` 라이선스·CSPRNG `site_secret.dat`·`WebView2Cache`·규칙/로스터 JSON은 각각 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\`에 저장되므로 `Program Files` 환경에서도 일반 사용자 권한으로 문제없이 동작합니다.
 3. **표준 6단계 설치 흐름 & 기존 앱 감지 분기**:
@@ -30,20 +30,20 @@ PowerController v3.0.0 배포 시스템은 C++20 네이티브 컴파일(`build_c
 * **Microsoft.Web.WebView2 NuGet SDK**: `cpp/third_party/webview2` (또는 `WEBVIEW2_SDK_DIR` 환경변수)
 * **Inno Setup 6**: [공식 다운로드 페이지 (https://jrsoftware.org/isdl.php)](https://jrsoftware.org/isdl.php)
 
-### 방법 A: C++20 원클릭 패키징 (`build_cpp.bat` / `scripts/build_packages.py`)
+### 방법 A: C++20 원클릭 패키징 (`build_cpp.bat` → `scripts/build_packages.py --cpp-only`)
 ```cmd
 npm run build
 build_cpp.bat
 python scripts/build_packages.py
 ```
 1. `npm run build`가 WebView2용 `dist/index.html`을 생성합니다.
-2. `build_cpp.bat` / `build_packages.py`가 C++20 바이너리(`PowerController.exe`, `PowerNetworkScheduler.exe`) 및 `cpp_v3_test.exe` 검증, 12대 네이티브 DLL을 컴파일·스테이징합니다.
-3. `ISCC.exe`가 `PowerController.iss` 및 `PowerNetworkScheduler.iss`를 컴파일해 **`PowerController_Setup_v3.0.0.exe`**와 **`PowerNetworkScheduler_Setup_v3.0.0.exe`**를 생성합니다.
+2. `build_cpp.bat` (`scripts/build_packages.py --cpp-only` 래퍼) / `build_packages.py`가 C++20 바이너리(`PowerController.exe`, `PowerNetworkScheduler.exe`) 및 `cpp_v3_test.exe` 검증, 12대 네이티브 DLL을 컴파일·스테이징합니다.
+3. `ISCC.exe`가 `PowerController.iss` 및 `PowerNetworkScheduler.iss`를 컴파일해 **`PowerController_Setup_v3.0.1.exe`**와 **`PowerNetworkScheduler_Setup_v3.0.1.exe`**를 생성합니다.
 
 ### 방법 B: Inno Setup 컴파일러 CLI 직접 실행
 ```cmd
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=3.0.0 PowerController.iss
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=3.0.0 PowerNetworkScheduler.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=3.0.1 PowerController.iss
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=3.0.1 PowerNetworkScheduler.iss
 ```
 
 ---
@@ -67,33 +67,33 @@ python scripts/build_packages.py
 
 ### 1) 진행 표시줄만 표시하는 자동 설치 (`/SILENT`)
 ```cmd
-PowerController_Setup_v3.0.0.exe /SILENT /NORESTART
+PowerController_Setup_v3.0.1.exe /SILENT /NORESTART
 ```
 
 ### 2) 화면 표시가 전혀 없는 완전 무인 설치 (`/VERYSILENT`)
 ```cmd
-PowerController_Setup_v3.0.0.exe /VERYSILENT /NORESTART
+PowerController_Setup_v3.0.1.exe /VERYSILENT /NORESTART
 ```
 
 ### 3) 사용자 정의 설치 디렉터리 지정 (`/DIR`)
 ```cmd
-PowerController_Setup_v3.0.0.exe /VERYSILENT /DIR="D:\Tools\PowerController"
+PowerController_Setup_v3.0.1.exe /VERYSILENT /DIR="D:\Tools\PowerController"
 ```
 
 ### 4) 바로가기 및 시작 프로그램 옵션 지정 (`/TASKS`)
 ```cmd
-PowerController_Setup_v3.0.0.exe /VERYSILENT /TASKS="desktopicon,startupicon"
+PowerController_Setup_v3.0.1.exe /VERYSILENT /TASKS="desktopicon,startupicon"
 ```
 
 ### 5) 설치 로그 파일 기록 (`/LOG`)
 ```cmd
-PowerController_Setup_v3.0.0.exe /VERYSILENT /LOG="C:\Temp\powercontroller_install.log"
+PowerController_Setup_v3.0.1.exe /VERYSILENT /LOG="C:\Temp\powercontroller_install.log"
 ```
 
 ### 6) 기존 버전 완전 삭제 후 무인 클린 재설치 (`/CLEAN=1`)
 ```cmd
 # 기존에 설치된 이전 버전을 백그라운드에서 완전히 삭제 후 깨끗하게 새로 설치
-PowerController_Setup_v3.0.0.exe /VERYSILENT /NORESTART /CLEAN=1
+PowerController_Setup_v3.0.1.exe /VERYSILENT /NORESTART /CLEAN=1
 ```
 
 ---
@@ -127,9 +127,9 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 | :--- | :--- | :--- |
 | **파일 설명 (File description)** | `PowerController - 스마트 시스템 전원 및 자동 종료 예약 제어기` | `PowerController - Smart Shutdown & Power Management Agent` |
 | **형식 (Type)** | `응용 프로그램 (.exe)` | `Application (.exe)` |
-| **파일 버전 (File version)** | `3.0.0.0` | `3.0.0.0` |
+| **파일 버전 (File version)** | `3.0.1.0` | `3.0.1.0` |
 | **제품 이름 (Product name)** | `PowerController - 스마트 시스템 전원 제어기` | `PowerController - Smart Shutdown Agent` |
-| **제품 버전 (Product version)** | `3.0.0.0` | `3.0.0.0` |
+| **제품 버전 (Product version)** | `3.0.1.0` | `3.0.1.0` |
 | **저작권 (Copyright)** | `Copyright (c) 2026 AhBiYout. All rights reserved.` | `Copyright (c) 2026 AhBiYout. All rights reserved.` |
 | **언어 (Language)** | `한국어(대한민국)` [0412] / `영어(미국)` [0409] | `English (United States)` / `Korean` |
 | **원본 파일 이름 (Original filename)** | `PowerController.exe` | `PowerController.exe` |
@@ -138,17 +138,17 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 | **합법적 상표 (Legal trademarks)** | `PowerController™ (AhBiYout)` | `PowerController is a trademark of AhBiYout.` |
 | **설명 / 주석 (Comments)** | `Windows 시스템 전원 자동 종료, 재시작, 절전, 정각 알림(Hourly Chime), 부팅 브리핑, 스케줄러, 상단고정 미니 위젯 5종 테마를 지원하는 C++20 스마트 전원 관리 유틸리티입니다.` | `Smart Windows Power & Shutdown Controller with Mini Widget, Hourly Chime and Scheduler.` |
 
-### 📌 2) Inno Setup 6 설치 관리자: `PowerController_Setup_v3.0.0.exe` & `PowerNetworkScheduler_Setup_v3.0.0.exe`
+### 📌 2) Inno Setup 6 설치 관리자: `PowerController_Setup_v3.0.1.exe` & `PowerNetworkScheduler_Setup_v3.0.1.exe`
 
 | 속성 항목 (Property) | 설정 값 (Value) |
 | :--- | :--- |
 | **파일 설명 (File description)** | `PowerController / PowerNetworkScheduler - C++20 상용 설치 마법사` |
 | **형식 (Type)** | `응용 프로그램 (.exe)` |
-| **파일 버전 (File version)** | `3.0.0.0` |
+| **파일 버전 (File version)** | `3.0.1.0` |
 | **제품 이름 (Product name)** | `PowerController Commercial Suite` |
-| **제품 버전 (Product version)** | `3.0.0.0` |
+| **제품 버전 (Product version)** | `3.0.1.0` |
 | **저작권 (Copyright)** | `Copyright (c) 2026 AhBiYout. All rights reserved.` |
-| **원본 파일 이름 (Original filename)** | `PowerController_Setup_v3.0.0.exe` / `PowerNetworkScheduler_Setup_v3.0.0.exe` |
+| **원본 파일 이름 (Original filename)** | `PowerController_Setup_v3.0.1.exe` / `PowerNetworkScheduler_Setup_v3.0.1.exe` |
 | **회사 (Company)** | `(주)청운정보시스템 (https://www.cisnet.co.kr)` |
 
 ### 📌 3) 원격 네트워크 스케줄러: `PowerNetworkScheduler.exe` (`version_network.txt`)
@@ -156,9 +156,9 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 | 속성 항목 (Property) | 한국어 환경 (041204B0) | 영문 환경 (040904B0) |
 | :--- | :--- | :--- |
 | **파일 설명 (File description)** | `PowerController - C++20 50대 원격 네트워크 관제 타워` | `PowerController - C++20 50-PC Network Control Tower` |
-| **파일 버전 (File version)** | `3.0.0.0` | `3.0.0.0` |
+| **파일 버전 (File version)** | `3.0.1.0` | `3.0.1.0` |
 | **제품 이름 (Product name)** | `PowerNetworkScheduler - 50대 원격 관제 타워` | `PowerNetworkScheduler - Network Control Tower` |
-| **제품 버전 (Product version)** | `3.0.0.0` | `3.0.0.0` |
+| **제품 버전 (Product version)** | `3.0.1.0` | `3.0.1.0` |
 | **저작권 (Copyright)** | `Copyright (c) 2026 AhBiYout. All rights reserved.` | `Copyright (c) 2026 AhBiYout. All rights reserved.` |
 | **원본 파일 이름 (Original filename)** | `PowerNetworkScheduler.exe` | `PowerNetworkScheduler.exe` |
 | **내부 이름 (Internal name)** | `PowerNetworkScheduler` | `PowerNetworkScheduler` |
@@ -170,9 +170,9 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 | 속성 항목 (Property) | 한국어 환경 (041204B0) | 영문 환경 (040904B0) |
 | :--- | :--- | :--- |
 | **파일 설명 (File description)** | `PowerController - 원클릭 오프라인 스케줄 공유 주입기` | `PowerController - One-Click Offline Schedule Injector` |
-| **파일 버전 (File version)** | `3.0.0.0` | `3.0.0.0` |
+| **파일 버전 (File version)** | `3.0.1.0` | `3.0.1.0` |
 | **제품 이름 (Product name)** | `PowerController - 스케줄 주입기` | `PowerController - Schedule Injector` |
-| **제품 버전 (Product version)** | `3.0.0.0` | `3.0.0.0` |
+| **제품 버전 (Product version)** | `3.0.1.0` | `3.0.1.0` |
 | **저작권 (Copyright)** | `Copyright (c) 2026 AhBiYout. All rights reserved.` | `Copyright (c) 2026 AhBiYout. All rights reserved.` |
 | **원본 파일 이름 (Original filename)** | `ApplySharedSchedules.exe` | `ApplySharedSchedules.exe` |
 | **내부 이름 (Internal name)** | `ApplySharedSchedules` | `ApplySharedSchedules` |
@@ -208,7 +208,7 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 
 | 대상 플랫폼 | 산출물 경로 | 용량 | 패키지 구성 및 설치 방식 |
 | :--- | :--- | :--- | :--- |
-| 💻 **PC (Windows)** | `release_assets/PowerController_Setup_v3.0.0.exe`<br>`release_assets/PowerNetworkScheduler_Setup_v3.0.0.exe` | 공식 인스톨러 2종 | Inno Setup 6 이중 설치 마법사(`.iss`), C++20 Win32+WebView2 상용 바이너리, **12대 순수 창작 C/C++ 네이티브 DLL**, 웹 대시보드/로고 산출물(`dist/`), 방화벽 등록 스크립트 |
+| 💻 **PC (Windows)** | `release_assets/PowerController_Setup_v3.0.1.exe`<br>`release_assets/PowerNetworkScheduler_Setup_v3.0.1.exe` | 공식 인스톨러 2종 | Inno Setup 6 이중 설치 마법사(`.iss`), C++20 Win32+WebView2 상용 바이너리, **12대 순수 창작 C/C++ 네이티브 DLL**, 웹 대시보드/로고 산출물(`dist/`), 방화벽 등록 스크립트 |
 
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저 접속을 통해 실시간 반응형 원격 리모컨(PWA)으로 침대나 외부에서 PC 전원을 원격으로 제어할 수 있습니다.
 
@@ -220,13 +220,13 @@ Windows 탐색기에서 생성된 실행 파일(`.exe`)을 마우스 우클릭�
 ### 3) GitHub Actions CI/CD 자동 릴리스 워크플로 (Node.js 22 LTS)
 * **`.github/workflows/release.yml`**:
   * GitHub의 최신 정책에 따라 **Node.js 22 LTS** 및 **Microsoft.Web.WebView2 NuGet SDK** 환경에서 자동 빌드 수행.
-  * `git tag -a v3.0.0` 푸시 시 Windows Runner에서 자동 빌드 후 [GitHub Releases](https://github.com/AhBiYout-all/PowerController/releases)에 2종 공식 설치 파일 등록.
+  * `git tag -a v3.0.1` 푸시 시 Windows Runner에서 자동 빌드 후 [GitHub Releases](https://github.com/AhBiYout-all/PowerController/releases)에 2종 공식 설치 파일 등록.
 
 ### 4) GitHub 원클릭 자동 동기화 및 릴리스 도구
 * **`push_to_github.ps1`** (Windows PowerShell 원클릭 실행 - 원격 히스토리 `--force` 자동 동기화 및 태그 갱신 내장 ⭐)
 * **`github_sync.py`** (Python 기반 크로스플랫폼 동기화 엔진)
 * **`push_to_github.sh`** (macOS / Linux 전용)
-* 실행 시 `package.json`의 버전(`v3.0.0`)을 자동으로 파싱하여 Git 태그(`v3.0.0`) 생성 및 GitHub Releases로 즉시 자동 전송됩니다.
+* 실행 시 `package.json`의 버전(`v3.0.1`)을 자동으로 파싱하여 Git 태그(`v3.0.1`) 생성 및 GitHub Releases로 즉시 자동 전송됩니다.
 
 
 
