@@ -2,6 +2,7 @@
 #include "pc_v3/license_engine.hpp"
 #include "pc_v3/net_v3_transport.hpp"
 #include "pc_v3/self_updater.hpp"
+#include "pc_v3/tray_formatter.hpp"
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <atomic>
@@ -46,6 +47,56 @@ static void testCryptoVectors() {
     PC_REQUIRE(!jsonExtractBool("{\"enabled\": true_foo}", "enabled").has_value());
     PC_REQUIRE(!jsonExtractBool("{\"enabled\": false_bar}", "enabled").has_value());
     std::cout << "[PASS] SHA-256 / HMAC-SHA256 / Authenticated Seal-Unseal / JSON Boundary vectors\n";
+}
+
+static void testSharedCrossLanguageVectors() {
+    std::ifstream ifs("tests/vectors/protocol_v3_vectors.json");
+    PC_REQUIRE(ifs.is_open());
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+    auto sha_in = jsonExtractString(raw, "sha256_input");
+    auto sha_exp = jsonExtractString(raw, "sha256_expected");
+    auto h_key = jsonExtractString(raw, "hmac_key");
+    auto h_data = jsonExtractString(raw, "hmac_data");
+    auto h_exp = jsonExtractString(raw, "hmac_expected");
+    auto site_secret = jsonExtractString(raw, "site_secret");
+    auto pt = jsonExtractString(raw, "plaintext");
+    auto sealed = jsonExtractString(raw, "sealed_b64");
+    auto msg_id = jsonExtractString(raw, "msg_id");
+    auto ts = jsonExtractInt64(raw, "timestamp");
+    auto sender_hwid = jsonExtractString(raw, "sender_hwid");
+    auto target_ip = jsonExtractString(raw, "target_ip");
+    auto env_hmac = jsonExtractString(raw, "envelope_hmac");
+
+    PC_REQUIRE(sha_in && sha_exp && h_key && h_data && h_exp && site_secret && pt && sealed);
+    PC_REQUIRE(msg_id && ts && sender_hwid && target_ip && env_hmac);
+
+    PC_REQUIRE(CryptoV3::sha256Hex(*sha_in) == *sha_exp);
+    PC_REQUIRE(CryptoV3::hmacSha256Hex(*h_key, *h_data) == *h_exp);
+    auto opened = CryptoV3::unsealPayload(*sealed, *site_secret);
+    PC_REQUIRE(opened.has_value() && *opened == *pt);
+
+    std::string wire =
+        "{\"proto_ver\":\"3.0\",\"msg_id\":\"" + *msg_id +
+        "\",\"timestamp\":" + std::to_string(*ts) +
+        ",\"sender_hwid\":\"" + *sender_hwid +
+        "\",\"target_ip\":\"" + *target_ip +
+        "\",\"cipher_payload\":\"" + *sealed +
+        "\",\"hmac\":\"" + *env_hmac + "\"}";
+    ReplayGuard guard(60, 120, 16);
+    int64_t fixed_now = *ts;
+    auto res = guard.verifyAndUnseal(wire, *site_secret, &fixed_now);
+    PC_REQUIRE(res.ok && res.plaintext_json == *pt);
+
+    auto lic_secret = jsonExtractString(raw, "license_signing_secret");
+    auto lic_hwid = jsonExtractString(raw, "license_hwid");
+    auto lic_key = jsonExtractString(raw, "license_key_pro");
+    PC_REQUIRE(lic_secret && lic_hwid && lic_key);
+    LicenseEngine vec_lic(*lic_secret);
+    std::string generated = vec_lic.generateSignedLicenseKey(LicenseTier::Pro, 50, "20271231", *lic_hwid);
+    PC_REQUIRE(generated == *lic_key);
+
+    std::cout << "[PASS] Cross-Language Shared Protocol v3.0 & PCR3 Vectors (tests/vectors/protocol_v3_vectors.json)\n";
 }
 
 static void testStrictProtocolV3AndAntiReplay() {
@@ -783,8 +834,41 @@ static void testTrayStateAndHostControls() {
     std::cout << "[PASS] Win32 Tray Status, Action Dispatch, Hardware RPC Controls & WebView Readiness\n";
 }
 
+void testTrayFormatter() {
+    PC_REQUIRE(formatDurationHmsW(-5) == L"00:00:00");
+    PC_REQUIRE(formatDurationHmsW(3665) == L"01:01:05");
+    PC_REQUIRE(formatModeLabelW("reboot", false) == L"Restart");
+    PC_REQUIRE(formatModeLabelW("sleep", true) == L"절전");
+    PC_REQUIRE(formatModeLabelW("unknown", false) == L"Shutdown");
+
+    TrayStatus st;
+    st.online_hosts = 12;
+    st.total_hosts = 20;
+    st.active_sessions = 8;
+    std::wstring sched_en = buildTrayHeaderOrTipTextForLang(AppRole::NetworkScheduler, st, false);
+    PC_REQUIRE(sched_en.find(L"Online 12/20") != std::wstring::npos);
+    PC_REQUIRE(sched_en.find(L"Sessions 8") != std::wstring::npos);
+
+    st.timer_running = true;
+    st.timer_paused = true;
+    st.active_mode = "reboot";
+    st.remaining_seconds = 65;
+    std::wstring client_en = buildTrayHeaderOrTipTextForLang(AppRole::ClientAgent, st, false);
+    PC_REQUIRE(client_en.find(L"Restart 00:01:05 (Paused)") != std::wstring::npos);
+
+    st.timer_running = false;
+    st.rules_count = 3;
+    std::wstring rules_en = buildTrayHeaderOrTipTextForLang(AppRole::ClientAgent, st, false);
+    PC_REQUIRE(rules_en.find(L"3 Rules Active") != std::wstring::npos);
+
+    st.rules_count = 0;
+    PC_REQUIRE(buildTrayHeaderOrTipTextForLang(AppRole::ClientAgent, st, false) == L"PowerController v3.0 - Ready in Tray");
+    std::cout << "[PASS] Portable C++20 Tray Text Formatter (KO/EN, Client/Scheduler)\n";
+}
+
 int main() {
     testCryptoVectors();
+    testSharedCrossLanguageVectors();
     testStrictProtocolV3AndAntiReplay();
     testHwidLicensingAndQuotas();
     testLoopbackTcpUdpTransportAndRpc();
@@ -792,6 +876,7 @@ int main() {
     testEcdhPairingAndPersistentSession();
     testDeepAuditRegressions();
     testTrayStateAndHostControls();
+    testTrayFormatter();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED." << std::endl;
     return 0;
 }

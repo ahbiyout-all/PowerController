@@ -1,0 +1,51 @@
+name: PowerController CI (Unit, API, C++20 & Build)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+
+jobs:
+  verify:
+    name: Verify TypeScript, API, C++20 & Python
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: npm ci || npm install
+
+      - name: TypeScript Lint (tsc --noEmit)
+        run: npm run lint
+
+      - name: TypeScript Unit Tests
+        run: npm test
+
+      - name: Production Build (Vite + Express Server)
+        run: npm run build
+
+      - name: Express API Integration Tests
+        run: npm run test:api
+
+      - name: C++20 Commercial v3.0 Core Tests
+        run: npm run test:cpp
+
+      - name: Python Syntax Verification
+        run: python3 -m py_compile main.py network_scheduler.py native_bridge.py installer.py schedule_share_builder.py ui_modern.py scripts/sync_version.py

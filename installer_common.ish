@@ -1,0 +1,11 @@
+; ===============================================================================
+; Shared Inno Setup 6 Macros & Metadata for PowerController Suite
+; Included by both PowerController.iss and PowerNetworkScheduler.iss
+; ===============================================================================
+
+#define MyAppPublisher "AhBiYout"
+#define MyAppURL "https://ahbiyoutvibe.blogspot.com/"
+#define MyAppCopyright "Copyright (c) 2026 AhBiYout. All rights reserved."
+#define MyAppLicenseKo "docs\LICENSE_ko.txt"
+#define MyAppLicenseEn "docs\LICENSE_en.txt"
+#define MyAppIconFile "PowerController.ico"

@@ -3,7 +3,6 @@
   "private": true,
   "version": "3.0.0",
   "type": "module",
-  "main": "electron-main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "dev:4000": "cross-env CUSTOM_PORT=4000 tsx server.ts",
@@ -11,11 +10,11 @@
     "dev:custom": "cross-env CUSTOM_PORT=4000 tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "node dist/server.cjs",
-    "build:exe": "npm run build && npx electron-builder",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test tests/unit.test.ts",
-    "test:cpp": "g++ -std=c++20 -O2 -DNDEBUG -Wall -Wextra -Werror -pthread -Icpp/include cpp/tests/cpp_v3_test.cpp cpp/src/crypto_v3.cpp cpp/src/license_engine.cpp cpp/src/net_v3_transport.cpp cpp/src/self_updater.cpp cpp/src/win32_webview2_host.cpp -o /tmp/pc_v3_test && /tmp/pc_v3_test && rm -f /tmp/pc_v3_test"
+    "test:api": "node --import tsx --test tests/api.test.ts",
+    "test:cpp": "g++ -std=c++20 -O2 -DNDEBUG -Wall -Wextra -Werror -pthread -Icpp/include cpp/tests/cpp_v3_test.cpp cpp/src/crypto_v3.cpp cpp/src/license_engine.cpp cpp/src/net_v3_transport.cpp cpp/src/self_updater.cpp cpp/src/native_hardware_suite.cpp cpp/src/system_telemetry.cpp cpp/src/tray_formatter.cpp cpp/src/webview2_rpc_router.cpp cpp/src/win32_webview2_host.cpp -o /tmp/pc_v3_test && /tmp/pc_v3_test && rm -f /tmp/pc_v3_test"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -35,34 +34,10 @@
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "cross-env": "^10.1.0",
-    "electron": "^31.0.0",
-    "electron-builder": "^24.13.3",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vite": "^6.4.6"
-  },
-  "build": {
-    "appId": "com.power.controller",
-    "productName": "PowerShutdownController",
-    "directories": {
-      "output": "dist-desktop"
-    },
-    "files": [
-      "dist/**/*",
-      "electron-main.cjs",
-      "package.json"
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    }
   }
 }

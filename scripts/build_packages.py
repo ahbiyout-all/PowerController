@@ -37,6 +37,8 @@ def get_app_version():
 
 APP_VER = get_app_version()
 ALLOW_STUBS = "--allow-stubs" in sys.argv
+CPP_ONLY = "--cpp-only" in sys.argv
+SKIP_DLLS = "--skip-dlls" in sys.argv
 
 
 def build_web_assets():
@@ -179,6 +181,10 @@ def build_cpp_binaries():
                 "cpp/src/license_engine.cpp",
                 "cpp/src/net_v3_transport.cpp",
                 "cpp/src/self_updater.cpp",
+                "cpp/src/native_hardware_suite.cpp",
+                "cpp/src/system_telemetry.cpp",
+                "cpp/src/tray_formatter.cpp",
+                "cpp/src/webview2_rpc_router.cpp",
                 "cpp/src/win32_webview2_host.cpp",
             ]
             win_defs = ["-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX"]
@@ -252,18 +258,18 @@ def compile_native_dlls():
     os.makedirs(sched_stage, exist_ok=True)
 
     native_specs = [
-        ("native/power_core_native.c", "PowerCoreNative.dll", False, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
-        ("native/net_beacon_engine.c", "NetBeaconEngine.dll", False, ["-lkernel32", "-luser32", "-lws2_32"], ["kernel32.lib", "user32.lib", "ws2_32.lib"]),
+        ("native/power_core_native.cpp", "PowerCoreNative.dll", True, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
+        ("native/net_beacon_engine.cpp", "NetBeaconEngine.dll", True, ["-lkernel32", "-luser32", "-lws2_32"], ["kernel32.lib", "user32.lib", "ws2_32.lib"]),
         ("native/firewall_native.cpp", "FirewallNative.dll", True, ["-lole32", "-loleaut32"], ["ole32.lib", "oleaut32.lib"]),
-        ("native/sys_power_hook.c", "SysPowerHook.dll", False, ["-lkernel32", "-luser32", "-lwtsapi32"], ["kernel32.lib", "user32.lib", "wtsapi32.lib"]),
-        ("native/schedule_crypto.c", "ScheduleCrypto.dll", False, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
-        ("native/disk_flush_native.c", "DiskFlushNative.dll", False, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
+        ("native/sys_power_hook.cpp", "SysPowerHook.dll", True, ["-lkernel32", "-luser32", "-lwtsapi32"], ["kernel32.lib", "user32.lib", "wtsapi32.lib"]),
+        ("native/schedule_crypto.cpp", "ScheduleCrypto.dll", True, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
+        ("native/disk_flush_native.cpp", "DiskFlushNative.dll", True, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
         ("native/audio_dimmer_native.cpp", "AudioDimmerNative.dll", True, ["-lkernel32", "-lole32"], ["kernel32.lib", "ole32.lib"]),
         ("native/display_ddc_native.cpp", "DisplayDdcNative.dll", True, ["-lkernel32", "-luser32", "-ldxva2"], ["kernel32.lib", "user32.lib", "dxva2.lib"]),
-        ("native/low_level_input_idle_native.c", "LowLevelInputIdleNative.dll", False, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
+        ("native/low_level_input_idle_native.cpp", "LowLevelInputIdleNative.dll", True, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
         ("native/commander_tcp_dispatcher.cpp", "CommanderTcpDispatcherNative.dll", True, ["-lkernel32", "-lws2_32"], ["kernel32.lib", "ws2_32.lib"]),
-        ("native/commander_ping_scanner.c", "CommanderPingScannerNative.dll", False, ["-lkernel32", "-lws2_32", "-liphlpapi"], ["kernel32.lib", "ws2_32.lib", "iphlpapi.lib"]),
-        ("native/power_exec_native.c", "PowerExecNative.dll", False, ["-lkernel32", "-luser32", "-ladvapi32", "-lpowrprof"], ["kernel32.lib", "user32.lib", "advapi32.lib", "powrprof.lib"]),
+        ("native/commander_ping_scanner.cpp", "CommanderPingScannerNative.dll", True, ["-lkernel32", "-lws2_32", "-liphlpapi"], ["kernel32.lib", "ws2_32.lib", "iphlpapi.lib"]),
+        ("native/power_exec_native.cpp", "PowerExecNative.dll", True, ["-lkernel32", "-luser32", "-ladvapi32", "-lpowrprof"], ["kernel32.lib", "user32.lib", "advapi32.lib", "powrprof.lib"]),
     ]
 
     c_comp = shutil.which("gcc") or shutil.which("clang")
@@ -415,7 +421,8 @@ def build_dual_installers():
             return False
 
     # 2) Compile 12 Pure Custom Native DLLs
-    compile_native_dlls()
+    if not SKIP_DLLS:
+        compile_native_dlls()
 
     # 3) Inno Setup ISCC compilation for BOTH installers (require ISCC unless --allow-stubs)
     iscc_path = find_iscc()
@@ -438,6 +445,17 @@ def main():
     if not build_web_assets():
         print("[!] ERROR: WebView2 frontend UI build failed.")
         sys.exit(1)
+
+    if CPP_ONLY:
+        if not build_cpp_binaries():
+            print("[!] ERROR: Failed to build PowerController.exe and/or PowerNetworkScheduler.exe!")
+            sys.exit(1)
+        if not SKIP_DLLS:
+            compile_native_dlls()
+        print("\n[OK] C++20 binary staging complete (--cpp-only):")
+        print("  - dist/PowerController/PowerController.exe")
+        print("  - dist/PowerNetworkScheduler/PowerNetworkScheduler.exe")
+        return
 
     if not build_dual_installers():
         print("[!] ERROR: Windows Commercial Dual Setup packaging failed.")

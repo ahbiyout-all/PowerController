@@ -56,3 +56,36 @@ export function computeSecondsUntilClockTarget(targetHour: number, targetMinute:
   }
   return Math.max(1, Math.floor((target.getTime() - now.getTime()) / 1000));
 }
+
+export interface FinalWarningOverlayOptions {
+  isPaused?: boolean;
+  dismissed?: boolean;
+  isLocked?: boolean;
+}
+
+/**
+ * Returns true when the full-screen final 10-second warning overlay should be shown.
+ * Hidden automatically when paused, idle, completed, dismissed for the current run, or locked.
+ */
+export function shouldShowFinalWarningOverlay(
+  stateOrRunning: CountdownLifecycleState | boolean,
+  remainingSeconds: number,
+  options: FinalWarningOverlayOptions = {}
+): boolean {
+  if (options.dismissed || options.isLocked) return false;
+  return isFinalTenSecondsActive(stateOrRunning, remainingSeconds, Boolean(options.isPaused));
+}
+
+/**
+ * Safely extends a countdown by deltaSeconds (ignoring negative/NaN deltas and clamping to maxSeconds).
+ */
+export function computeExtendedRemainingSeconds(
+  currentSeconds: number,
+  deltaSeconds: number,
+  maxSeconds = 99 * 3600 + 59 * 60 + 59
+): number {
+  const safeCurrent = Number.isFinite(currentSeconds) ? Math.max(0, Math.floor(currentSeconds)) : 0;
+  const safeDelta = Number.isFinite(deltaSeconds) ? Math.max(0, Math.floor(deltaSeconds)) : 0;
+  return Math.min(maxSeconds, safeCurrent + safeDelta);
+}
+

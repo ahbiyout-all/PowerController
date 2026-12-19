@@ -327,18 +327,18 @@ if exist "docs\*" copy /y "docs\*" "dist\PowerController\docs\" >nul 2>&1
 :: Compile and copy ALL 12 Pure Custom Native DLLs
 echo [*] Compiling 12 Pure Custom Native DLLs...
 
-call :CompileC   "native\power_core_native.c"           "PowerCoreNative.dll"             "-lkernel32 -luser32"                             "kernel32.lib user32.lib"
-call :CompileC   "native\net_beacon_engine.c"           "NetBeaconEngine.dll"             "-lkernel32 -luser32 -lws2_32"                    "kernel32.lib user32.lib ws2_32.lib"
+call :CompileCpp "native\power_core_native.cpp"         "PowerCoreNative.dll"             "-lkernel32 -luser32"                             "kernel32.lib user32.lib"
+call :CompileCpp "native\net_beacon_engine.cpp"         "NetBeaconEngine.dll"             "-lkernel32 -luser32 -lws2_32"                    "kernel32.lib user32.lib ws2_32.lib"
 call :CompileCpp "native\firewall_native.cpp"           "FirewallNative.dll"              "-lole32 -loleaut32"                              "ole32.lib oleaut32.lib"
-call :CompileC   "native\sys_power_hook.c"              "SysPowerHook.dll"                "-lkernel32 -luser32 -lwtsapi32"                  "kernel32.lib user32.lib wtsapi32.lib"
-call :CompileC   "native\schedule_crypto.c"             "ScheduleCrypto.dll"              "-lkernel32 -ladvapi32"                           "kernel32.lib advapi32.lib"
-call :CompileC   "native\disk_flush_native.c"           "DiskFlushNative.dll"             "-lkernel32 -ladvapi32"                           "kernel32.lib advapi32.lib"
+call :CompileCpp "native\sys_power_hook.cpp"            "SysPowerHook.dll"                "-lkernel32 -luser32 -lwtsapi32"                  "kernel32.lib user32.lib wtsapi32.lib"
+call :CompileCpp "native\schedule_crypto.cpp"           "ScheduleCrypto.dll"              "-lkernel32 -ladvapi32"                           "kernel32.lib advapi32.lib"
+call :CompileCpp "native\disk_flush_native.cpp"         "DiskFlushNative.dll"             "-lkernel32 -ladvapi32"                           "kernel32.lib advapi32.lib"
 call :CompileCpp "native\audio_dimmer_native.cpp"       "AudioDimmerNative.dll"           "-lkernel32 -lole32"                              "kernel32.lib ole32.lib"
 call :CompileCpp "native\display_ddc_native.cpp"        "DisplayDdcNative.dll"            "-lkernel32 -luser32 -ldxva2"                     "kernel32.lib user32.lib dxva2.lib"
-call :CompileC   "native\low_level_input_idle_native.c" "LowLevelInputIdleNative.dll"     "-lkernel32 -luser32"                             "kernel32.lib user32.lib"
+call :CompileCpp "native\low_level_input_idle_native.cpp" "LowLevelInputIdleNative.dll"   "-lkernel32 -luser32"                             "kernel32.lib user32.lib"
 call :CompileCpp "native\commander_tcp_dispatcher.cpp"  "CommanderTcpDispatcherNative.dll" "-lkernel32 -lws2_32"                            "kernel32.lib ws2_32.lib"
-call :CompileC   "native\commander_ping_scanner.c"      "CommanderPingScannerNative.dll"  "-lkernel32 -lws2_32 -liphlpapi"                  "kernel32.lib ws2_32.lib iphlpapi.lib"
-call :CompileC   "native\power_exec_native.c"           "PowerExecNative.dll"             "-lkernel32 -luser32 -ladvapi32 -lpowrprof"       "kernel32.lib user32.lib advapi32.lib powrprof.lib"
+call :CompileCpp "native\commander_ping_scanner.cpp"    "CommanderPingScannerNative.dll"  "-lkernel32 -lws2_32 -liphlpapi"                  "kernel32.lib ws2_32.lib iphlpapi.lib"
+call :CompileCpp "native\power_exec_native.cpp"         "PowerExecNative.dll"             "-lkernel32 -luser32 -ladvapi32 -lpowrprof"       "kernel32.lib user32.lib advapi32.lib powrprof.lib"
 goto AFTER_DLL_BUILD
 
 :CompileC

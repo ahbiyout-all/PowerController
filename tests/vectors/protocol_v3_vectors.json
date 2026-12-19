@@ -1,0 +1,19 @@
+{
+  "version": "3.0",
+  "sha256_input": "abc",
+  "sha256_expected": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "hmac_key": "Jefe",
+  "hmac_data": "what do ya want for nothing?",
+  "hmac_expected": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+  "site_secret": "TestVectorSiteSecret_01",
+  "plaintext": "{\"type\":\"command\",\"cmd\":\"shutdown\"}",
+  "sealed_b64": "AAECAwQFBgcICQoLDA0OD4t9bLV54F3plhG+OkoUoTWOQ3DdqAKSgalDa6IQT2TuchdGSjHotpv/4u0exoeSDn7hDOB4VlOeFbTtEVdR30IVuzk=",
+  "msg_id": "0123456789abcdef0123456789abcdef",
+  "timestamp": 1796100000,
+  "sender_hwid": "PC30-1111-2222-3333",
+  "target_ip": "127.0.0.1",
+  "envelope_hmac": "cd4e612c03eef9c30d1d988596323047f379374e8753d1abd5b77467da258243",
+  "license_signing_secret": "TestVendorSigningVector_2026",
+  "license_hwid": "PC30-1111-2222-3333",
+  "license_key_pro": "PCR3-PRO-50-20271231-PC30111122223333-0D020AA46FC59A28FF43F573"
+}

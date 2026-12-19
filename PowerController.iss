@@ -8,9 +8,8 @@
 #define MyAppVersion "3.0.0"
 #endif
 
+#include "installer_common.ish"
 #define MyAppName "PowerController"
-#define MyAppPublisher "AhBiYout"
-#define MyAppURL "https://ahbiyoutvibe.blogspot.com/"
 #define MyAppExeName "PowerController.exe"
 #define MyAppMutex "Global\PowerControllerSingleInstanceMutex_f8908445,PowerController_SingleInstance_Mutex"
 
@@ -58,7 +57,7 @@ VersionInfoVersion={#MyAppVersion}.0
 VersionInfoTextVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=PowerController - 스마트 시스템 전원 및 자동 종료 예약 제어기 설치 마법사
-VersionInfoCopyright=Copyright (c) 2026 AhBiYout. All rights reserved.
+VersionInfoCopyright={#MyAppCopyright}
 VersionInfoProductName={#MyAppName} - Smart Shutdown Agent
 VersionInfoProductVersion={#MyAppVersion}.0
 VersionInfoProductTextVersion={#MyAppVersion}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PowerControllerV3Commercial LANGUAGES CXX)
+project(PowerControllerV3Commercial LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,10 @@ add_library(pc_v3_core STATIC
     src/license_engine.cpp
     src/net_v3_transport.cpp
     src/self_updater.cpp
+    src/native_hardware_suite.cpp
+    src/system_telemetry.cpp
+    src/tray_formatter.cpp
+    src/webview2_rpc_router.cpp
     src/win32_webview2_host.cpp
 )
 
@@ -82,3 +86,28 @@ enable_testing()
 add_executable(cpp_v3_test tests/cpp_v3_test.cpp)
 target_link_libraries(cpp_v3_test PRIVATE pc_v3_core)
 add_test(NAME cpp_v3_test COMMAND cpp_v3_test)
+
+# Optional unified build for the 12 Pure Custom Native Hardware DLLs (Windows only)
+option(BUILD_NATIVE_DLLS "Build the 12 custom Windows native hardware DLLs alongside the C++20 host" OFF)
+if (WIN32 AND BUILD_NATIVE_DLLS)
+    set(NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native")
+    function(add_pc_native_dll target_name src_file)
+        add_library(${target_name} SHARED "${NATIVE_DIR}/${src_file}")
+        set_target_properties(${target_name} PROPERTIES PREFIX "" OUTPUT_NAME "${target_name}")
+        target_link_libraries(${target_name} PRIVATE ${ARGN})
+    endfunction()
+
+    add_pc_native_dll(PowerCoreNative power_core_native.cpp kernel32 user32)
+    add_pc_native_dll(NetBeaconEngine net_beacon_engine.cpp kernel32 user32 ws2_32)
+    add_pc_native_dll(FirewallNative firewall_native.cpp ole32 oleaut32)
+    add_pc_native_dll(SysPowerHook sys_power_hook.cpp kernel32 user32 wtsapi32)
+    add_pc_native_dll(ScheduleCrypto schedule_crypto.cpp kernel32 advapi32)
+    add_pc_native_dll(DiskFlushNative disk_flush_native.cpp kernel32 advapi32)
+    add_pc_native_dll(AudioDimmerNative audio_dimmer_native.cpp kernel32 ole32)
+    add_pc_native_dll(DisplayDdcNative display_ddc_native.cpp kernel32 user32 dxva2)
+    add_pc_native_dll(LowLevelInputIdleNative low_level_input_idle_native.cpp kernel32 user32)
+    add_pc_native_dll(CommanderTcpDispatcherNative commander_tcp_dispatcher.cpp kernel32 ws2_32)
+    add_pc_native_dll(CommanderPingScannerNative commander_ping_scanner.cpp kernel32 ws2_32 iphlpapi)
+    add_pc_native_dll(PowerExecNative power_exec_native.cpp kernel32 user32 advapi32 powrprof)
+endif()
+

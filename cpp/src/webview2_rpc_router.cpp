@@ -1,0 +1,426 @@
+#include "pc_v3/win32_webview2_host.hpp"
+#include "pc_v3/crypto_v3.hpp"
+#include "pc_v3/self_updater.hpp"
+#include "pc_v3/system_telemetry.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <sstream>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace pc_v3 {
+namespace {
+// Must match WM_SELF_UPDATE_EXIT in win32_webview2_host.cpp
+constexpr UINT WM_SELF_UPDATE_EXIT = WM_APP + 103;
+}  // namespace
+}  // namespace pc_v3
+#endif
+
+namespace pc_v3 {
+
+std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) {
+    std::string id = jsonExtractString(rpc_json, "id").value_or("0");
+    std::string method = jsonExtractString(rpc_json, "method").value_or("");
+
+    if (custom_rpc_cb_) {
+        auto custom_resp = custom_rpc_cb_(method, id, rpc_json);
+        if (custom_resp.has_value()) {
+            return *custom_resp;
+        }
+    }
+
+    if (method == "get_host_info") {
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"app_version\": \"" << jsonEscape(config_.app_version) << "\", "
+            << "\"data_dir\": \"" << jsonEscape(dataDirName()) << "\", "
+            << "\"virtual_host\": \"" << jsonEscape(virtualHostName()) << "\", "
+            << "\"installer_prefix\": \"" << jsonEscape(installerPrefix()) << "\", "
+            << "\"relaunch_exe\": \"" << jsonEscape(relaunchExeName()) << "\", "
+            << "\"proto_ver\": \"3.0\", "
+            << "\"tcp_port\": " << transport_.activeTcpPort() << ", "
+            << "\"session_port\": " << transport_.activeSessionPort() << ", "
+            << "\"udp_beacon_port\": " << transport_.activeUdpBeaconPort() << ", "
+            << "\"udp_bypass_port\": " << transport_.activeUdpBypassPort() << ", "
+            << "\"native_dlls\": " << hardware_.loadedDllCount() << ", "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_license_state") {
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\", "
+            << "\"max_seats\": " << lic.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(lic.expires_at) << "\", "
+            << "\"license_key\": \"" << jsonEscape(lic.license_key) << "\", "
+            << "\"valid\": " << (lic.valid ? "true" : "false") << ", "
+            << "\"message\": \"" << jsonEscape(lic.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "activate_license") {
+        std::string key = jsonExtractString(rpc_json, "license_key").value_or("");
+        auto info = license_.activateLicenseKey(key);
+        if (info.valid) {
+            license_.saveToFile(config_.license_file);
+        }
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (info.valid ? "true" : "false") << ", "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(info.tier_name) << "\", "
+            << "\"max_seats\": " << info.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(info.expires_at) << "\", "
+            << "\"license_key\": \"" << jsonEscape(info.license_key) << "\", "
+            << "\"message\": \"" << jsonEscape(info.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "reset_to_trial") {
+        license_.resetToTrial();
+        license_.saveToFile(config_.license_file);
+        auto lic = license_.currentLicense();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"hwid\": \"" << jsonEscape(license_.deviceHwid()) << "\", "
+            << "\"tier\": \"" << jsonEscape(lic.tier_name) << "\", "
+            << "\"max_seats\": " << lic.max_seats << ", "
+            << "\"expires_at\": \"" << jsonEscape(lic.expires_at) << "\", "
+            << "\"message\": \"" << jsonEscape(lic.status_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "generate_demo_license") {
+        std::string tier_str = jsonExtractString(rpc_json, "tier").value_or("PRO");
+        LicenseTier tier = LicenseTier::Pro;
+        uint32_t seats = 50;
+        if (tier_str == "ENTERPRISE") {
+            tier = LicenseTier::Enterprise;
+            seats = 0;
+        } else if (tier_str == "TRIAL") {
+            tier = LicenseTier::Trial;
+            seats = 5;
+        }
+        std::string key = license_.generateSignedLicenseKey(tier, seats, "20271231", license_.deviceHwid());
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"license_key\": \"" << jsonEscape(key) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_replay_metrics") {
+        const auto& rg = transport_.replayGuard();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"proto_ver\": \"3.0\", "
+            << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
+            << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
+            << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
+        return oss.str();
+    }
+
+    if (method == "simulate_replay_test") {
+        std::string scenario = jsonExtractString(rpc_json, "scenario").value_or("replay");
+        auto& rg = transport_.replayGuardMutable();
+        std::string secret = transport_.siteSecret();
+        int64_t now = CryptoV3::currentUtcSeconds();
+        VerifyResult res;
+
+        if (scenario == "downgrade_v2") {
+            std::string wire = "{\"proto_ver\": \"2.9.2\", \"msg_id\": \"" + CryptoV3::generateNonceHex(16) +
+                               "\", \"timestamp\": " + std::to_string(now) +
+                               ", \"cipher_payload\": \"abcd\", \"hmac\": \"" + std::string(64, 'a') + "\"}";
+            res = rg.verifyAndUnseal(wire, secret, &now);
+        } else if (scenario == "bad_hmac") {
+            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
+            env.hmac[0] = (env.hmac[0] == 'a') ? 'b' : 'a';
+            res = rg.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(env), secret, &now);
+        } else {
+            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
+            std::string wire = CryptoV3::serializeEnvelopeJson(env);
+            (void)rg.verifyAndUnseal(wire, secret, &now);
+            res = rg.verifyAndUnseal(wire, secret, &now);
+        }
+
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (!res.ok ? "true" : "false") << ", "
+            << "\"blocked_reason\": \"" << jsonEscape(res.error_message) << "\", "
+            << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
+            << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
+            << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
+        return oss.str();
+    }
+
+    if (method == "get_system_telemetry") {
+        auto s = collectSystemTelemetry();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"cpu_pct\": " << s.cpu_pct << ", "
+            << "\"mem_total\": " << s.mem_total << ", "
+            << "\"mem_free\": " << s.mem_free << ", "
+            << "\"mem_used\": " << s.mem_used << ", "
+            << "\"mem_pct\": " << s.mem_pct << ", "
+            << "\"disk_total\": " << s.disk_total << ", "
+            << "\"disk_free\": " << s.disk_free << ", "
+            << "\"disk_used\": " << s.disk_used << ", "
+            << "\"disk_pct\": " << s.disk_pct << ", "
+            << "\"uptime_sec\": " << s.uptime_sec << ", "
+            << "\"network_online\": " << (s.network_online ? "true" : "false") << ", "
+            << "\"has_battery\": " << (s.has_battery ? "true" : "false") << ", "
+            << "\"battery_level\": " << s.battery_level << ", "
+            << "\"battery_charging\": " << (s.battery_charging ? "true" : "false") << ", "
+            << "\"battery_status\": \"" << jsonEscape(s.battery_status) << "\", "
+            << "\"platform\": \"" << jsonEscape(s.platform) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "get_site_secret_status") {
+        std::string sec = transport_.siteSecret();
+        std::string fp = CryptoV3::sha256Hex("fp:" + sec).substr(0, 12);
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"configured\": " << (sec.size() >= 8 ? "true" : "false") << ", "
+            << "\"secret_length\": " << sec.size() << ", "
+            << "\"fingerprint\": \"" << jsonEscape(fp) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "set_site_secret") {
+        std::string next_secret = jsonExtractString(rpc_json, "site_secret").value_or("");
+        if (next_secret.size() < 8) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Site secret must be at least 8 characters\"}";
+        }
+        transport_.setSiteSecret(next_secret);
+        transport_.disconnectAllSessions();
+        saveSiteSecret(dataDirName(), next_secret);
+        std::string fp = CryptoV3::sha256Hex("fp:" + next_secret).substr(0, 12);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"fingerprint\": \"" + jsonEscape(fp) + "\", \"message\": \"Site secret updated\"}";
+    }
+
+    if (method == "set_always_on_top") {
+        bool enabled = jsonExtractBool(rpc_json, "enabled").value_or(false);
+        setAlwaysOnTop(enabled);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"always_on_top\": " +
+               std::string(enabled ? "true" : "false") + "}";
+    }
+
+    if (method == "get_auto_start") {
+        bool enabled = getAutoStartEnabled(dataDirName());
+#ifdef _WIN32
+        bool supported = true;
+#else
+        bool supported = false;
+#endif
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"enabled\": " +
+               std::string(enabled ? "true" : "false") + ", \"supported\": " +
+               std::string(supported ? "true" : "false") + "}";
+    }
+
+    if (method == "set_auto_start") {
+        bool req_enabled = jsonExtractBool(rpc_json, "enabled").value_or(false);
+        bool tray = jsonExtractBool(rpc_json, "start_in_tray").value_or(true);
+        bool ok = setAutoStartEnabled(dataDirName(), req_enabled, tray);
+        bool actual = getAutoStartEnabled(dataDirName());
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"enabled\": " + std::string(actual ? "true" : "false") + "}";
+    }
+
+    if (method == "lock_workstation") {
+        bool ok = hardware_.lockWorkstation();
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") + "}";
+    }
+
+    if (method == "get_system_idle_ms") {
+        uint64_t idle_ms = hardware_.getSystemIdleMs();
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"idle_ms\": " +
+               std::to_string(idle_ms) + "}";
+    }
+
+    if (method == "set_display_brightness") {
+        int pct = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "percent").value_or(50), 0, 100));
+        bool ok = hardware_.setHardwareBrightness(pct);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"percent\": " + std::to_string(pct) + "}";
+    }
+
+    if (method == "set_system_mute") {
+        bool muted = jsonExtractBool(rpc_json, "muted").value_or(true);
+        bool ok = hardware_.setMasterMute(muted);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"muted\": " + std::string(muted ? "true" : "false") + "}";
+    }
+
+    if (method == "set_sleep_prevention") {
+        bool prevent = jsonExtractBool(rpc_json, "prevent_sleep").value_or(true);
+        bool keep_display = jsonExtractBool(rpc_json, "keep_display").value_or(false);
+        bool ok = hardware_.setSleepPrevention(prevent, keep_display);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
+               ", \"prevent_sleep\": " + std::string(prevent ? "true" : "false") + "}";
+    }
+
+    if (method == "window_action") {
+        std::string action = jsonExtractString(rpc_json, "action").value_or("show");
+#ifdef _WIN32
+        if (active_hwnd_) {
+            HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+            if (action == "minimize") {
+                ShowWindow(hwnd, config_.minimize_to_tray ? SW_HIDE : SW_MINIMIZE);
+            } else if (action == "hide_to_tray") {
+                ShowWindow(hwnd, SW_HIDE);
+            } else if (action == "maximize" || action == "toggle_maximize") {
+                ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+            } else if (action == "restore") {
+                if (IsIconic(hwnd)) {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
+                SetForegroundWindow(hwnd);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+                SetForegroundWindow(hwnd);
+            }
+        }
+#else
+        (void)action;
+#endif
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+    }
+
+    if (method == "show_tray_notification") {
+        std::string title = jsonExtractString(rpc_json, "title").value_or(config_.app_title);
+        std::string msg = jsonExtractString(rpc_json, "message").value_or("");
+        bool warn = jsonExtractBool(rpc_json, "warning").value_or(false);
+        if (!msg.empty()) {
+            showTrayNotification(title, msg, warn);
+        }
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+    }
+
+    if (method == "send_v3_command") {
+        std::string target_ip = jsonExtractString(rpc_json, "target_ip").value_or("127.0.0.1");
+        uint16_t port = static_cast<uint16_t>(jsonExtractInt64(rpc_json, "port").value_or(config_.tcp_port));
+        std::string action = jsonExtractString(rpc_json, "action").value_or("alarm");
+
+        auto quota = license_.enforceSeatQuota(1);
+        if (!quota.allowed) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"" + jsonEscape(quota.reason) + "\"}";
+        }
+
+        std::string payload = "{\"type\": \"command\", \"cmd\": \"" + jsonEscape(action) + "\"}";
+        auto res = transport_.sendTcpCommandV3(target_ip, port, payload);
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (res.ok ? "true" : "false") << ", "
+            << "\"ip\": \"" << jsonEscape(res.ip) << "\", "
+            << "\"elapsed_ms\": " << res.elapsed_ms << ", "
+            << "\"message\": \"" << jsonEscape(res.message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "wol_staggered") {
+        std::string mac = jsonExtractString(rpc_json, "mac").value_or("");
+        bool ok = NetV3Transport::sendWolMagicPacket(mac);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") +
+               ", \"message\": \"" + (ok ? "WOL 102B magic packet transmitted" : "Invalid MAC or socket error") + "\"}";
+    }
+
+    if (method == "show_rule_modal_30s") {
+        std::string rule = jsonExtractString(rpc_json, "rule_name").value_or("Scheduled Rule");
+        std::string mode = jsonExtractString(rpc_json, "action_mode").value_or("alarm");
+        showRuleNotificationModal30s(rule, mode, 30);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"message\": \"30s notification modal dispatched\"}";
+    }
+
+    if (method == "native_power_action") {
+        std::string action = jsonExtractString(rpc_json, "action").value_or("alarm");
+        int grace = static_cast<int>(jsonExtractInt64(rpc_json, "grace_sec").value_or(0));
+        bool force_close = jsonExtractBool(rpc_json, "force_close").value_or(true);
+        bool ok = (action == "cancel")
+            ? hardware_.cancelScheduledPower()
+            : hardware_.executePowerAction(action, grace, force_close);
+        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") + "}";
+    }
+
+    if (method == "check_for_updates") {
+        auto rel = SelfUpdater::checkLatestRelease(
+            "AhBiYout-all", "PowerController", config_.app_version, installerPrefix()
+        );
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", "
+            << "\"ok\": " << (rel.ok ? "true" : "false") << ", "
+            << "\"update_available\": " << (rel.update_available ? "true" : "false") << ", "
+            << "\"role\": \"" << (config_.role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"asset_prefix\": \"" << jsonEscape(installerPrefix()) << "\", "
+            << "\"current_version\": \"" << jsonEscape(rel.current_version) << "\", "
+            << "\"latest_tag\": \"" << jsonEscape(rel.latest_tag) << "\", "
+            << "\"release_name\": \"" << jsonEscape(rel.release_name) << "\", "
+            << "\"published_at\": \"" << jsonEscape(rel.published_at) << "\", "
+            << "\"html_url\": \"" << jsonEscape(rel.html_url) << "\", "
+            << "\"download_url\": \"" << jsonEscape(rel.download_url) << "\", "
+            << "\"installer_filename\": \"" << jsonEscape(rel.installer_filename) << "\", "
+            << "\"expected_sha256\": \"" << jsonEscape(rel.expected_sha256) << "\", "
+            << "\"body\": \"" << jsonEscape(rel.body) << "\", "
+            << "\"message\": \"" << jsonEscape(rel.error_message) << "\"}";
+        return oss.str();
+    }
+
+    if (method == "perform_self_update") {
+        SelfUpdateRequest req;
+        req.tag_name = jsonExtractString(rpc_json, "tag_name").value_or("v" + config_.app_version);
+        req.download_url = jsonExtractString(rpc_json, "download_url").value_or("");
+        req.installer_filename = jsonExtractString(rpc_json, "installer_filename").value_or("");
+        req.expected_sha256 = jsonExtractString(rpc_json, "expected_sha256").value_or("");
+        req.asset_prefix = installerPrefix();
+        req.current_version = config_.app_version;
+        req.relaunch_app = relaunchExeName();
+        req.user_confirmed = jsonExtractBool(rpc_json, "user_confirmed").value_or(false);
+        req.silent_install = jsonExtractBool(rpc_json, "silent_install").value_or(true);
+        req.show_native_confirm = jsonExtractBool(rpc_json, "show_native_confirm").value_or(false);
+        req.skip_launch_for_test = false;
+
+        const std::string updates_dir = writableDataPath("updates", dataDirName());
+
+        void* parent_hwnd = nullptr;
+#ifdef _WIN32
+        parent_hwnd = active_hwnd_;
+#endif
+        auto res = SelfUpdater::performSelfUpdate(req, updates_dir, parent_hwnd);
+        if (res.restarted_to_installer) {
+            update_exit_requested_ = true;
+#ifdef _WIN32
+            if (active_hwnd_) {
+                PostMessageW(reinterpret_cast<HWND>(active_hwnd_), WM_SELF_UPDATE_EXIT, 0, 0);
+            }
+#endif
+        }
+
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", "
+            << "\"ok\": " << (res.ok ? "true" : "false") << ", "
+            << "\"user_declined\": " << (res.user_declined ? "true" : "false") << ", "
+            << "\"restarted_to_installer\": " << (res.restarted_to_installer ? "true" : "false") << ", "
+            << "\"stage\": \"" << jsonEscape(res.stage) << "\", "
+            << "\"downloaded_path\": \"" << jsonEscape(res.downloaded_path) << "\", "
+            << "\"sha256_hex\": \"" << jsonEscape(res.sha256_hex) << "\", "
+            << "\"message\": \"" << jsonEscape(res.message) << "\"}";
+        return oss.str();
+    }
+
+    return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": false, \"message\": \"Unknown RPC method: " +
+           jsonEscape(method) + "\"}";
+}
+
+}  // namespace pc_v3

@@ -8,9 +8,8 @@
 #define MyAppVersion "3.0.0"
 #endif
 
+#include "installer_common.ish"
 #define MyAppName "PowerNetworkScheduler"
-#define MyAppPublisher "AhBiYout"
-#define MyAppURL "https://ahbiyoutvibe.blogspot.com/"
 #define MyAppExeName "PowerNetworkScheduler.exe"
 #define MyAppMutex "Global\PowerNetworkSchedulerV3Mutex"
 
@@ -55,7 +54,7 @@ VersionInfoVersion={#MyAppVersion}.0
 VersionInfoTextVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=PowerNetworkScheduler - 50대 네트워크 통합 관제 및 원격 스케줄러 설치 마법사
-VersionInfoCopyright=Copyright (c) 2026 AhBiYout. All rights reserved.
+VersionInfoCopyright={#MyAppCopyright}
 VersionInfoProductName={#MyAppName} - Fleet Control Tower
 VersionInfoProductVersion={#MyAppVersion}.0
 VersionInfoProductTextVersion={#MyAppVersion}
