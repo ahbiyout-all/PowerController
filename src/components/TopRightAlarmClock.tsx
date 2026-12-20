@@ -3,7 +3,7 @@ import { AlarmClock, BellRing, Clock, EyeOff, Pause, Settings, X } from 'lucide-
 import type { PowerMode, PowerSchedule } from '../types';
 import type { AppLang } from '../utils/i18n';
 import { getPowerModeLabel } from '../utils/webPowerHelpers';
-import { summarizeScheduleRules } from '../utils/uxHelpers';
+import { countOverlappingRuleTimes, summarizeScheduleRules } from '../utils/uxHelpers';
 import {
   formatAlarmClockDate,
   formatAlarmClockTime,
@@ -140,7 +140,9 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
     if (!summary?.nextRule || !summary?.nextDate) return '';
     const hh = String(summary.nextDate.getHours()).padStart(2, '0');
     const mm = String(summary.nextDate.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+    const hhmm = `${hh}:${mm}`;
+    const overlap = countOverlappingRuleTimes(rules).get(hhmm) || 0;
+    return overlap > 1 ? `${hhmm} ×${overlap}` : hhmm;
   })();
 
   const IconComp = flashActive ? BellRing : isTimerPaused ? Pause : showActiveCountdown ? AlarmClock : Clock;

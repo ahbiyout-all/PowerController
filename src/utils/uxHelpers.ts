@@ -173,3 +173,49 @@ export function isWebSettingsDirty(
   const keys = Object.keys(baseline) as Array<keyof DraftSettingsState>;
   return keys.some((k) => draft[k] !== baseline[k]);
 }
+
+let uniqueRuleSeq = 0;
+
+/**
+ * Generates a collision-free schedule rule ID even when multiple rules are added or duplicated in the same millisecond.
+ */
+export function generateUniqueRuleId(prefix = 'rule'): string {
+  uniqueRuleSeq = (uniqueRuleSeq + 1) % 1000000;
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix}-${Date.now()}-${uniqueRuleSeq}-${rand}`;
+}
+
+export interface TimeOverlapCandidate {
+  time?: string;
+  enabled?: boolean;
+  isActive?: boolean;
+}
+
+/**
+ * Counts how many active/enabled rules share each HH:MM scheduled time so overlapping schedules can be displayed clearly.
+ */
+export function countOverlappingRuleTimes(rules: TimeOverlapCandidate[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const r of rules) {
+    const active = typeof r.enabled === 'boolean' ? r.enabled : Boolean(r.isActive);
+    if (!active) continue;
+    const t = (r.time || '').trim();
+    if (!t) continue;
+    counts.set(t, (counts.get(t) || 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Orders simultaneously triggered rules so non-destructive alerts (e.g. alarm/notify) execute before power actions.
+ */
+export function sortTriggeredRulesNonDestructiveFirst<T extends { mode: PowerMode | string }>(
+  triggered: T[]
+): T[] {
+  return [...triggered].sort((a, b) => {
+    const aNonDest = a.mode === 'alarm' || a.mode === 'notify';
+    const bNonDest = b.mode === 'alarm' || b.mode === 'notify';
+    if (aNonDest === bNonDest) return 0;
+    return aNonDest ? -1 : 1;
+  });
+}

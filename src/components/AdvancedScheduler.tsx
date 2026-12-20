@@ -15,13 +15,17 @@ import {
   Square,
   History,
   Timer,
-  Edit2
+  Edit2,
+  Copy
 } from 'lucide-react';
 import { PowerMode, PowerSchedule, ScheduleType, ThemeType } from '../types';
 import {
+  countOverlappingRuleTimes,
   formatRelativeDuration,
+  generateUniqueRuleId,
   getTodayIsoLocal,
   isDestructivePowerAction,
+  sortTriggeredRulesNonDestructiveFirst,
   summarizeScheduleRules,
 } from '../utils/uxHelpers';
 
@@ -182,6 +186,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     if (curS !== 0) return;
 
     let listChanged = false;
+    const matchedRules: PowerSchedule[] = [];
 
     const updatedList = rules.map((rule) => {
       if (!rule.isActive) return rule;
@@ -217,13 +222,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
       if (shouldTrigger) {
         listChanged = true;
-        if (lang === 'en') {
-          addLog(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${getPowerModeLabel(rule.mode)}] action.`);
-        } else {
-          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${getPowerModeLabel(rule.mode)}] 동작을 실행합니다.`);
-        }
-
-        onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
+        matchedRules.push(rule);
         return {
           ...rule,
           isActive: rule.type === 'once' ? false : rule.isActive,
@@ -236,6 +235,14 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
 
     if (listChanged) {
       saveRules(updatedList);
+      for (const rule of sortTriggeredRulesNonDestructiveFirst(matchedRules)) {
+        if (lang === 'en') {
+          addLog(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${getPowerModeLabel(rule.mode)}] action.`);
+        } else {
+          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${getPowerModeLabel(rule.mode)}] 동작을 실행합니다.`);
+        }
+        onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
+      }
     }
   };
 
@@ -465,7 +472,7 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
       resetForm();
     } else {
       const newRule: PowerSchedule = {
-        id: `rule-${Date.now()}`,
+        id: generateUniqueRuleId('rule'),
         label: trimmedLabel,
         type,
         mode,
@@ -497,6 +504,26 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
     const filtered = rules.filter(r => r.id !== id);
     saveRules(filtered);
     addLog(lang === 'en' ? 'Schedule rule completely deleted.' : '스케줄 규칙을 데이터베이스에서 삭제했습니다.');
+  };
+
+  const handleDuplicateRule = (rule: PowerSchedule, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const copy: PowerSchedule = {
+      ...rule,
+      id: generateUniqueRuleId('rule'),
+      label: `${rule.label} (${lang === 'en' ? 'Copy' : '복제'})`,
+      days: rule.days ? [...rule.days] : undefined,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      lastExecuted: undefined,
+    };
+    const updated = [...rules, copy];
+    saveRules(updated);
+    addLog(
+      lang === 'en'
+        ? `Schedule rule duplicated at same time: "${copy.label}"`
+        : `동일 시각 중복 예약 규칙 복제 완료: "${copy.label}"`
+    );
   };
 
   const toggleRuleActive = (id: string, e: React.MouseEvent) => {
@@ -915,11 +942,16 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
           <div className="text-center py-10 text-xs text-gray-400 border-2 border-dashed border-gray-100/10 rounded-xl">
             {lang === 'en' ? 'No active schedules configured. Start by creating a rule above!' : '활성화된 스케줄이 없습니다. 원격 자동 제어를 구축해보세요!'}
           </div>
-        ) : (
-          rules.map((rule) => {
+        ) : (() => {
+          const overlapCounts = countOverlappingRuleTimes(rules);
+          return rules.map((rule) => {
             const isThemeActive = rule.isActive;
             const modeStyle = getPowerModeColor(rule.mode);
             const modeLabel = getPowerModeLabel(rule.mode);
+            const overlapCount =
+              rule.isActive && rule.type !== 'interval' && rule.time
+                ? overlapCounts.get(rule.time.trim()) || 0
+                : 0;
 
             return (
               <div
@@ -942,6 +974,15 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                         {getPowerModeIcon(rule.mode)}
                         {modeLabel}
                       </span>
+
+                      {overlapCount > 1 && (
+                        <span
+                          className="text-[10px] border px-1.5 py-0.5 rounded-md font-bold font-mono tabular-nums bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/35"
+                          title={lang === 'en' ? 'Multiple active rules share this time and all run together' : '동일 시각에 등록된 활성 규칙들이 모두 함께 실행됩니다'}
+                        >
+                          {lang === 'en' ? `×${overlapCount} stacked` : `동시 ${overlapCount}건`}
+                        </span>
+                      )}
                     </div>
  
                     <h4 className={`text-xs font-extrabold mt-1 tracking-tight line-clamp-1 ${
@@ -1042,6 +1083,18 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                         <span>{lang === 'en' ? 'Edit' : '수정'}</span>
                       </button>
 
+                      {/* Duplicate action button */}
+                      <button
+                        type="button"
+                        id={`btn-sched-duplicate-${rule.id}`}
+                        onClick={(e) => handleDuplicateRule(rule, e)}
+                        className="flex items-center gap-1 px-1.5 py-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 text-[10px] font-bold cursor-pointer transition-colors shadow-sm"
+                        title={lang === 'en' ? 'Duplicate rule at same time' : '동일 시각으로 규칙 복제 (중복 예약)'}
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{lang === 'en' ? 'Dup' : '복제'}</span>
+                      </button>
+
                       {/* Trash action button */}
                       <button
                         type="button"
@@ -1078,8 +1131,8 @@ export default function AdvancedScheduler({ onTriggerRule, addLog, soundEnabled,
                 </div>
               </div>
             );
-          })
-        )}
+          });
+        })()}
       </div>
     </div>
   );

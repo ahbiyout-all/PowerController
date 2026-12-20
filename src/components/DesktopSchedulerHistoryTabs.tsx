@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Copy, Plus, Trash2 } from 'lucide-react';
 import type { DesktopSharedScheduleRuleItem } from './DesktopSharedScheduleWindow';
+import { countOverlappingRuleTimes, generateUniqueRuleId } from '../utils/uxHelpers';
 
 export interface DesktopSchedulerTabProps {
   isLight: boolean;
@@ -54,11 +55,13 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
     );
   }, [isEn]);
 
+  const timeOverlapCounts = useMemo(() => countOverlappingRuleTimes(rules), [rules]);
+
   const addScheduleRule = () => {
     if (!newRuleName.trim()) return;
     playSoundEffect('actionSuccess');
     const newRule: DesktopSharedScheduleRuleItem = {
-      id: Date.now().toString(),
+      id: generateUniqueRuleId('sched'),
       name: newRuleName.trim(),
       mode: newRuleMode,
       time: newRuleTime,
@@ -87,6 +90,27 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
     showInAppToast(L('스케줄 규칙이 삭제되었습니다.', 'Schedule rule deleted.'));
   };
 
+  const duplicateScheduleRule = (rule: DesktopSharedScheduleRuleItem) => {
+    playSoundEffect('actionSuccess');
+    const copy: DesktopSharedScheduleRuleItem = {
+      ...rule,
+      id: generateUniqueRuleId('sched'),
+      name: `${rule.name} (${L('복제', 'Copy')})`,
+      days: [...rule.days],
+      enabled: true,
+    };
+    const nextRules = [...rules, copy];
+    setRules(nextRules);
+    persistScheduleRules(nextRules);
+    showInAppToast(L(`'${rule.time}' 시각에 동일 규칙이 중복 등록되었습니다.`, `Duplicated rule at ${rule.time}.`));
+    setLogs(prev => [
+      isEn
+        ? `[${new Date().toLocaleTimeString('en-US')}] [Schedule Duplicated] ${copy.name} (${copy.time})`
+        : `[${new Date().toLocaleTimeString('ko-KR')}] [중복 스케줄 복제] ${copy.name} (${copy.time})`,
+      ...prev.slice(0, 49),
+    ]);
+  };
+
   const toggleRuleEnabled = (id: string) => {
     const nextRules = rules.map(r => (r.id === id ? { ...r, enabled: !r.enabled } : r));
     setRules(nextRules);
@@ -111,42 +135,65 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
             )}
           </div>
         ) : (
-          rules.map(rule => (
-            <div
-              key={rule.id}
-              className={`border px-3 py-2 rounded flex items-center justify-between gap-2 text-xs ${cardBg}`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <input
-                  type="checkbox"
-                  checked={rule.enabled}
-                  onChange={() => toggleRuleEnabled(rule.id)}
-                  className="rounded border-slate-400 text-blue-600 w-4 h-4 cursor-pointer shrink-0"
-                />
-                <div className="min-w-0">
-                  <div className={`font-bold flex items-center gap-2 ${primaryText}`}>
-                    <span className="truncate">{rule.name}</span>
-                    <span className={`px-1.5 py-0.5 text-[10px] rounded font-mono font-bold uppercase ${
-                      isLight ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-                    }`}>
-                      {rule.mode}
-                    </span>
-                  </div>
-                  <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${secondaryText}`}>
-                    {rule.time} · {rule.days.join(', ')}
+          rules.map(rule => {
+            const overlapCount = rule.enabled ? timeOverlapCounts.get(rule.time.trim()) || 0 : 0;
+            return (
+              <div
+                key={rule.id}
+                className={`border px-3 py-2 rounded flex items-center justify-between gap-2 text-xs ${cardBg}`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={rule.enabled}
+                    onChange={() => toggleRuleEnabled(rule.id)}
+                    className="rounded border-slate-400 text-blue-600 w-4 h-4 cursor-pointer shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className={`font-bold flex items-center gap-1.5 flex-wrap ${primaryText}`}>
+                      <span className="truncate">{rule.name}</span>
+                      <span className={`px-1.5 py-0.5 text-[10px] rounded font-mono font-bold uppercase ${
+                        isLight ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                      }`}>
+                        {rule.mode}
+                      </span>
+                      {overlapCount > 1 && (
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] rounded font-mono font-bold tabular-nums border ${
+                            isLight ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                          }`}
+                          title={L('같은 예약 시각에 등록된 활성 규칙들이 모두 함께 실행됩니다.', 'All enabled rules at this time run together.')}
+                        >
+                          {L(`동시 ${overlapCount}건`, `×${overlapCount} stacked`)}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`text-[11px] font-mono tabular-nums mt-0.5 ${secondaryText}`}>
+                      {rule.time} · {rule.days.join(', ')}
+                    </div>
                   </div>
                 </div>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => duplicateScheduleRule(rule)}
+                    className={`hover:text-blue-500 p-1.5 rounded cursor-pointer ${secondaryText}`}
+                    title={L('동일 시각으로 규칙 복제 (중복 예약)', 'Duplicate rule at same time')}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteScheduleRule(rule.id)}
+                    className={`hover:text-red-500 p-1.5 rounded cursor-pointer ${secondaryText}`}
+                    title={L('삭제', 'Delete')}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => deleteScheduleRule(rule.id)}
-                className={`hover:text-red-500 p-1.5 rounded cursor-pointer shrink-0 ${secondaryText}`}
-                title={L('삭제', 'Delete')}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -180,11 +227,17 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
             <option value="alarm">{L('알람 (Alarm)', 'Alarm')}</option>
           </select>
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className={`text-[11px] ${secondaryText}`}>
+            {L(
+              '동일 시각에 여러 규칙을 중복 등록하면 모두 함께 실행됩니다. (알림 우선 실행)',
+              'Multiple rules at the same time stack and all run together (alerts run first).'
+            )}
+          </span>
           <button
             type="button"
             onClick={addScheduleRule}
-            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-bold transition-colors cursor-pointer flex items-center gap-1"
+            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{L('규칙 등록', 'Add Rule')}</span>

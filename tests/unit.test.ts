@@ -110,6 +110,9 @@ import {
   isDestructivePowerAction,
   isWebSettingsDirty,
   summarizeScheduleRules,
+  generateUniqueRuleId,
+  countOverlappingRuleTimes,
+  sortTriggeredRulesNonDestructiveFirst,
 } from '../src/utils/uxHelpers';
 import type { DraftSettingsState } from '../src/components/WebSettingsModal';
 import type { PowerSchedule } from '../src/types';
@@ -1439,5 +1442,45 @@ test('TS-18-03: CMakeLists and build_packages enforce UTF-8 for Korean Windows t
   const pkg = fs.readFileSync(path.join(process.cwd(), 'scripts/build_packages.py'), 'utf8');
   assert.match(pkg, /"\/utf-8"/);
   assert.match(pkg, /"-finput-charset=UTF-8"/);
+});
+
+test('TS-19-01: generateUniqueRuleId avoids collisions across rapid consecutive creations', () => {
+  const ids = new Set<string>();
+  for (let i = 0; i < 200; i++) {
+    ids.add(generateUniqueRuleId('sched'));
+  }
+  assert.equal(ids.size, 200);
+});
+
+test('TS-19-02: countOverlappingRuleTimes counts only enabled rules sharing exact HH:MM', () => {
+  const counts = countOverlappingRuleTimes([
+    { time: '23:00', enabled: true },
+    { time: '23:00', enabled: true },
+    { time: '23:00', enabled: false },
+    { time: '09:30', isActive: true },
+    { time: '09:30', isActive: true },
+    { time: '09:30', isActive: true },
+    { time: '', enabled: true },
+  ]);
+  assert.equal(counts.get('23:00'), 2);
+  assert.equal(counts.get('09:30'), 3);
+  assert.equal(counts.get(''), undefined);
+});
+
+test('TS-19-03: simultaneous rules execute non-destructive alerts before power actions and C++ avoids rkey collision', () => {
+  const ordered = sortTriggeredRulesNonDestructiveFirst([
+    { id: '1', mode: 'shutdown' },
+    { id: '2', mode: 'alarm' },
+    { id: '3', mode: 'restart' },
+    { id: '4', mode: 'notify' },
+  ]);
+  assert.deepEqual(
+    ordered.map((r) => r.id),
+    ['2', '4', '1', '3']
+  );
+
+  const cppMain = fs.readFileSync(path.join(process.cwd(), 'cpp/apps/power_controller_main.cpp'), 'utf8');
+  assert.match(cppMain, /std::to_string\(idx\)/);
+  assert.match(cppMain, /std::stable_sort\(to_trigger\.begin\(\), to_trigger\.end\(\)/);
 });
 

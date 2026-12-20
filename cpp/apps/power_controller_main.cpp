@@ -1019,16 +1019,22 @@ int main(int argc, char** argv) {
             bool want_sleep_prevent = false;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
-                for (const auto& r : state.rules) {
+                for (size_t idx = 0; idx < state.rules.size(); ++idx) {
+                    const auto& r = state.rules[idx];
                     if (!r.enabled) continue;
                     if (r.schedule_time != cur_hhmm) continue;
                     if (!dayMatchesCsv(r.days_csv, tm_now.tm_wday)) continue;
-                    std::string rkey = r.id.empty() ? (r.rule_name + "@" + r.schedule_time) : r.id;
+                    std::string rkey = std::to_string(idx) + "|" + r.id + "|" + r.rule_name + "|" + r.cmd + "@" + r.schedule_time;
                     auto it = last_fired.find(rkey);
                     if (it != last_fired.end() && it->second == cur_min) continue;
                     last_fired[rkey] = cur_min;
                     to_trigger.push_back(r);
                 }
+                std::stable_sort(to_trigger.begin(), to_trigger.end(), [](const ClientRule& a, const ClientRule& b) {
+                    const bool a_non_dest = (a.cmd == "alarm" || a.cmd == "notify");
+                    const bool b_non_dest = (b.cmd == "alarm" || b.cmd == "notify");
+                    return a_non_dest && !b_non_dest;
+                });
                 if (state.timer_running && !state.timer_paused) {
                     if (state.timer_deadline_utc <= 0 && state.remaining_seconds > 0) {
                         state.timer_deadline_utc = now_utc + state.remaining_seconds;
