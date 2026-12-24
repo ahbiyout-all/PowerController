@@ -83,6 +83,7 @@ export const DesktopSharedScheduleWindow: React.FC<DesktopSharedScheduleWindowPr
             }}
             className={`p-1 rounded cursor-pointer ${subtleBtnBg}`}
             title={L('최대화', 'Maximize')}
+            aria-label={isWindowMaximized ? L('창 원래 크기로 복원', 'Restore window size') : L('창 최대화', 'Maximize window')}
           >
             {isWindowMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -93,6 +94,8 @@ export const DesktopSharedScheduleWindow: React.FC<DesktopSharedScheduleWindowPr
               playSoundEffect('buttonClick');
             }}
             className="p-1 hover:bg-red-600 hover:text-white rounded cursor-pointer"
+            title={L('닫기', 'Close')}
+            aria-label={L('스케줄 주입기 창 닫기', 'Close schedule injector window')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -100,7 +103,7 @@ export const DesktopSharedScheduleWindow: React.FC<DesktopSharedScheduleWindowPr
       </div>
 
       {showToast && (
-        <div className="bg-blue-600 text-white px-3 py-1.5 text-xs font-semibold text-center">
+        <div role="status" aria-live="polite" className="bg-blue-600 text-white px-3 py-1.5 text-xs font-semibold text-center">
           {showToast}
         </div>
       )}

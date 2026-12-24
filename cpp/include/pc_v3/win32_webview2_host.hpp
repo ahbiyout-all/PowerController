@@ -19,7 +19,7 @@ enum class AppRole {
 struct WebHostConfig {
     AppRole role = AppRole::ClientAgent;
     std::string app_title = "PowerController v3.0 Commercial";
-    std::string app_version = "3.0.1";
+    std::string app_version = "3.1.0";
     std::string ui_url = "dist/index.html";
     std::string license_file = "powercontroller_v3.lic";
     std::string site_secret;
@@ -86,7 +86,7 @@ public:
         uint16_t tcp_port = 9988,
         uint16_t udp_bypass = 9985,
         uint16_t udp_beacon = 9986,
-        const std::string& app_version = "3.0.1"
+        const std::string& app_version = "3.1.0"
     );
     int loadedDllCount() const { return loaded_count_; }
 
@@ -128,6 +128,10 @@ public:
     void setAlwaysOnTop(bool enabled);
     bool isAlwaysOnTop() const { return config_.always_on_top; }
     bool isMinimizeToTray() const { return config_.minimize_to_tray; }
+    void setAutoUpdateCheckEnabled(bool enabled) { auto_update_check_enabled_.store(enabled); }
+    bool isAutoUpdateCheckEnabled() const { return auto_update_check_enabled_.load(); }
+    bool isSelfUpdateInProgress() const { return self_update_in_progress_.load(); }
+    void triggerUpdateCheck(bool manual_from_tray);
     bool isWebViewReady() const { return webview_ready_.load(); }
     void setWebViewReady(bool ready) { webview_ready_.store(ready); }
     bool isWindowVisible() const;
@@ -213,6 +217,11 @@ private:
     mutable std::mutex tray_mutex_;
     TrayStatus tray_status_;
     std::atomic<bool> webview_ready_{false};
+    std::atomic<bool> auto_update_check_enabled_{true};
+    std::atomic<bool> self_update_in_progress_{false};
+    std::atomic<bool> update_check_in_progress_{false};
+    mutable std::mutex update_cache_mutex_;
+    std::string cached_update_event_json_;
     bool update_exit_requested_ = false;
 #ifdef _WIN32
     void* active_hwnd_ = nullptr;

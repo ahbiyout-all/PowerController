@@ -41,6 +41,7 @@ export const WebDashboardTopBanner: React.FC<WebDashboardTopBannerProps> = ({
       <div className="flex items-center bg-slate-800 border border-slate-700 rounded-md p-0.5 text-[11px]">
         <button
           type="button"
+          aria-pressed={lang === 'ko'}
           onClick={() => onLangChange('ko')}
           className={`px-2 py-0.5 rounded font-bold cursor-pointer whitespace-nowrap ${
             lang === 'ko' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
@@ -50,6 +51,7 @@ export const WebDashboardTopBanner: React.FC<WebDashboardTopBannerProps> = ({
         </button>
         <button
           type="button"
+          aria-pressed={lang === 'en'}
           onClick={() => onLangChange('en')}
           className={`px-2 py-0.5 rounded font-bold cursor-pointer whitespace-nowrap ${
             lang === 'en' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
@@ -83,6 +85,7 @@ export const WebDashboardTopBanner: React.FC<WebDashboardTopBannerProps> = ({
         </span>
       </button>
       <button
+        type="button"
         onClick={onSwitchToDesktop}
         className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
       >
@@ -172,6 +175,8 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
         {/* Header Action Controls & Window System Buttons */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            aria-pressed={soundVolume === 0}
             onClick={onToggleMuteAll}
             className={`px-2.5 py-1 rounded text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-sm border ${
               soundVolume === 0
@@ -203,23 +208,29 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
 
           <div className="flex items-center gap-1 border-l border-gray-500/20 pl-2">
             <button
+              type="button"
               onClick={onToggleAlwaysOnTop}
               className="p-1 px-1.5 rounded hover:bg-blue-500 hover:text-white transition-colors text-gray-400"
               title={lang === 'en' ? 'Switch to compact mini widget' : '컴팩트 미니 알람 위젯으로 전환'}
+              aria-label={lang === 'en' ? 'Switch to compact mini widget' : '컴팩트 미니 알람 위젯으로 전환'}
             >
               <Minimize2 className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={onMaximizeWindow}
               className="p-1 px-1.5 rounded hover:bg-gray-700 transition-colors text-gray-400"
               title={lang === 'en' ? 'Maximize' : '최대화'}
+              aria-label={lang === 'en' ? 'Maximize window' : '창 최대화'}
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={onMinimizeToTray}
               className="p-1 px-1.5 rounded hover:bg-rose-600 hover:text-white transition-colors text-gray-400"
               title={lang === 'en' ? 'Close to Tray' : '트레이로 최소화'}
+              aria-label={lang === 'en' ? 'Close to tray' : '트레이로 최소화'}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -238,30 +249,35 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
         }`}
       >
         <button
+          type="button"
           onClick={onMenuFile}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'File(F)' : '파일(F)'}
         </button>
         <button
+          type="button"
           onClick={onMenuEdit}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'Edit(E)' : '편집(E)'}
         </button>
         <button
+          type="button"
           onClick={onMenuView}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'View(V)' : '보기(V)'}
         </button>
         <button
+          type="button"
           onClick={onMenuLanguage}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'Language(L)' : '한/영(L)'}
         </button>
         <button
+          type="button"
           onClick={onMenuHelp}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
@@ -270,8 +286,15 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
       </div>
 
       {/* 3. Tab Navigation Header Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-2 bg-black/10 border-b border-gray-500/10">
+      <div
+        role="tablist"
+        aria-label={lang === 'en' ? 'Primary sections' : '주요 기능 탭'}
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-2 bg-black/10 border-b border-gray-500/10"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={isControlTab}
           onClick={() => setActiveFolder('timer')}
           className={`py-1.5 rounded text-[13px] font-bold transition-all cursor-pointer ${
             isControlTab ? 'bg-[#3b82f6] text-white shadow font-extrabold' : inactiveTabClass
@@ -280,6 +303,9 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
           {lang === 'en' ? 'Control' : '간편 제어'}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeFolder === 'scheduler'}
           onClick={() => setActiveFolder('scheduler')}
           className={`py-1.5 rounded text-[13px] font-bold transition-all cursor-pointer ${
             activeFolder === 'scheduler' ? 'bg-[#3b82f6] text-white shadow font-extrabold' : inactiveTabClass
@@ -288,6 +314,9 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
           {lang === 'en' ? 'Scheduler' : '스케줄러'}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeFolder === 'network'}
           onClick={() => setActiveFolder('network')}
           className={`py-1.5 rounded text-[13px] font-bold transition-all cursor-pointer ${
             activeFolder === 'network' ? 'bg-[#3b82f6] text-white shadow font-extrabold' : inactiveTabClass
@@ -296,6 +325,9 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
           {lang === 'en' ? 'Lab Fleet 50' : '50대 관제'}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeFolder === 'logs'}
           onClick={() => setActiveFolder('logs')}
           className={`py-1.5 rounded text-[13px] font-bold transition-all cursor-pointer ${
             activeFolder === 'logs' ? 'bg-[#3b82f6] text-white shadow font-extrabold' : inactiveTabClass

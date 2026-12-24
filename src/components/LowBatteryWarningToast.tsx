@@ -18,6 +18,9 @@ export const LowBatteryWarningToast: React.FC<LowBatteryWarningToastProps> = ({
     <AnimatePresence>
       {toast && (
         <motion.div
+          role="alert"
+          aria-live="assertive"
+          aria-atomic="true"
           initial={{ opacity: 0, y: 50, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 20, scale: 0.95 }}
@@ -48,6 +51,7 @@ export const LowBatteryWarningToast: React.FC<LowBatteryWarningToastProps> = ({
               onClick={onDismiss}
               className="p-1 rounded-lg hover:bg-white/10 text-gray-300 hover:text-white transition-colors cursor-pointer"
               title={lang === 'en' ? 'Dismiss' : '닫기'}
+              aria-label={lang === 'en' ? 'Dismiss low battery warning' : '배터리 부족 경고 닫기'}
             >
               <X className="w-4 h-4" />
             </button>

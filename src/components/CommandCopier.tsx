@@ -293,9 +293,11 @@ export default function CommandCopier({ mode, durationSeconds, lang = 'ko', them
               </span>
               <button
                 id={`btn-copy-${cmd.id}`}
+                type="button"
                 onClick={() => handleCopy(cmd.id, cmd.code)}
                 className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors cursor-pointer"
                 title={lang === 'en' ? 'Copy Command' : '명령어 복사'}
+                aria-label={lang === 'en' ? `Copy ${cmd.name}` : `${cmd.name} 복사`}
               >
                 {copiedId === cmd.id ? (
                   <Check className="w-3.5 h-3.5 text-green-500" />

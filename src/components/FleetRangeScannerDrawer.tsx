@@ -37,7 +37,11 @@ export const FleetRangeScannerDrawer: React.FC<FleetRangeScannerDrawerProps> = (
   onChangeScanOnlyReachable,
   onRunScan,
 }) => (
-  <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+  <div
+    role="region"
+    aria-label={L('IP 대역 스캐너', 'IP Range Scanner')}
+    className={`border rounded p-2.5 space-y-2 ${cardSurface}`}
+  >
     <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
       <div>
         <label className={`block text-[10px] font-semibold mb-1 ${subText}`}>{L('시작 IP', 'Start IP')}</label>

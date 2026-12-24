@@ -14,12 +14,14 @@ export interface FleetAddHostDrawerProps {
   addHostname: string;
   addMac: string;
   addGroup: string;
+  addTags?: string;
   onChangeIp: (val: string) => void;
   onChangePort: (val: string) => void;
   onChangeSeatNo: (val: string) => void;
   onChangeHostname: (val: string) => void;
   onChangeMac: (val: string) => void;
   onChangeGroup: (val: string) => void;
+  onChangeTags?: (val: string) => void;
   onAddSelf: () => void;
   onSaveHost: () => void;
 }
@@ -37,16 +39,22 @@ export const FleetAddHostDrawer: React.FC<FleetAddHostDrawerProps> = ({
   addHostname,
   addMac,
   addGroup,
+  addTags = '',
   onChangeIp,
   onChangePort,
   onChangeSeatNo,
   onChangeHostname,
   onChangeMac,
   onChangeGroup,
+  onChangeTags,
   onAddSelf,
   onSaveHost,
 }) => (
-  <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+  <div
+    role="region"
+    aria-label={L('관리 대상 PC 직접 등록', 'Register target PC')}
+    className={`border rounded p-2.5 space-y-2 ${cardSurface}`}
+  >
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="font-bold text-[11px]">
         {L('실제 관리 대상 PC 직접 등록 (TCP 9988 즉시 연결 확인)', 'Register Target PC (Live TCP 9988 Probe)')}
@@ -118,6 +126,7 @@ export const FleetAddHostDrawer: React.FC<FleetAddHostDrawerProps> = ({
           value={addGroup}
           onChange={e => onChangeGroup(e.target.value)}
           placeholder="LAN"
+          aria-label={L('그룹명', 'Group name')}
           className={`w-20 border rounded px-2 py-1 text-[11px] ${inputSurface}`}
         />
         <button
@@ -129,5 +138,20 @@ export const FleetAddHostDrawer: React.FC<FleetAddHostDrawerProps> = ({
         </button>
       </div>
     </div>
+    {onChangeTags && (
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <label className={`text-[10px] font-semibold whitespace-nowrap ${subText}`}>
+          {L('태그 (쉼표 구분, 선택)', 'Tags (comma-sep, optional)')}
+        </label>
+        <input
+          type="text"
+          value={addTags}
+          onChange={e => onChangeTags(e.target.value)}
+          placeholder="gpu, exam, 2f-lab"
+          aria-label={L('호스트 태그', 'Host tags')}
+          className={`flex-1 min-w-[180px] border rounded px-2 py-1 font-mono text-[11px] ${inputSurface}`}
+        />
+      </div>
+    )}
   </div>
 );

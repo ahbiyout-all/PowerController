@@ -134,7 +134,8 @@ bool winHttpFetch(
     const wchar_t* extra_headers,
     std::string* out_body,
     const std::filesystem::path* out_file_path,
-    std::string& out_error
+    std::string& out_error,
+    const std::function<void(size_t downloaded, size_t total)>& on_progress = nullptr
 ) {
     ParsedHttpsUrl parsed = splitHttpsUrl(url);
     if (!parsed.ok) {
@@ -216,6 +217,27 @@ bool winHttpFetch(
         return false;
     }
 
+    size_t content_length = 0;
+    wchar_t cl_buf[64]{};
+    DWORD cl_sz = sizeof(cl_buf);
+    if (WinHttpQueryHeaders(
+            hRequest,
+            WINHTTP_QUERY_CONTENT_LENGTH,
+            WINHTTP_HEADER_NAME_BY_INDEX,
+            cl_buf,
+            &cl_sz,
+            WINHTTP_NO_HEADER_INDEX
+        )) {
+        try {
+            unsigned long long parsed_cl = std::stoull(wideToUtf8(cl_buf));
+            if (parsed_cl <= 256ULL * 1024ULL * 1024ULL) {
+                content_length = static_cast<size_t>(parsed_cl);
+            }
+        } catch (...) {
+            content_length = 0;
+        }
+    }
+
     std::ofstream file_stream;
     if (out_file_path) {
         file_stream.open(*out_file_path, std::ios::binary | std::ios::trunc);
@@ -230,7 +252,12 @@ bool winHttpFetch(
 
     std::vector<char> chunk(32768);
     size_t total_bytes = 0;
+    size_t last_reported_bytes = 0;
     constexpr size_t MAX_DOWNLOAD_BYTES = 256ULL * 1024ULL * 1024ULL;
+    if (on_progress) {
+        on_progress(0, content_length);
+    }
+
     for (;;) {
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
@@ -275,6 +302,15 @@ bool winHttpFetch(
                 return false;
             }
         }
+
+        if (on_progress && (total_bytes - last_reported_bytes >= 65536 || (content_length > 0 && total_bytes >= content_length))) {
+            last_reported_bytes = total_bytes;
+            on_progress(total_bytes, content_length);
+        }
+    }
+
+    if (on_progress && total_bytes != last_reported_bytes) {
+        on_progress(total_bytes, content_length);
     }
 
     if (out_file_path) {
@@ -386,7 +422,7 @@ std::string SelfUpdater::sanitizeInstallerFilename(
             clean_tag.push_back(static_cast<char>(c));
         }
     }
-    if (clean_tag.empty()) clean_tag = "v3.0.0";
+    if (clean_tag.empty()) clean_tag = "v3.1.0";
     if (clean_tag[0] != 'v' && clean_tag[0] != 'V') {
         clean_tag = "v" + clean_tag;
     }
@@ -622,12 +658,31 @@ bool SelfUpdater::promptWin32UserConfirmation(
 SelfUpdateResult SelfUpdater::performSelfUpdate(
     const SelfUpdateRequest& req,
     const std::string& updates_dir,
-    void* hwnd_parent
+    void* hwnd_parent,
+    SelfUpdateProgressCallback progress_cb
 ) {
+    auto emitProgress = [&](
+        const std::string& stage,
+        int percent,
+        const std::string& message,
+        size_t downloaded = 0,
+        size_t total = 0
+    ) {
+        if (!progress_cb) return;
+        SelfUpdateProgressEvent ev;
+        ev.stage = stage;
+        ev.percent = std::clamp(percent, 0, 100);
+        ev.bytes_downloaded = downloaded;
+        ev.total_bytes = total;
+        ev.message = message;
+        progress_cb(ev);
+    };
+
     SelfUpdateResult res;
     const std::string prefix = sanitizeAssetPrefix(req.asset_prefix);
 
     // 1. Strict User Confirmation Gate (never auto-install silently without explicit consent)
+    emitProgress("confirm", 2, "Checking explicit user confirmation...");
     bool confirmed = req.user_confirmed;
     if (!confirmed && req.show_native_confirm) {
         std::string safe_name = sanitizeInstallerFilename(req.installer_filename, req.tag_name, prefix);
@@ -643,14 +698,17 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
         res.user_declined = true;
         res.stage = "confirm";
         res.message = "Self-update cancelled: explicit user confirmation is required.";
+        emitProgress("error", 0, res.message);
         return res;
     }
 
     // 2. Validate download URL, installer filename, and relaunch target allowlist
+    emitProgress("validate", 5, "Validating GitHub release URL and installer metadata...");
     if (!isTrustedReleaseUrl(req.download_url)) {
         res.ok = false;
         res.stage = "validate";
         res.message = "Rejected untrusted update download URL (HTTPS GitHub Releases only).";
+        emitProgress("error", 0, res.message);
         return res;
     }
 
@@ -672,21 +730,35 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
     res.downloaded_path = final_path.string();
 #endif
 
+    // Clean any stale partial download remnants before starting
+    std::filesystem::remove(part_path, ec);
+
     // 3. Download installer over WinHTTP HTTPS (unless unit-test already staged the file)
     if (!req.skip_launch_for_test) {
 #ifdef _WIN32
+        emitProgress("download", 10, "Downloading official installer over HTTPS...");
         std::string dl_err;
         if (!winHttpFetch(
                 req.download_url,
                 L"Accept: application/octet-stream\r\n",
                 nullptr,
                 &part_path,
-                dl_err
+                dl_err,
+                [&](size_t dl_bytes, size_t total_bytes) {
+                    int pct = 15;
+                    if (total_bytes > 0) {
+                        pct = 10 + static_cast<int>((static_cast<double>(dl_bytes) / static_cast<double>(total_bytes)) * 75.0);
+                    } else if (dl_bytes > 0) {
+                        pct = std::min(80, 15 + static_cast<int>(dl_bytes / (512ULL * 1024ULL)));
+                    }
+                    emitProgress("download", pct, "Downloading official installer...", dl_bytes, total_bytes);
+                }
             )) {
             std::filesystem::remove(part_path, ec);
             res.ok = false;
             res.stage = "download";
             res.message = "Update download failed: " + dl_err;
+            emitProgress("error", 0, res.message);
             return res;
         }
         std::filesystem::remove(final_path, ec);
@@ -695,6 +767,7 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
             res.ok = false;
             res.stage = "download";
             res.message = "Failed to finalize downloaded installer file.";
+            emitProgress("error", 0, res.message);
             return res;
         }
 #else
@@ -702,11 +775,15 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
         res.ok = false;
         res.stage = "download";
         res.message = "HTTPS installer download is supported on Windows hosts.";
+        emitProgress("error", 0, res.message);
         return res;
 #endif
+    } else {
+        emitProgress("download", 85, "Using pre-staged verified installer package...");
     }
 
     // 4. Verify downloaded PE binary + optional SHA-256 digest
+    emitProgress("verify", 90, "Verifying PE signature and SHA-256 integrity...");
     std::string sha_hex;
     std::string ver_err;
     size_t min_floor = req.skip_launch_for_test ? 64 : MIN_INSTALLER_BYTES;
@@ -714,6 +791,7 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
         res.ok = false;
         res.stage = "verify";
         res.message = ver_err;
+        emitProgress("error", 90, res.message);
         return res;
     }
     res.sha256_hex = sha_hex;
@@ -723,10 +801,12 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
         res.restarted_to_installer = true;
         res.stage = "launch";
         res.message = "Self-update verified and staged for launch (" + safe_relaunch + ").";
+        emitProgress("done", 100, res.message);
         return res;
     }
 
 #ifdef _WIN32
+    emitProgress("launch", 96, "Launching installer and preparing automatic relaunch...");
     // 5. Launch installer via ShellExecuteExW (no shell cmd invocation) and signal host shutdown
     std::wstring w_exe = final_path.wstring();
     std::wstring w_dir = dir_path.wstring();
@@ -752,24 +832,28 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
             res.user_declined = true;
             res.stage = "launch";
             res.message = "Self-update cancelled by user at UAC elevation prompt.";
+            emitProgress("error", 96, res.message);
             return res;
         }
         res.ok = false;
         res.stage = "launch";
         res.message = "Failed to launch installer (Win32 error " + std::to_string(err) + ").";
+        emitProgress("error", 96, res.message);
         return res;
     }
 
     res.ok = true;
     res.restarted_to_installer = true;
     res.stage = "launch";
-    res.message = "Installer launched. PowerController will exit now and relaunch after update.";
+    res.message = "Installer launched. " + safe_relaunch + " will exit now and relaunch after update.";
+    emitProgress("done", 100, res.message);
     return res;
 #else
     res.ok = true;
     res.restarted_to_installer = true;
     res.stage = "launch";
     res.message = "Self-update staged.";
+    emitProgress("done", 100, res.message);
     return res;
 #endif
 }

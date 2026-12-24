@@ -105,6 +105,15 @@ export default function StartupTodayTasksModal({
     return () => clearInterval(interval);
   }, [isOpen, tasks.length, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || tasks.length === 0) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, tasks.length, onClose]);
+
   if (!isOpen || tasks.length === 0) return null;
 
   const getPowerModeIcon = (mode: PowerMode) => {
@@ -160,6 +169,9 @@ export default function StartupTodayTasksModal({
       <div className="fixed bottom-4 right-4 z-[10001] select-none pointer-events-none">
         {/* Tray Popup Card (Non-blocking, anchored to bottom-right system tray) */}
         <motion.div
+          role="dialog"
+          aria-modal="false"
+          aria-label={lang === 'en' ? "Today's Scheduled Tasks" : '오늘의 예약 작업 알림'}
           initial={{ opacity: 0, scale: 0.9, y: 30 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.9, y: 30 }}
@@ -190,6 +202,8 @@ export default function StartupTodayTasksModal({
               </div>
             </div>
             <button
+              type="button"
+              aria-label={lang === 'en' ? 'Close' : '닫기'}
               onClick={onClose}
               className={`p-1 rounded-lg transition-colors cursor-pointer ${theme === 'beige' ? 'text-[#8c785c] hover:bg-[#ebe2d4]' : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
               title={lang === 'en' ? 'Close' : '닫기'}

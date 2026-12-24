@@ -5,7 +5,7 @@ import {
   ThemeType,
 } from '../types';
 import { AppLang } from '../utils/i18n';
-import { LAB_SCHEDULE_PROFILES } from '../utils/fleetRosterUtils';
+import { LAB_SCHEDULE_PROFILES, parseTagsInput } from '../utils/fleetRosterUtils';
 import { useLabNetworkFleet } from '../hooks/useLabNetworkFleet';
 import { FleetRangeScannerDrawer } from './FleetRangeScannerDrawer';
 import { FleetDiscoveryDrawer } from './FleetDiscoveryDrawer';
@@ -15,6 +15,7 @@ import { FleetRemoteRulesDrawer } from './FleetRemoteRulesDrawer';
 import { FleetHostMatrix } from './FleetHostMatrix';
 import { FleetCommandRail } from './FleetCommandRail';
 import { FleetTopToolbar } from './FleetTopToolbar';
+import { FleetGroupSummaryStrip } from './fleet/FleetGroupSummaryStrip';
 
 export { LAB_SCHEDULE_PROFILES };
 
@@ -78,6 +79,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     setGridCols,
     groupFilter,
     setGroupFilter,
+    tagFilter,
+    setTagFilter,
     statusFilter,
     setStatusFilter,
     searchQuery,
@@ -107,6 +110,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     setAddMac,
     addGroup,
     setAddGroup,
+    addTags,
+    setAddTags,
     showRangeScanner,
     setShowRangeScanner,
     rangeStartIp,
@@ -146,6 +151,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     consoleLogs,
     fileInputRef,
     groups,
+    allTags,
+    groupSummaries,
     filteredDevices,
     kpis,
     refreshPendingQueue,
@@ -157,6 +164,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     handleClearRoster,
     handleExportCsv,
     handleImportCsvFile,
+    handleBulkAssignMeta,
     toggleSelectIp,
     handleDiscoverLanAgents,
     handleSendPairRequest,
@@ -297,12 +305,14 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
             addHostname={addHostname}
             addMac={addMac}
             addGroup={addGroup}
+            addTags={addTags}
             onChangeIp={setAddIp}
             onChangePort={setAddPort}
             onChangeSeatNo={setAddSeatNo}
             onChangeHostname={setAddHostname}
             onChangeMac={setAddMac}
             onChangeGroup={setAddGroup}
+            onChangeTags={setAddTags}
             onAddSelf={() => {
               if (!localInterface) return;
               handleUpsertHost({
@@ -323,6 +333,7 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
                 hostname: addHostname,
                 mac: addMac,
                 group: addGroup || 'LAN',
+                tags: parseTagsInput(addTags),
               })
             }
           />
@@ -439,6 +450,25 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         )}
       </FleetTopToolbar>
 
+      {/* Group Summary, Tag Filters & Bulk Classification Strip */}
+      <FleetGroupSummaryStrip
+        lang={lang}
+        isLight={isLight}
+        panelSurface={panelSurface}
+        inputSurface={inputSurface}
+        subtleBtn={subtleBtn}
+        subText={subText}
+        totalDevices={devices.length}
+        groupSummaries={groupSummaries}
+        groupFilter={groupFilter}
+        onSelectGroup={setGroupFilter}
+        allTags={allTags}
+        tagFilter={tagFilter}
+        onSelectTag={setTagFilter}
+        selectedIps={selectedIps}
+        onBulkAssignMeta={handleBulkAssignMeta}
+      />
+
       {/* Main 2-Column Asymmetric Workspace: Left Host Matrix + Right Sticky Control Rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
         <FleetHostMatrix
@@ -461,6 +491,12 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           batchProgress={batchProgress}
           lastBatchAction={lastBatchAction}
           onToggleSelectIp={toggleSelectIp}
+          onToggleSelectAllVisible={() => {
+            const visibleIps = filteredDevices.map(d => d.ip);
+            const allSelected = visibleIps.length > 0 && visibleIps.every(ip => selectedIps.includes(ip));
+            setSelectedIps(allSelected ? [] : visibleIps);
+            onPlaySound?.('buttonClick');
+          }}
           onSortColumn={col => {
             setSortBy(col);
             setSortDesc(s => !s);

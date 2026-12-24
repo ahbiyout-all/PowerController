@@ -1,4 +1,4 @@
-# PowerController v3.0.0 Commercial
+# PowerController v3.1.0 Commercial
 > **Windows 시스템 전원 자동 제어 유틸리티 & C++20 50대 사내망 원격 관제 타워**  
 > **Smart PC Auto Power Utility & 50-PC Network Remote Control Tower (Win32 + WebView2)**
 
@@ -25,16 +25,18 @@
    - `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, `±60s` UTC 및 `8192`-슬롯 논스 `ReplayGuard`로 v2.9.x 구버전·재전송·변조 차단.
    - 동일 PC(`shared_local_secret.dat`) 자동 연동, 원격 PC용 임시 NIST P-256 ECDH + 4자리 SAS 승인 페어링(`isAllowedPairingOp` 스코프 제한 · 전용 TCP `9990`), 런타임 CSPRNG 시크릿(`site_secret.dat`), 시크릿 회전 시 활성 세션 즉시 차단, LAN 전용 IPv4 SSRF 가드(`isAllowedLanIpv4`), `/ws/fleet` CSWSH·RFC 6455 방어, 서버/C++ 네이티브 전용 `PCR3` HWID 라이선스 분리 적용.
 3. **GitHub Releases 기반 사용자 확인 후 셀프 업데이트 (`SelfUpdater`)**:
-   - `https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest` 실시간 조회 후 각 앱 전용 공식 인스톨러(`PowerController_Setup_*.exe` / `PowerNetworkScheduler_Setup_*.exe`)만 필터링·PE/SHA-256 검증·승인 설치.
+   - `https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest` 실시간 조회 후 각 앱 전용 공식 인스톨러(`PowerController_Setup_*.exe` / `PowerNetworkScheduler_Setup_*.exe`)만 필터링·PE/SHA-256 검증·명시적 사용자 승인 후 설치하며, 시작 시 자동 확인 및 버전 건너뛰기/초기화 제어 지원.
 4. **12대 순수 창작 저수준 C/C++ 네이티브 DLL 엔진 (`PowerExecNative.dll` 포함)**:
    - 외부 런타임 의존성 없는 순수 C99/C++/Win32 COM 기반 12대 DLL 및 C++20 `NativeHardwareSuite` / Python Graceful Fallback 브리지 탑재 ([상세 아키텍처](./docs/pure_custom_dll_architecture.md), [C ABI 명세서](./docs/dll_specification.md)).
-5. **브라우저/OS 언어 자동 감지(`KO`/`EN`) · 4대 테마 · 5종 컴팩트 위젯**:
+5. **우측 상단 알람용 시계 · 커스텀 프리셋 · 주간 타임라인 · 관제 그룹/태그/지연 배지**:
+   - 데스크톱/웹 우측 상단 알람 시계 위젯(위치/크기/투명도/12·24시간제 옵션), 원형 SVG 카운트다운 진행 링(`CountdownProgressRing`), 카테고리별 빠른 프리셋 필터 및 **사용자 정의 라벨 커스텀 프리셋(최대 24개)**, 웹·데스크톱 **7일 × 24시간 주간 스케줄 타임라인 & 충돌 감지 뷰**, 관제 **호스트 그룹 요약 스트립·태그 필터/일괄 분류·실시간 지연시간 등급 배지**, 모션 접근성 준수 마이크로 인터랙션(`.pc-surface-enter`/`.pc-card-lift`/`.pc-status-ping`/`.pc-shimmer-bar`), 동일 시각 중복 스케줄 등록 및 비파괴 알람 우선 실행, 미리보기 기반 병합/교체·되돌리기(Undo) JSON 백업·복원, 전체 모달·컨트롤 ARIA/Escape 접근성 감사를 지원하며 **`95/95` 단위(`TS-01`~`TS-37`, `SG-01`~`SG-11`, `BK-01`~`BK-07`) · `5/5` API · C++20 `10/10`** 검증을 통과했습니다.
+6. **브라우저/OS 언어 자동 감지(`KO`/`EN`) · 4대 테마 · 5종 컴팩트 위젯**:
    - 베이지(`beige`, 초기 기본값), 다크(`dark`), 그레이(`gray`), 화이트(`white`) 4종 테마 일관성 확보 및 5종 플로팅 위젯 지원.
-6. **단일 출처 버전 동기화 (Single Source of Truth, SSOT)**:
-   - `package.json`의 버전(`3.0.0`)을 기준으로 TypeScript, C++20 헤더/앱, Python, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), Windows 버전 리소스를 자동 동기화 (`scripts/sync_version.py`).
-7. **Inno Setup 6 표준 6단계 설치 마법사 & 방화벽 무음 사전 등록**:
-   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.0.0`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
-8. **Web Audio 사운드 엔진 & 원클릭 음소거**:
+7. **단일 출처 버전 동기화 (Single Source of Truth, SSOT)**:
+   - `package.json`의 버전(`3.1.0`)을 기준으로 TypeScript, C++20 헤더/업데이터/앱, Python 패키징·릴리스 스크립트, `build.bat`/`build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), `README.md`, Windows 버전 리소스를 자동 동기화 (`scripts/sync_version.py`).
+8. **Inno Setup 6 표준 6단계 설치 마법사 & 방화벽 무음 사전 등록**:
+   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.1.0`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
+9. **Web Audio 사운드 엔진 & 원클릭 음소거**:
    - 7대 프리미엄 사운드 테마 및 헤더/툴바 Mute All 토글 지원.
 
 ---
@@ -63,8 +65,8 @@ build_cpp.bat
 python scripts/build_packages.py
 ```
 * 빌드 결과물 (`release_assets/`):
-  * `PowerController_Setup_v3.0.0.exe` (일반 사용자용 전원 제어 에이전트)
-  * `PowerNetworkScheduler_Setup_v3.0.0.exe` (관리자용 50대 네트워크 관제 타워)
+  * `PowerController_Setup_v3.1.0.exe` (일반 사용자용 전원 제어 에이전트)
+  * `PowerNetworkScheduler_Setup_v3.1.0.exe` (관리자용 50대 네트워크 관제 타워)
 
 ---
 

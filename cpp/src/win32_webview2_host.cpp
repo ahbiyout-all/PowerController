@@ -88,6 +88,7 @@ constexpr UINT WM_FALLBACK_UPDATE_PROMPT = WM_APP + 104;
 constexpr UINT WM_POST_WEB_EVENT = WM_APP + 105;
 constexpr UINT WM_UPDATE_TRAY_STATUS = WM_APP + 106;
 constexpr UINT WM_SHOW_TRAY_BALLOON = WM_APP + 107;
+constexpr UINT WM_TRAY_UPDATE_EVENT = WM_APP + 108;
 constexpr UINT IDM_TRAY_STATUS = 6000;
 constexpr UINT IDM_TRAY_OPEN = 6001;
 constexpr UINT IDM_TRAY_EXIT = 6002;
@@ -98,10 +99,12 @@ constexpr UINT IDM_TRAY_SLEEP_NOW = 6006;
 constexpr UINT IDM_TRAY_SHUTDOWN_NOW = 6007;
 constexpr UINT IDM_TRAY_RESTART_NOW = 6008;
 constexpr UINT IDM_TRAY_HIDE = 6009;
+constexpr UINT IDM_TRAY_CHECK_UPDATE = 6010;
 constexpr UINT IDM_TRAY_SHUTDOWN_BASE = 6100; // +1..+6
 constexpr UINT IDM_TRAY_RESTART_BASE = 6200;  // +1..+6
 constexpr UINT ID_RULE_MODAL_TIMER = 5001;
 constexpr UINT ID_SELF_UPDATE_EXIT_TIMER = 5003;
+constexpr UINT ID_AUTO_UPDATE_TIMER = 5004;
 constexpr int IDC_RULE_CLOSE_BTN = 5002;
 
 constexpr int kQuickTimerPresetsSec[6] = {60, 300, 600, 900, 1800, 3600};
@@ -1043,6 +1046,101 @@ void Win32WebView2Host::postEventToWebView(const std::string& event_json) {
 #endif
 }
 
+void Win32WebView2Host::triggerUpdateCheck(bool manual_from_tray) {
+#ifdef _WIN32
+    if (update_check_in_progress_.exchange(true)) {
+        return;
+    }
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    if (!hwnd || !IsWindow(hwnd)) {
+        update_check_in_progress_.store(false);
+        return;
+    }
+
+    const std::string ver = config_.app_version;
+    const std::string prefix = installerPrefix();
+    const std::string title = config_.app_title;
+    const AppRole role = config_.role;
+    const bool ko = isTrayKoreanLang(trayStatusSnapshot());
+
+    std::thread([this, manual_from_tray, hwnd, ver, prefix, title, role, ko]() {
+        struct CheckGuard {
+            std::atomic<bool>& flag;
+            ~CheckGuard() { flag.store(false); }
+        } guard{update_check_in_progress_};
+
+        auto rel = SelfUpdater::checkLatestRelease("AhBiYout-all", "PowerController", ver, prefix);
+        if (!IsWindow(hwnd)) {
+            return;
+        }
+
+        if (!rel.ok) {
+            if (manual_from_tray) {
+                showTrayNotification(
+                    title,
+                    ko ? "업데이트 확인 실패: 네트워크 또는 GitHub 연결 상태를 확인하세요."
+                       : "Update check failed: please check network or GitHub access.",
+                    true
+                );
+            }
+            return;
+        }
+
+        if (!rel.update_available) {
+            if (manual_from_tray) {
+                showTrayNotification(
+                    title,
+                    ko ? ("현재 최신 버전입니다 (v" + ver + ").")
+                       : ("You are already on the latest version (v" + ver + ")."),
+                    false
+                );
+            }
+            return;
+        }
+
+        std::ostringstream oss;
+        oss << "{\"event\": \"auto_update_available\", "
+            << "\"open_confirm\": true, "
+            << "\"role\": \"" << (role == AppRole::NetworkScheduler ? "scheduler" : "client") << "\", "
+            << "\"current_version\": \"" << jsonEscape(rel.current_version) << "\", "
+            << "\"latest_tag\": \"" << jsonEscape(rel.latest_tag) << "\", "
+            << "\"release_name\": \"" << jsonEscape(rel.release_name) << "\", "
+            << "\"published_at\": \"" << jsonEscape(rel.published_at) << "\", "
+            << "\"html_url\": \"" << jsonEscape(rel.html_url) << "\", "
+            << "\"download_url\": \"" << jsonEscape(rel.download_url) << "\", "
+            << "\"installer_filename\": \"" << jsonEscape(rel.installer_filename) << "\", "
+            << "\"expected_sha256\": \"" << jsonEscape(rel.expected_sha256) << "\", "
+            << "\"body\": \"" << jsonEscape(rel.body) << "\"}";
+
+        {
+            std::lock_guard<std::mutex> lk(update_cache_mutex_);
+            cached_update_event_json_ = oss.str();
+        }
+
+        if (manual_from_tray) {
+            if (webview_ready_.load()) {
+                PostMessageW(hwnd, WM_TRAY_UPDATE_EVENT, 0, 0);
+            } else {
+                auto* heap_rel = new ReleaseManifest(std::move(rel));
+                const WPARAM role_flag = (role == AppRole::NetworkScheduler) ? 1 : 0;
+                if (!PostMessageW(hwnd, WM_FALLBACK_UPDATE_PROMPT, role_flag, reinterpret_cast<LPARAM>(heap_rel))) {
+                    delete heap_rel;
+                }
+            }
+        } else if (!isWindowVisible() || !webview_ready_.load()) {
+            showTrayNotification(
+                title,
+                ko ? ("새 버전(" + rel.latest_tag + ")이 출시되었습니다. 알림 또는 트레이 메뉴를 눌러 확인 후 셀프 업데이트를 진행하세요.")
+                   : ("New version (" + rel.latest_tag + ") is available. Click this notification to review and confirm self-update."),
+                false
+            );
+        }
+    }).detach();
+#else
+    (void)manual_from_tray;
+#endif
+}
+
 int Win32WebView2Host::runDesktopAppLoop() {
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -1148,6 +1246,8 @@ int Win32WebView2Host::runDesktopAppLoop() {
                     KillTimer(hwnd, ID_SELF_UPDATE_EXIT_TIMER);
                     c->exit_requested = true;
                     DestroyWindow(hwnd);
+                } else if (wp == ID_AUTO_UPDATE_TIMER && c && c->host && c->host->isAutoUpdateCheckEnabled()) {
+                    c->host->triggerUpdateCheck(false);
                 }
                 return 0;
             case WM_POST_WEB_EVENT: {
@@ -1228,8 +1328,43 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 }
                 return 0;
             }
+            case WM_TRAY_UPDATE_EVENT: {
+                if (c && c->host) {
+                    if (IsIconic(hwnd)) {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    } else {
+                        ShowWindow(hwnd, SW_SHOW);
+                    }
+                    SetForegroundWindow(hwnd);
+                    std::string cached;
+                    {
+                        std::lock_guard<std::mutex> lk(c->host->update_cache_mutex_);
+                        cached = c->host->cached_update_event_json_;
+                    }
+                    if (!cached.empty()) {
+                        c->host->postEventToWebView(cached);
+                    }
+                }
+                return 0;
+            }
             case WM_TRAY_CALLBACK:
-                if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
+                if (lp == NIN_BALLOONUSERCLICK) {
+                    bool has_cached_update = false;
+                    if (c && c->host) {
+                        std::lock_guard<std::mutex> lk(c->host->update_cache_mutex_);
+                        has_cached_update = !c->host->cached_update_event_json_.empty();
+                    }
+                    if (has_cached_update) {
+                        PostMessageW(hwnd, WM_TRAY_UPDATE_EVENT, 0, 0);
+                    } else {
+                        if (IsIconic(hwnd)) {
+                            ShowWindow(hwnd, SW_RESTORE);
+                        } else {
+                            ShowWindow(hwnd, SW_SHOW);
+                        }
+                        SetForegroundWindow(hwnd);
+                    }
+                } else if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
                     if (IsIconic(hwnd)) {
                         ShowWindow(hwnd, SW_RESTORE);
                     } else {
@@ -1274,6 +1409,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
                         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                     }
 
+                    AppendMenuW(menu, MF_STRING, IDM_TRAY_CHECK_UPDATE, ko ? L"업데이트 확인 / 셀프 업데이트" : L"Check for Updates / Self-Update");
                     AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN, ko ? L"제어 창 열기" : L"Open Control Window");
                     AppendMenuW(menu, MF_STRING, IDM_TRAY_HIDE, ko ? L"트레이로 최소화" : L"Minimize to Tray");
                     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1295,6 +1431,8 @@ int Win32WebView2Host::runDesktopAppLoop() {
                         ShowWindow(hwnd, SW_SHOW);
                     }
                     SetForegroundWindow(hwnd);
+                } else if (id == IDM_TRAY_CHECK_UPDATE && c && c->host) {
+                    c->host->triggerUpdateCheck(true);
                 } else if (id == IDM_TRAY_HIDE) {
                     ShowWindow(hwnd, SW_HIDE);
                 } else if (id == IDM_TRAY_EXIT && c) {
@@ -1343,6 +1481,7 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 DestroyWindow(hwnd);
                 return 0;
             case WM_DESTROY:
+                KillTimer(hwnd, ID_AUTO_UPDATE_TIMER);
 #if PC_HAS_WEBVIEW2_HEADER
                 if (c) {
                     c->wv_state.window_destroyed.store(true);
@@ -1463,6 +1602,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
         }).detach();
     }
 
+    // Periodic background release detection (never downloads/installs without explicit user confirmation)
+    SetTimer(hwnd, ID_AUTO_UPDATE_TIMER, 6 * 60 * 60 * 1000, nullptr);
+
     ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
     UpdateWindow(hwnd);
     if (config_.start_minimized_to_tray) {
@@ -1473,6 +1615,9 @@ int Win32WebView2Host::runDesktopAppLoop() {
                : "Service is running in system tray. Double-click the tray icon to open.",
             false
         );
+        if (webview_attached && auto_update_check_enabled_.load()) {
+            triggerUpdateCheck(false);
+        }
     }
 
     MSG msg{};

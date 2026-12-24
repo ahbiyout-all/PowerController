@@ -219,3 +219,110 @@ export function sortTriggeredRulesNonDestructiveFirst<T extends { mode: PowerMod
     return aNonDest ? -1 : 1;
   });
 }
+
+export interface EstimatedCompletionInfo {
+  timeText: string;
+  isTomorrow: boolean;
+  label: string;
+}
+
+/**
+ * Formats expected wall-clock execution time given remaining seconds from `now`.
+ */
+export function formatEstimatedCompletionTime(
+  remainingSeconds: number,
+  now: Date = new Date(),
+  lang: 'ko' | 'en' = 'en'
+): EstimatedCompletionInfo | null {
+  if (!Number.isFinite(remainingSeconds) || remainingSeconds <= 0) {
+    return null;
+  }
+  const safeSecs = Math.floor(remainingSeconds);
+  const eta = new Date(now.getTime() + safeSecs * 1000);
+  const hh = String(eta.getHours()).padStart(2, '0');
+  const mm = String(eta.getMinutes()).padStart(2, '0');
+  const ss = String(eta.getSeconds()).padStart(2, '0');
+  const timeText = `${hh}:${mm}:${ss}`;
+
+  const isTomorrow =
+    eta.getFullYear() !== now.getFullYear() ||
+    eta.getMonth() !== now.getMonth() ||
+    eta.getDate() !== now.getDate();
+
+  const dayWord = lang === 'en' ? (isTomorrow ? 'Tomorrow ' : '') : (isTomorrow ? '내일 ' : '');
+  const label =
+    lang === 'en'
+      ? `ETA ${dayWord}${timeText}`
+      : `완료 예정 ${dayWord}${timeText}`;
+
+  return { timeText, isTomorrow, label };
+}
+
+export type ScheduleQuickTargetPreset = '+30m' | '+1h' | '18:00' | '23:00';
+
+/**
+ * Resolves quick-pick 24h hour/minute targets for Target Time (schedule) mode.
+ */
+export function resolveScheduleQuickTarget(
+  preset: ScheduleQuickTargetPreset,
+  now: Date = new Date()
+): { hour: number; minute: number } {
+  if (preset === '+30m') {
+    const target = new Date(now.getTime() + 30 * 60 * 1000);
+    return { hour: target.getHours(), minute: target.getMinutes() };
+  }
+  if (preset === '+1h') {
+    const target = new Date(now.getTime() + 60 * 60 * 1000);
+    return { hour: target.getHours(), minute: target.getMinutes() };
+  }
+  if (preset === '18:00') {
+    return { hour: 18, minute: 0 };
+  }
+  return { hour: 23, minute: 0 };
+}
+
+export type ScheduleRuleFilterMode = 'all' | 'active' | 'paused';
+
+/**
+ * Filters schedule rules by search query (label/time/mode) and active status.
+ */
+export function filterScheduleRules<
+  T extends { label?: string; name?: string; time?: string; mode?: string; isActive?: boolean; enabled?: boolean }
+>(
+  rules: T[],
+  query: string,
+  filterMode: ScheduleRuleFilterMode = 'all'
+): T[] {
+  const q = query.trim().toLowerCase();
+  return rules.filter((rule) => {
+    const active = typeof rule.enabled === 'boolean' ? rule.enabled : Boolean(rule.isActive);
+    if (filterMode === 'active' && !active) return false;
+    if (filterMode === 'paused' && active) return false;
+    if (!q) return true;
+    const text = `${rule.label || ''} ${rule.name || ''} ${rule.time || ''} ${rule.mode || ''}`.toLowerCase();
+    return text.includes(q);
+  });
+}
+
+/**
+ * Filters timestamped activity logs by keyword query (case-insensitive).
+ */
+export function filterActivityLogs(logs: string[], query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return logs;
+  return logs.filter((entry) => entry.toLowerCase().includes(q));
+}
+
+export type CompactPrimaryAction = 'start' | 'pause' | 'resume';
+
+/**
+ * Resolves the primary action for compact timer buttons across all widget designs.
+ */
+export function resolveCompactPrimaryAction(
+  timerState: 'idle' | 'running' | 'paused' | 'complete'
+): CompactPrimaryAction {
+  if (timerState === 'running') return 'pause';
+  if (timerState === 'paused') return 'resume';
+  return 'start';
+}
+

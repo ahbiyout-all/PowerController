@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 namespace pc_v3 {
@@ -26,13 +27,23 @@ struct SelfUpdateRequest {
     std::string installer_filename;
     std::string expected_sha256;
     std::string asset_prefix = "PowerController_Setup_";
-    std::string current_version = "3.0.0";
+    std::string current_version = "3.1.0";
     std::string relaunch_app = "PowerController.exe";
     bool user_confirmed = false;       // Strictly required before downloading/launching update
     bool silent_install = true;        // /SILENT /SUPPRESSMSGBOXES /NORESTART /relaunch=1
     bool show_native_confirm = false;  // Optional Win32 MessageBoxW user confirmation prompt
     bool skip_launch_for_test = false; // Allows unit testing without spawning OS installer
 };
+
+struct SelfUpdateProgressEvent {
+    std::string stage;  // "confirm" | "validate" | "download" | "verify" | "launch" | "done" | "error"
+    size_t bytes_downloaded = 0;
+    size_t total_bytes = 0;
+    int percent = 0;
+    std::string message;
+};
+
+using SelfUpdateProgressCallback = std::function<void(const SelfUpdateProgressEvent&)>;
 
 struct SelfUpdateResult {
     bool ok = false;
@@ -60,7 +71,7 @@ public:
     // Normalizes installer filename strictly to safe <asset_prefix>*.exe
     static std::string sanitizeInstallerFilename(
         const std::string& raw_name,
-        const std::string& fallback_tag = "3.0.0",
+        const std::string& fallback_tag = "3.1.0",
         const std::string& asset_prefix = "PowerController_Setup_"
     );
 
@@ -92,7 +103,7 @@ public:
     static ReleaseManifest checkLatestRelease(
         const std::string& owner = "AhBiYout-all",
         const std::string& repo = "PowerController",
-        const std::string& current_version = "3.0.0",
+        const std::string& current_version = "3.1.0",
         const std::string& asset_prefix = "PowerController_Setup_"
     );
 
@@ -109,7 +120,8 @@ public:
     static SelfUpdateResult performSelfUpdate(
         const SelfUpdateRequest& req,
         const std::string& updates_dir,
-        void* hwnd_parent = nullptr
+        void* hwnd_parent = nullptr,
+        SelfUpdateProgressCallback progress_cb = nullptr
     );
 };
 

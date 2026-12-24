@@ -23,7 +23,12 @@ export const FleetQueueDrawer: React.FC<FleetQueueDrawerProps> = ({
   onClose,
   onCancelCommand,
 }) => (
-  <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+  <div
+    role="region"
+    aria-label={L('오프라인 대기 명령 큐', 'Offline Pending Command Queue')}
+    onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
+    className={`border rounded p-2.5 space-y-2 ${cardSurface}`}
+  >
     <div className="flex items-center justify-between gap-2">
       <div className="font-bold text-[11.5px] flex items-center gap-1.5">
         <Clock className="w-3.5 h-3.5 text-amber-500" />
@@ -32,6 +37,8 @@ export const FleetQueueDrawer: React.FC<FleetQueueDrawerProps> = ({
       <button
         type="button"
         onClick={onClose}
+        title={L('닫기', 'Close')}
+        aria-label={L('오프라인 대기 큐 닫기', 'Close offline pending queue')}
         className={`p-0.5 rounded border cursor-pointer ${subtleBtn}`}
       >
         <X className="w-3.5 h-3.5" />

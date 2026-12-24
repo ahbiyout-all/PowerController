@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -23,8 +23,9 @@ import {
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole } from '../utils/cppWebViewBridge';
-import { LabNetworkFleetPanel } from './LabNetworkFleetPanel';
 import { SoundEffectTrigger } from './DesktopControlTab';
+
+const LabNetworkFleetPanel = React.lazy(() => import('./LabNetworkFleetPanel'));
 
 export interface FleetSecretStatus {
   configured: boolean;
@@ -146,6 +147,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
               onClick={onToggleMaximize}
               className={`p-1 rounded cursor-pointer ${subtleBtnBg}`}
               title={L('창 크기 전환', 'Toggle Maximize')}
+              aria-label={isWindowMaximized ? L('창 원래 크기로 복원', 'Restore window size') : L('창 최대화', 'Maximize window')}
             >
               {isWindowMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
@@ -154,6 +156,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
               onClick={onClose}
               className="p-1 rounded hover:bg-red-600 hover:text-white cursor-pointer"
               title={L('닫기', 'Close')}
+              aria-label={L('네트워크 관제 창 닫기', 'Close network scheduler window')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -162,12 +165,13 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
       )}
 
       {showToast && (
-        <div className="bg-blue-600 text-white px-3 py-1.5 text-xs font-semibold text-center">
+        <div role="status" aria-live="polite" className="bg-blue-600 text-white px-3 py-1.5 text-xs font-semibold text-center">
           {showToast}
         </div>
       )}
 
       <div className="p-3 sm:p-4 text-xs">
+        <Suspense fallback={<div className="py-12 text-center opacity-60">{L('네트워크 관제 화면 불러오는 중...', 'Loading fleet control tower...')}</div>}>
         <LabNetworkFleetPanel
           lang={currentLang}
           theme={currentTheme}
@@ -190,6 +194,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
           authToolbarAction={
             <button
               type="button"
+              aria-expanded={showAdminSecurityDrawer}
               onClick={() => {
                 setShowAdminSecurityDrawer((prev) => !prev);
                 playSoundEffect('buttonClick');
@@ -222,7 +227,11 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
           }
           authDrawerContent={
             showAdminSecurityDrawer ? (
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardBg}`}>
+              <div
+                role="region"
+                aria-label={L('관리자 HMAC 보안 키 설정', 'Admin HMAC Security Key Settings')}
+                className={`border rounded-md p-2.5 space-y-2 ${cardBg}`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className={`flex items-center gap-1.5 font-bold text-xs ${primaryText}`}>
                     <ShieldCheck className="w-4 h-4 text-blue-500 shrink-0" />
@@ -245,6 +254,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                     value={masterRecoveryKey}
                     onChange={(e) => onMasterRecoveryKeyChange(e.target.value)}
                     placeholder={L('관리자 확인 키 (선택)', 'Operator Confirm Key (Optional)')}
+                    aria-label={L('관리자 확인 키', 'Operator confirm key')}
                     className={`md:col-span-3 border px-2.5 py-1.5 rounded font-mono text-xs ${inputFieldBg}`}
                   />
                   <input
@@ -252,6 +262,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                     value={schedulerAuthToken}
                     onChange={(e) => onSchedulerAuthTokenChange(e.target.value)}
                     placeholder={L('새 공용 사이트 시크릿 (8자 이상)', 'New Shared Site Secret (8+ chars)')}
+                    aria-label={L('새 공용 사이트 시크릿', 'New shared site secret')}
                     className={`md:col-span-4 border px-2.5 py-1.5 rounded font-mono text-xs ${inputFieldBg}`}
                   />
                   <div className="md:col-span-5 flex flex-wrap items-center gap-1.5">
@@ -368,6 +379,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
             ) : null
           }
         />
+        </Suspense>
       </div>
 
       {/* Minimal Scheduler Footer */}

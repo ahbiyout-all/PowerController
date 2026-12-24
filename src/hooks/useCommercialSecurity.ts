@@ -1,24 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   HostControlBridge,
-  HostControlCommand,
-  LicenseInfo,
   PowerMode,
   ReplayGuardStats,
   SecurityAuditEvent,
   SoundTheme,
 } from '../types';
-import { soundEngine } from '../utils/soundEngine';
-import {
-  createTrialLicense,
-  getOrCreateDeviceHwid,
-  getSavedLicenseKey,
-  issueDemoLicenseKeyRemote,
-  loadSavedLicense,
-  saveLicenseKey,
-  verifyLicenseKeyRemote,
-} from '../utils/licenseV3';
-import { buildEnvelopeV3, ReplayGuardV3 } from '../utils/protocolV3';
+import { ReplayGuardV3 } from '../utils/protocolV3';
 import {
   invokeCppHostRpc,
   isCppWebView2Runtime,
@@ -26,6 +14,8 @@ import {
   postCppHostRpc,
 } from '../utils/cppWebViewBridge';
 import { AppLang } from '../utils/i18n';
+import { useCommercialLicenseState } from './useCommercialLicenseState';
+import { createHostCommandHandlers } from './useHostCommandExecutor';
 
 export interface UseCommercialSecurityParams {
   lang: AppLang;
@@ -65,9 +55,6 @@ export function useCommercialSecurity({
   const [hostAuthToken, setHostAuthToken] = useState<string>('');
   const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>('');
   const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('');
-  const [deviceHwid, setDeviceHwid] = useState<string>(() => getOrCreateDeviceHwid());
-  const [licenseInfo, setLicenseInfo] = useState<LicenseInfo>(() => loadSavedLicense(getOrCreateDeviceHwid()));
-  const [isCommercialLicenseOpen, setIsCommercialLicenseOpen] = useState<boolean>(false);
   const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(60, 120, 8192));
   const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
   const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
@@ -77,6 +64,12 @@ export function useCommercialSecurity({
       ? `[${new Date().toLocaleTimeString('en-US')}] [NetBeaconEngine v3.0] Commercial C++20 encrypted fleet bridge ready`
       : `[${new Date().toLocaleTimeString('ko-KR')}] [NetBeaconEngine v3.0] 상용 암호화 C++20 관제 브릿지 준비 완료 (HMAC + Anti-Replay)`,
   ]);
+
+  const licenseState = useCommercialLicenseState({
+    lang,
+    addLog,
+    triggerNotification,
+  });
 
   useEffect(() => {
     try {
@@ -89,13 +82,6 @@ export function useCommercialSecurity({
     if (isCppWebView2Runtime()) return;
     let cancelled = false;
     (async () => {
-      const savedKey = getSavedLicenseKey();
-      if (savedKey) {
-        const verified = await verifyLicenseKeyRemote(savedKey, deviceHwid);
-        if (!cancelled && verified.valid) {
-          setLicenseInfo(verified);
-        }
-      }
       try {
         const secRes = await fetch('/api/fleet/security');
         if (secRes.ok) {
@@ -119,46 +105,13 @@ export function useCommercialSecurity({
     return () => {
       cancelled = true;
     };
-  }, [deviceHwid]);
+  }, [licenseState.deviceHwid]);
 
   useEffect(() => {
     if (!isCppWebView2Runtime()) return;
     let cancelled = false;
     (async () => {
-      const licResp = await invokeCppHostRpc<{
-        id: string;
-        ok: boolean;
-        hwid?: string;
-        tier?: string;
-        max_seats?: number;
-        expires_at?: string;
-        license_key?: string;
-        valid?: boolean;
-        message?: string;
-      }>('get_license_state');
-      if (!cancelled && licResp?.ok && licResp.hwid) {
-        setDeviceHwid(licResp.hwid);
-        const tier =
-          licResp.tier === 'ENTERPRISE' || licResp.tier === 'PRO' || licResp.tier === 'TRIAL'
-            ? licResp.tier
-            : 'TRIAL';
-        setLicenseInfo({
-          valid: Boolean(licResp.valid),
-          tier,
-          maxSeats:
-            typeof licResp.max_seats === 'number'
-              ? licResp.max_seats
-              : tier === 'ENTERPRISE'
-              ? 0
-              : tier === 'PRO'
-              ? 50
-              : 5,
-          expiresAt: licResp.expires_at || 'TRIAL',
-          boundHwid: licResp.hwid,
-          licenseKey: licResp.license_key || '',
-          statusMessage: licResp.message || 'C++20 Native License Hydrated',
-        });
-      }
+      await licenseState.hydrateNativeLicense(() => cancelled);
 
       const hostResp = await invokeCppHostRpc<{
         id: string;
@@ -282,275 +235,32 @@ export function useCommercialSecurity({
     setReplayStats(replayGuardRef.current.getStats());
   };
 
-  const handleActivateCommercialLicense = async (rawKey: string): Promise<{ ok: boolean; message: string }> => {
-    const res = await verifyLicenseKeyRemote(rawKey, deviceHwid);
-    if (!res.valid) {
-      addLog(`[License v3.0] ${res.statusMessage}`);
-      return { ok: false, message: res.statusMessage };
-    }
-    setLicenseInfo(res);
-    saveLicenseKey(res.licenseKey);
-    addLog(`[License v3.0] ${res.statusMessage}`);
-    triggerNotification(
-      lang === 'en'
-        ? `Activated ${res.tier} License (${res.maxSeats === 0 ? 'Unlimited' : res.maxSeats} seats)`
-        : `${res.tier} 상용 라이선스 인증 완료 (${res.maxSeats === 0 ? '무제한' : `${res.maxSeats}대`})`,
-      'success'
-    );
-    return { ok: true, message: res.statusMessage };
-  };
-
-  const handleIssueDemoLicenseKey = async (
-    tier: LicenseInfo['tier']
-  ): Promise<{ ok: boolean; key?: string; message: string }> => {
-    const res = await issueDemoLicenseKeyRemote(tier, deviceHwid);
-    return { ok: res.ok, key: res.licenseKey, message: res.message };
-  };
-
-  const handleResetToTrialLicense = () => {
-    const trial = createTrialLicense(deviceHwid);
-    setLicenseInfo(trial);
-    saveLicenseKey('');
-    if (isCppWebView2Runtime()) {
-      postCppHostRpc('reset_to_trial');
-    }
-    addLog('[License v3.0] Reset to Commercial Trial Edition (5 seats).');
-  };
-
-  const handleReplayGuardTest = async (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => {
-    const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
-
-    if (isCppWebView2Runtime()) {
-      const nativeRes = await invokeCppHostRpc<{
-        id: string;
-        ok: boolean;
-        blocked_reason?: string;
-        cached_nonces?: number;
-        blocked_replays?: number;
-        blocked_invalid_hmac?: number;
-      }>('simulate_replay_test', { scenario });
-      if (nativeRes) {
-        const status: SecurityAuditEvent['status'] =
-          scenario === 'replay'
-            ? 'REPLAY_DETECTED'
-            : scenario === 'downgrade_v2'
-            ? 'UNSUPPORTED_PROTOCOL_VERSION'
-            : 'INVALID_HMAC';
-        setSecurityAuditEvents(prev => [
-          {
-            id: `${Date.now()}-cpp`,
-            timestamp: ts,
-            status,
-            sourceIp: '127.0.0.1',
-            detail: nativeRes.blocked_reason || scenario,
-          },
-          ...prev.slice(0, 39),
-        ]);
-        setReplayStats(prev => ({
-          cachedNonces: nativeRes.cached_nonces ?? prev.cachedNonces,
-          blockedReplays: nativeRes.blocked_replays ?? prev.blockedReplays,
-          blockedInvalidHmac: nativeRes.blocked_invalid_hmac ?? prev.blockedInvalidHmac,
-          verifiedCount: scenario === 'replay' ? prev.verifiedCount + 1 : prev.verifiedCount,
-        }));
-        appendRemoteControlLog(`[${ts}] [C++ Native ReplayGuard] ${nativeRes.blocked_reason || scenario}`);
-        triggerNotification(
-          nativeRes.blocked_reason || (lang === 'en' ? 'ReplayGuard check completed.' : 'ReplayGuard 보안 검증이 완료되었습니다.'),
-          nativeRes.ok ? 'success' : 'error'
-        );
-      }
-      return;
-    }
-
-    const secret = hostAuthToken.trim() || `local-vector-${deviceHwid}`;
-
-    if (scenario === 'replay') {
-      const env = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'alarm' }), secret, deviceHwid, '127.0.0.1');
-      const first = replayGuardRef.current.verifyAndUnseal(env, secret);
-      recordSecurityAuditEvent({
-        id: `${Date.now()}-1`,
-        timestamp: ts,
-        status: first.status,
-        sourceIp: '127.0.0.1',
-        detail: first.ok ? 'Packet #1 accepted (nonce stored in ReplayGuard cache)' : first.errorMessage,
-      });
-      const second = replayGuardRef.current.verifyAndUnseal(env, secret);
-      recordSecurityAuditEvent({
-        id: `${Date.now()}-2`,
-        timestamp: ts,
-        status: second.status,
-        sourceIp: '127.0.0.1',
-        detail: second.errorMessage,
-      });
-      appendRemoteControlLog(`[${ts}] [ReplayGuard v3.0] ${second.errorMessage}`);
-      triggerNotification(
-        lang === 'en' ? 'Replay attack packet blocked as expected.' : '중복 Nonce 리플레이 공격 패킷이 정상 차단되었습니다.',
-        'success'
-      );
-      return;
-    }
-
-    if (scenario === 'downgrade_v2') {
-      const env = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'alarm' }), secret, deviceHwid, '127.0.0.1');
-      env.proto_ver = '2.9.2';
-      const res = replayGuardRef.current.verifyAndUnseal(env, secret);
-      recordSecurityAuditEvent({
-        id: `${Date.now()}-v2`,
-        timestamp: ts,
-        status: res.status,
-        sourceIp: '127.0.0.1',
-        detail: res.errorMessage,
-      });
-      appendRemoteControlLog(`[${ts}] [Protocol v3.0] ${res.errorMessage}`);
-      triggerNotification(
-        lang === 'en' ? 'Legacy v2.9.2 packet rejected strictly.' : '구버전 v2.9.2 다운그레이드 패킷이 엄격 거부되었습니다.',
-        'success'
-      );
-      return;
-    }
-
-    const tampered = buildEnvelopeV3(JSON.stringify({ kind: 'power', cmd: 'shutdown' }), secret, deviceHwid, '127.0.0.1');
-    tampered.hmac = `${tampered.hmac.slice(0, -1)}${tampered.hmac.endsWith('0') ? '1' : '0'}`;
-    const resTamper = replayGuardRef.current.verifyAndUnseal(tampered, secret);
-    recordSecurityAuditEvent({
-      id: `${Date.now()}-hmac`,
-      timestamp: ts,
-      status: resTamper.status,
-      sourceIp: '127.0.0.1',
-      detail: resTamper.errorMessage,
-    });
-    appendRemoteControlLog(`[${ts}] [HMAC-SHA256] ${resTamper.errorMessage}`);
-    triggerNotification(
-      lang === 'en' ? 'Tampered HMAC packet rejected.' : '위변조된 HMAC 서명 패킷이 즉시 차단되었습니다.',
-      'success'
-    );
-  };
-
-  const handleExecuteHostCommand = (command: HostControlCommand): { ok: boolean; message: string } => {
-    const ts = new Date().toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR', { hour12: false });
-
-    if (command.kind !== 'poll' && !networkReceiveEnabled) {
-      const msg =
-        lang === 'en'
-          ? 'Host TCP 9988 receiver is disabled (locked)'
-          : '호스트 TCP 9988 원격 수신이 비활성화되어 거부됨';
-      addLog(`[TCP 9988] ${msg}`);
-      return { ok: false, message: msg };
-    }
-
-    // Strict Commercial v3.0 HMAC + Anti-Replay Verification when envelope is provided
-    if (command.envelope) {
-      const secret = hostAuthToken.trim();
-      if (!secret) {
-        const msg = lang === 'en' ? 'Host site secret is not configured' : '호스트 보안 키가 설정되지 않았습니다';
-        addLog(`[v3.0 ReplayGuard] ${msg}`);
-        return { ok: false, message: msg };
-      }
-      const vr = replayGuardRef.current.verifyAndUnseal(command.envelope, secret);
-      recordSecurityAuditEvent({
-        id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-        timestamp: ts,
-        status: vr.status,
-        sourceIp: command.envelope.target_ip || '127.0.0.1',
-        detail: vr.ok ? `proto_ver=3.0 HMAC verified (${command.cmd || command.kind})` : vr.errorMessage,
-      });
-      if (!vr.ok) {
-        addLog(`[v3.0 ReplayGuard] ${vr.errorMessage}`);
-        return { ok: false, message: vr.errorMessage };
-      }
-    } else if (command.kind !== 'poll') {
-      const tokenMatches =
-        !hostAuthToken ||
-        command.authToken === hostAuthToken ||
-        (Boolean(masterRecoveryKey) && command.masterKey === masterRecoveryKey);
-      if (!tokenMatches) {
-        const msg =
-          lang === 'en'
-            ? 'HMAC / Auth token mismatch rejected by Host PC'
-            : '보안 인증 토큰 불일치로 호스트 PC에서 거부됨';
-        addLog(`[TCP 9988] ${msg}`);
-        return { ok: false, message: msg };
-      }
-    }
-
-    if (command.kind === 'poll') {
-      return {
-        ok: true,
-        message: networkReceiveEnabled
-          ? lang === 'en'
-            ? 'Host telemetry synced (9988 v3.0 ON)'
-            : '호스트 텔레메트리 동기화 (9988 v3.0 ON)'
-          : lang === 'en'
-          ? 'Host telemetry synced (9988 v3.0 OFF)'
-          : '호스트 텔레메트리 동기화 (9988 v3.0 OFF)',
-      };
-    }
-
-    if (command.kind === 'profile') {
-      const added = command.rulesAdded ?? 1;
-      if (soundEnabled) soundEngine.play(soundTheme, 'actionSuccess');
-      const msg =
-        lang === 'en'
-          ? `Remote profile synced (+${added} rules merged on Host PC)`
-          : `원격 스케줄 프로필 수신 (+${added}개 규칙 호스트 PC 반영)`;
-      addLog(`[TCP 9988] ${msg}`);
-      return { ok: true, message: msg };
-    }
-
-    if (command.kind === 'clear') {
-      if (soundEnabled) soundEngine.play(soundTheme, 'buttonClick');
-      const msg =
-        lang === 'en' ? 'Remote rules cleared on Host PC' : '호스트 PC 원격 스케줄 규칙 초기화 완료';
-      addLog(`[TCP 9988] ${msg}`);
-      return { ok: true, message: msg };
-    }
-
-    // Immediate power command on Host PC
-    const rawCmd = (command.cmd || 'alarm').toLowerCase();
-    const mappedMode: PowerMode =
-      rawCmd === 'reboot' || rawCmd === 'restart'
-        ? 'restart'
-        : rawCmd === 'sleep'
-        ? 'sleep'
-        : rawCmd === 'screenoff'
-        ? 'screenoff'
-        : rawCmd === 'logout'
-        ? 'logout'
-        : rawCmd === 'shutdown'
-        ? 'shutdown'
-        : 'alarm';
-
-    if (rawCmd === 'lock') {
-      onRemoteLockDesktop();
-      if (soundEnabled) soundEngine.play(soundTheme, 'warningTick');
-      const msg = lang === 'en' ? 'Remote session lock executed on Host PC' : '호스트 PC 원격 화면 잠금 실행됨';
-      addLog(`[TCP 9988] ${msg}`);
-      return { ok: true, message: msg };
-    }
-
-    onRemotePowerMode(mappedMode);
-    if (mappedMode === 'alarm') {
-      if (soundEnabled) soundEngine.play(soundTheme, 'timerAlarm');
-      const msg =
-        lang === 'en' ? 'Remote emergency alarm sounded on Host PC' : '호스트 PC 원격 비상 알람 경보 울림';
-      addLog(`[TCP 9988] ${msg}`);
-      return { ok: true, message: msg };
-    }
-
-    onRemoteTimerIdle();
-    if (soundEnabled) soundEngine.play(soundTheme, 'actionSuccess');
-    const msg =
-      lang === 'en'
-        ? `Remote command [${mappedMode}] ACK received by Host PC`
-        : `호스트 PC 원격 명령 [${getPowerModeLabel(mappedMode)}] 수신 및 실행 ACK`;
-    addLog(`[TCP 9988] ${msg}`);
-    return { ok: true, message: msg };
-  };
+  const { handleReplayGuardTest, handleExecuteHostCommand } = createHostCommandHandlers({
+    lang,
+    soundEnabled,
+    soundTheme,
+    networkReceiveEnabled,
+    hostAuthToken,
+    masterRecoveryKey,
+    deviceHwid: licenseState.deviceHwid,
+    replayGuardRef,
+    setReplayStats,
+    setSecurityAuditEvents,
+    recordSecurityAuditEvent,
+    appendRemoteControlLog,
+    addLog,
+    triggerNotification,
+    getPowerModeLabel,
+    onRemoteLockDesktop,
+    onRemotePowerMode,
+    onRemoteTimerIdle,
+  });
 
   const hostControlBridge: HostControlBridge = {
     networkReceiveEnabled,
     hostAuthToken,
     masterRecoveryKey,
-    licenseInfo,
+    licenseInfo: licenseState.licenseInfo,
     onExecuteHostCommand: handleExecuteHostCommand,
   };
 
@@ -561,10 +271,10 @@ export function useCommercialSecurity({
     setSchedulerAuthToken,
     masterRecoveryKey,
     setMasterRecoveryKey,
-    deviceHwid,
-    licenseInfo,
-    isCommercialLicenseOpen,
-    setIsCommercialLicenseOpen,
+    deviceHwid: licenseState.deviceHwid,
+    licenseInfo: licenseState.licenseInfo,
+    isCommercialLicenseOpen: licenseState.isCommercialLicenseOpen,
+    setIsCommercialLicenseOpen: licenseState.setIsCommercialLicenseOpen,
     replayStats,
     securityAuditEvents,
     remoteControlLogs,
@@ -575,9 +285,9 @@ export function useCommercialSecurity({
     handleSchedulerAuthTokenChange: setSchedulerAuthToken,
     handleApplySiteSecret,
     recordSecurityAuditEvent,
-    handleActivateCommercialLicense,
-    handleIssueDemoLicenseKey,
-    handleResetToTrialLicense,
+    handleActivateCommercialLicense: licenseState.handleActivateCommercialLicense,
+    handleIssueDemoLicenseKey: licenseState.handleIssueDemoLicenseKey,
+    handleResetToTrialLicense: licenseState.handleResetToTrialLicense,
     handleReplayGuardTest,
     hostControlBridge,
   };

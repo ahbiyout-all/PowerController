@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, Plus, Trash2 } from 'lucide-react';
+import { Calendar, Check, Copy, LayoutList, Plus, Search, Trash2 } from 'lucide-react';
 import type { DesktopSharedScheduleRuleItem } from './DesktopSharedScheduleWindow';
-import { countOverlappingRuleTimes, generateUniqueRuleId } from '../utils/uxHelpers';
+import { WeeklyScheduleTimeline } from './scheduler/WeeklyScheduleTimeline';
+import {
+  countOverlappingRuleTimes,
+  filterActivityLogs,
+  filterScheduleRules,
+  generateUniqueRuleId,
+  type ScheduleRuleFilterMode,
+} from '../utils/uxHelpers';
 
 export interface DesktopSchedulerTabProps {
   isLight: boolean;
@@ -44,6 +51,9 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   const [newRuleName, setNewRuleName] = useState(() => (isEn ? 'Night Auto Shutdown' : '야간 자동 종료'));
   const [newRuleTime, setNewRuleTime] = useState('23:00');
   const [newRuleMode, setNewRuleMode] = useState<'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm'>('shutdown');
+  const [ruleQuery, setRuleQuery] = useState('');
+  const [ruleFilter, setRuleFilter] = useState<ScheduleRuleFilterMode>('all');
+  const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
 
   useEffect(() => {
     setNewRuleName(prev =>
@@ -56,6 +66,11 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   }, [isEn]);
 
   const timeOverlapCounts = useMemo(() => countOverlappingRuleTimes(rules), [rules]);
+  const filteredRules = useMemo(
+    () => filterScheduleRules(rules, ruleQuery, ruleFilter),
+    [rules, ruleQuery, ruleFilter]
+  );
+  const allRulesEnabled = rules.length > 0 && rules.every((r) => r.enabled);
 
   const addScheduleRule = () => {
     if (!newRuleName.trim()) return;
@@ -117,15 +132,105 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
     persistScheduleRules(nextRules);
   };
 
+  const toggleAllRulesEnabled = () => {
+    const nextState = !allRulesEnabled;
+    const nextRules = rules.map((r) => ({ ...r, enabled: nextState }));
+    setRules(nextRules);
+    persistScheduleRules(nextRules);
+    playSoundEffect('buttonClick');
+  };
+
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={`font-bold text-[13px] ${primaryText}`}>{L('예약된 전원 제어 규칙 목록', 'Scheduled Power Rules')}</span>
-        <span className={`text-[11px] font-mono tabular-nums font-bold ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
-          {L(`${rules.length}개 등록됨`, `${rules.length} Rules`)}
-        </span>
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label={L('스케줄 보기 방식', 'Schedule view mode')}
+            className={`flex items-center gap-0.5 border rounded p-0.5 ${cardBg}`}
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                viewMode === 'list' ? 'bg-blue-600 text-white' : secondaryText
+              }`}
+            >
+              <LayoutList className="w-3 h-3" />
+              <span>{L('목록', 'List')}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'timeline'}
+              onClick={() => setViewMode('timeline')}
+              className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold flex items-center gap-1 cursor-pointer ${
+                viewMode === 'timeline' ? 'bg-blue-600 text-white' : secondaryText
+              }`}
+            >
+              <Calendar className="w-3 h-3" />
+              <span>{L('타임라인', 'Timeline')}</span>
+            </button>
+          </div>
+          {rules.length > 1 && (
+            <button
+              type="button"
+              onClick={toggleAllRulesEnabled}
+              className={`text-[11px] font-bold hover:underline cursor-pointer ${isLight ? 'text-blue-700' : 'text-blue-400'}`}
+            >
+              {allRulesEnabled ? L('모두 끄기', 'Pause All') : L('모두 켜기', 'Enable All')}
+            </button>
+          )}
+          <span className={`text-[11px] font-mono tabular-nums font-bold ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>
+            {L(`${rules.length}개 등록됨`, `${rules.length} Rules`)}
+          </span>
+        </div>
       </div>
 
+      {rules.length > 2 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative flex-1 min-w-[140px]">
+            <Search className={`w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none ${secondaryText}`} />
+            <input
+              type="text"
+              value={ruleQuery}
+              onChange={(e) => setRuleQuery(e.target.value)}
+              placeholder={L('규칙명 또는 시각 검색...', 'Filter rules by title or time...')}
+              className={`w-full border rounded pl-6 pr-2 py-1 text-[11px] ${inputFieldBg}`}
+            />
+          </div>
+          <div className={`flex items-center gap-0.5 border rounded p-0.5 ${cardBg}`}>
+            {(['all', 'active', 'paused'] as ScheduleRuleFilterMode[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setRuleFilter(f)}
+                className={`px-2 py-0.5 rounded text-[10.5px] font-bold cursor-pointer ${
+                  ruleFilter === f ? 'bg-blue-600 text-white' : secondaryText
+                }`}
+              >
+                {f === 'all' ? L('전체', 'All') : f === 'active' ? L('활성', 'Active') : L('끄기', 'Paused')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {viewMode === 'timeline' ? (
+        <WeeklyScheduleTimeline
+          rules={rules}
+          lang={isEn ? 'en' : 'ko'}
+          theme={isLight ? 'beige' : 'dark'}
+          onSelectRule={(ruleId) => {
+            const target = rules.find((r) => r.id === ruleId);
+            if (target) {
+              setRuleQuery(target.name);
+              setRuleFilter('all');
+            }
+          }}
+        />
+      ) : (
       <div className={`border rounded-lg p-2.5 max-h-[280px] overflow-y-auto space-y-1.5 ${panelBg}`}>
         {rules.length === 0 ? (
           <div className={`py-8 text-center text-xs ${secondaryText}`}>
@@ -134,8 +239,22 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
               'No recurring schedules registered yet. Add a new rule below.'
             )}
           </div>
+        ) : filteredRules.length === 0 ? (
+          <div className={`py-6 text-center text-xs space-y-1.5 ${secondaryText}`}>
+            <div>{L('검색 또는 필터 조건과 일치하는 규칙이 없습니다.', 'No rules match the current filter.')}</div>
+            <button
+              type="button"
+              onClick={() => {
+                setRuleQuery('');
+                setRuleFilter('all');
+              }}
+              className="text-blue-500 hover:underline font-semibold cursor-pointer"
+            >
+              {L('필터 초기화', 'Reset filter')}
+            </button>
+          </div>
         ) : (
-          rules.map(rule => {
+          filteredRules.map(rule => {
             const overlapCount = rule.enabled ? timeOverlapCounts.get(rule.time.trim()) || 0 : 0;
             return (
               <div
@@ -179,6 +298,7 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
                     onClick={() => duplicateScheduleRule(rule)}
                     className={`hover:text-blue-500 p-1.5 rounded cursor-pointer ${secondaryText}`}
                     title={L('동일 시각으로 규칙 복제 (중복 예약)', 'Duplicate rule at same time')}
+                    aria-label={L(`${rule.name} 규칙 복제`, `Duplicate rule ${rule.name}`)}
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -187,6 +307,7 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
                     onClick={() => deleteScheduleRule(rule.id)}
                     className={`hover:text-red-500 p-1.5 rounded cursor-pointer ${secondaryText}`}
                     title={L('삭제', 'Delete')}
+                    aria-label={L(`${rule.name} 규칙 삭제`, `Delete rule ${rule.name}`)}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -196,6 +317,7 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
           })
         )}
       </div>
+      )}
 
       {/* Quick Add Rule Form */}
       <div className={`border p-3 rounded-lg space-y-2 ${panelBg}`}>
@@ -274,35 +396,83 @@ export const DesktopHistoryTab: React.FC<DesktopHistoryTabProps> = ({
   primaryText,
   subtleDivider,
 }) => {
+  const [logQuery, setLogQuery] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const visibleLogs = useMemo(() => filterActivityLogs(logs, logQuery), [logs, logQuery]);
+
+  const handleCopyLogs = async () => {
+    if (visibleLogs.length === 0) return;
+    try {
+      await navigator.clipboard?.writeText(visibleLogs.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+      showInAppToast(L(`${visibleLogs.length}건의 로그를 클립보드에 복사했습니다.`, `Copied ${visibleLogs.length} log entries.`));
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={`font-bold text-[13px] ${primaryText}`}>
           {L('타이머 및 전원 제어 동작 기록', 'Timer & Power Activity Logs')}
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            setLogs([
-              `[${new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR')}] ${L('기록이 초기화되었습니다.', 'Logs cleared.')}`,
-            ]);
-            showInAppToast(L('기록이 초기화되었습니다.', 'Logs have been cleared.'));
-          }}
-          className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer border ${
-            isLight ? 'bg-red-50 border-red-300 hover:bg-red-100 text-red-700' : 'bg-red-600/20 border-red-500/40 hover:bg-red-600/30 text-red-300'
-          }`}
-        >
-          {L('기록 지우기', 'Clear Logs')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={visibleLogs.length === 0}
+            onClick={handleCopyLogs}
+            className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer border inline-flex items-center gap-1 disabled:opacity-45 ${
+              isLight ? 'bg-white border-slate-300 hover:bg-slate-100 text-slate-800' : 'bg-white/5 border-white/15 hover:bg-white/10 text-slate-200'
+            }`}
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+            <span>{copied ? L('복사됨', 'Copied') : L('복사', 'Copy')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLogs([
+                `[${new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR')}] ${L('기록이 초기화되었습니다.', 'Logs cleared.')}`,
+              ]);
+              showInAppToast(L('기록이 초기화되었습니다.', 'Logs have been cleared.'));
+            }}
+            className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer border ${
+              isLight ? 'bg-red-50 border-red-300 hover:bg-red-100 text-red-700' : 'bg-red-600/20 border-red-500/40 hover:bg-red-600/30 text-red-300'
+            }`}
+          >
+            {L('기록 지우기', 'Clear Logs')}
+          </button>
+        </div>
       </div>
+
+      <div className="relative">
+        <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+        <input
+          type="text"
+          value={logQuery}
+          onChange={(e) => setLogQuery(e.target.value)}
+          placeholder={L('로그 키워드 검색 (예: 타이머, 종료, 스케줄, 업데이트)...', 'Search activity logs...')}
+          className={`w-full border rounded pl-8 pr-2.5 py-1.5 text-[11px] font-mono ${panelBg} ${primaryText}`}
+        />
+      </div>
+
       <div
-        className={`border rounded-lg p-3 text-[11px] font-mono tabular-nums h-[300px] overflow-y-auto space-y-1.5 ${panelBg} ${primaryText}`}
+        className={`border rounded-lg p-3 text-[11px] font-mono tabular-nums h-[270px] overflow-y-auto space-y-1.5 ${panelBg} ${primaryText}`}
       >
-        {logs.map((log, i) => (
-          <div key={i} className={`leading-relaxed border-b pb-1 ${subtleDivider}`}>
-            {log}
+        {visibleLogs.length === 0 ? (
+          <div className="py-10 text-center opacity-70">
+            {L('일치하는 동작 기록이 없습니다.', 'No matching log entries.')}
           </div>
-        ))}
+        ) : (
+          visibleLogs.map((log, i) => (
+            <div key={i} className={`leading-relaxed border-b pb-1 ${subtleDivider}`}>
+              {log}
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

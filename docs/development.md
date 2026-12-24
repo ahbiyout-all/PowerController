@@ -28,9 +28,9 @@ PowerController v3.0.1은 초경량 네이티브 C++20 윈도우 호스트와 �
 │   ├── tests/                    # cpp_v3_test.cpp (암호 벡터, 리플레이 방어, 라이선스, 루프백 TCP/UDP/WOL/RPC 검증)
 │   └── CMakeLists.txt            # C++20 CMake 빌드 정의 (WebView2 SDK 자동 탐지)
 ├── src/                          # React + TypeScript 프론트엔드 소스코드
-│   ├── components/               # UI 컴포넌트 (LabNetworkFleetPanel, CommercialLicenseModal, DesktopAppView 등)
-│   ├── hooks/                    # useSystemTelemetry, useCommercialSecurity, useWebSafetyMonitors, useDesktopController, useLabNetworkFleet
-│   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, uxHelpers.ts, scriptGenerators.ts
+│   ├── components/               # UI 컴포넌트 (timer/, desktop/, compact/, update/, settings/, scheduler/, LabNetworkFleetPanel, TopRightAlarmClock, DesktopAppView 등)
+│   ├── hooks/                    # useSystemTelemetry, useCommercialSecurity, useWebSafetyMonitors, useDesktopController, useCompactWidgetPrefs, useBackupRestoreSync, useLabNetworkFleet 등
+│   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, uxHelpers.ts, quickPresets.ts, scripts/*, backup/*, scriptGenerators.ts, backupHelpers.ts
 │   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.0.1', DraftSettingsState 등)
 │   ├── App.tsx                   # 메인 애플리케이션 상태 관리 및 WebView2 RPC 연동
 │   └── index.css                 # Tailwind CSS 글로벌 스타일시트
@@ -47,7 +47,7 @@ PowerController v3.0.1은 초경량 네이티브 C++20 윈도우 호스트와 �
 
 ---
 
-## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.0.0)
+## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.0.1)
 
 ```
 ┌──────────────────────────────────────────┐   WebView2 RPC    ┌──────────────────────────────────────────┐
@@ -112,7 +112,7 @@ export interface DraftSettingsState {
 *   프로덕션 번들에서 디버깅 소스맵을 배제(`sourcemap: false`)하여 로딩 속도와 보안성 동시 향상.
 
 ### G. 단일 원천(Single Source of Truth) 버전 자동 동기화 (`scripts/sync_version.py`)
-*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `src/types.ts`, `cpp/` 헤더 및 앱, `main.py`, `installer.py`, `network_scheduler.py`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `version_*.txt`의 버전을 일괄 정합 동기화.
+*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `src/types.ts`, `cpp/` 헤더(`win32_webview2_host.hpp`, `self_updater.hpp`/`.cpp`) 및 앱, `main.py`, `installer.py`, `network_scheduler.py`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `build.bat`, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`, `version_*.txt`의 버전을 일괄 정합 동기화.
 
 ### H. GitHub Releases 실시간 업데이트 배너 (`GitHubUpdateBanner.tsx`)
 *   GitHub REST API(`https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest`)를 비동기 호출하여 신규 릴리즈 발견 시 상단 알림 바 및 다운로드 모달 렌더링.
@@ -137,8 +137,8 @@ npm run build
 python scripts/build_packages.py --cpp-only
 python scripts/build_packages.py
 
-# 4. 단위 테스트 및 API 통합 테스트 (`36/36` 단위, `5/5` API)
-npm test && npm run test:api
+# 4. 단위 테스트 · API 통합 테스트 · C++20 코어 테스트 (`92/92` 단위, `5/5` API)
+npm test && npm run test:api && npm run test:cpp
 
 # 5. GitHub Releases 원클릭 자동 업로드 및 태깅 푸시
 .\push_to_github.ps1    # Windows PowerShell

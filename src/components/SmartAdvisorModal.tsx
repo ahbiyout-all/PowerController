@@ -197,6 +197,15 @@ export default function SmartAdvisorModal({
 
   const t = modalThemeStyles[theme] || modalThemeStyles.beige;
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const filteredRecs = recommendations.filter(
@@ -214,7 +223,10 @@ export default function SmartAdvisorModal({
 
   return (
     <div className={`fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 ${t.overlay}`}>
-      <div 
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={lang === 'en' ? 'Smart Power Advisor' : '스마트 전원 추천 어드바이저'}
         className={`w-full max-w-lg rounded-2xl border flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200 ${t.box}`}
       >
         {/* Header */}
@@ -240,6 +252,8 @@ export default function SmartAdvisorModal({
             </div>
           </div>
           <button
+            type="button"
+            aria-label={lang === 'en' ? 'Close' : '닫기'}
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-gray-400 hover:text-gray-200 cursor-pointer"
           >

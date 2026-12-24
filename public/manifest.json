@@ -1,6 +1,6 @@
 {
   "id": "./",
-  "name": "PowerController v3.0",
+  "name": "PowerController v3.1",
   "short_name": "PowerControl",
   "description": "스마트 원격 전원 제어, 스케줄러 및 시스템 관리 대시보드",
   "start_url": "./",

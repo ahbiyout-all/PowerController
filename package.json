@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -12,7 +12,7 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test tests/unit.test.ts",
+    "test": "node --import tsx --test tests/unit.test.ts tests/scriptGenerators.test.ts tests/backupHelpers.test.ts",
     "test:api": "node --import tsx --test tests/api.test.ts",
     "test:cpp": "g++ -std=c++20 -O2 -DNDEBUG -Wall -Wextra -Werror -pthread -Icpp/include cpp/tests/cpp_v3_test.cpp cpp/src/crypto_v3.cpp cpp/src/license_engine.cpp cpp/src/net_v3_transport.cpp cpp/src/self_updater.cpp cpp/src/native_hardware_suite.cpp cpp/src/system_telemetry.cpp cpp/src/tray_formatter.cpp cpp/src/webview2_rpc_router.cpp cpp/src/win32_webview2_host.cpp -o /tmp/pc_v3_test && /tmp/pc_v3_test && rm -f /tmp/pc_v3_test"
   },

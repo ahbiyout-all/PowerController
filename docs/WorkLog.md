@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.0.1 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX 개선 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.1.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX 개선 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,77 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-23] - v3.1.0 마이너 릴리즈: 커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연시간 배지 · 14차 자아성찰 감사 (`TS-35`~`TS-37`)
+
+1. **커스텀 빠른 프리셋 & 라벨 (`TS-35`)**:
+   - `src/utils/quickPresets.ts` 확장(`CustomQuickPreset`, `sanitizeCustomQuickPresets`, `getMergedQuickPresetGroups`) 및 `CustomQuickPresetModal.tsx` 신설, 웹(`WebTimerSubToolsPanel`)·데스크톱(`DesktopTimeInputsPanel`)·컴팩트 위젯(`CompactControlSections`) 교차 동기화 연동.
+2. **주간 스케줄 타임라인 & 충돌 뷰 (`TS-36`)**:
+   - `src/utils/scheduleTimeline.ts` 및 `WeeklyScheduleTimeline.tsx` 신설(월~일 24시간 시각 격자, 현재 시각 선, `stacked`/`destructive_overlap`/`proximity` 충돌 탐지), 웹(`AdvancedScheduler`) 및 데스크톱(`DesktopSchedulerHistoryTabs`) `목록 / 타임라인` 토글 연동.
+3. **관제 호스트 그룹·태그·지연시간 배지 (`TS-37`)**:
+   - `LabDevice`/`ServerFleetHost`에 `tags?: string[]` 추가, `server/fleetRosterRoutes.ts` `POST /api/fleet/host/meta` 일괄 분류 API 신설, 비콘·세션·디스패치·스캔·폴링·CSV(`;`) 전 경로 태그 보존.
+   - `FleetGroupSummaryStrip.tsx` 신설(그룹 요약·태그 필터·선택 PC 일괄 분류), `FleetHostMatrix.tsx` 색상별 지연 배지·태그 칩·`.pc-card-lift`/`.pc-status-ping`/`.pc-shimmer-bar` 마이크로 인터랙션 추가.
+4. **14차 전수 자아성찰(Deep Audit) 버그 수정 & `v3.1.0` SSOT 동기화**:
+   - `CustomQuickPresetModal.tsx` 최소 시간 검증(`totalSeconds < 60`), `WeeklyScheduleTimeline.tsx` `nowTime` 메모 안정화 및 동일 분 마커 수평 분산(`staggerPct`), `useFleetRosterActions.ts` 메타 업데이트 실패 롤백/재동기화, `useLabNetworkFleet.ts` 사라진 그룹/태그 필터 자동 초기화 수정.
+   - `package.json` `3.1.0` + `scripts/sync_version.py` 전 스택 동기화, `APP_RELEASE_DATE = '2026-12-23'`, `npm test` **95/95**(`unit 77 + scriptGenerators 11 + backupHelpers 7`), API **5/5**, C++20 **10/10** 통과.
+
+---
+
+### 📅 [2026-12-22] - v3.0.1 모듈 단위 테스트 · ARIA 접근성 감사 · 원형 진행 링 · 카테고리 프리셋 · 13차 전수 자아성찰(Deep Audit) & SSOT 완결 (`TS-30`~`TS-34`, `SG-01`~`SG-11`, `BK-01`~`BK-07`)
+
+1. **스크립트 생성기 & 백업 헬퍼 모듈화 테스트 구축 (`TS-30`, `SG-01`~`SG-11`, `BK-01`~`BK-07`)**:
+   - `src/utils/scripts/*`(`pythonScriptTemplate.ts`, `innoSetupTemplate.ts`) 및 `src/utils/backup/*`(`backupSchema.ts`, `backupMerge.ts`) 분리에 맞춰 독립 테스트 스위트 `tests/scriptGenerators.test.ts`(`11/11`)와 `tests/backupHelpers.test.ts`(`7/7`)를 신설하고 `TS-30` 배럴 export 호환성 검증 추가.
+2. **모달·위젯 전수 ARIA 접근성 감사 (`TS-31`, `TS-34`)**:
+   - 전체 모달(`WebSettingsModal`, `DesktopSettingsModal`, `CommercialLicenseModal`, `LicenseTermsModal`, `SmartAdvisorModal`, `StartupTodayTasksModal`, `UpdateModal`), `DesktopMainUtilityWindow` 탭 리스트(`role="tablist"`/`tab`, `aria-selected`, 토스트 `aria-live="polite"`), `WebTimerModeSelector`/`DesktopControlTab` 모드 토글(`aria-pressed`), `CompactWidget`/`TopRightAlarmClock`에 ARIA 속성 및 `Escape` 닫기 보강.
+3. **원형 SVG 카운트다운 진행 링 & 카테고리별 빠른 프리셋 (`TS-32`, `TS-33`)**:
+   - `CountdownProgressRing.tsx`를 신설해 `WebTimerControlTab`, `DesktopControlTab`, `CompactWidget`의 카운트다운 주위에 `stroke-dashoffset` 기반 원형 SVG 진행 링 애니메이션을 적용.
+   - `src/utils/quickPresets.ts` 및 `QuickPresetCategoryFilter.tsx`를 신설해 타이머 제어 탭과 컴팩트 위젯 프리셋 드롭다운에 `전체`/`빠른 휴식`/`업무 마무리`/`시스템 관리` 카테고리 필터링 구현.
+4. **13차 전수 자아성찰(Deep Audit) 버그 수정 & `v3.0.1` 버전 SSOT 확장 (`TS-34`)**:
+   - `useCompactWidgetPrefs.ts`에 `COMPACT_PREF_BOUNDS`, `parseClampedCompactInt`, `sanitizeCompactFont`, `sanitizeCompactDesign`을 도입해 `localStorage` 손상/범위 초과 값 저장을 차단하고, `CompactConfigDrawer.tsx` 슬라이더에 `Number.isFinite` 가드 추가.
+   - `useDesktopTimerState.ts`에서 대기 상태(`!isTimerRunning && !justStopped`)의 시간 입력(`inputH`/`inputM`/`inputS`) 또는 `timer` 모드 전환 시 `remainingSeconds`·`totalSeconds` 즉시 동기화(정지 스냅샷 보존).
+   - `server.ts` `CUSTOM_PORT` 환경 변수 정수 범위(`1..65535`) 검증 추가 및 `src/types.ts` `APP_RELEASE_DATE = '2026-12-22'` 반영.
+   - `scripts/sync_version.py`를 확장해 `cpp/include/pc_v3/self_updater.hpp`, `cpp/src/self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `.github/workflows/release.yml`까지 `package.json`(`3.0.1`) 기준 자동 동기화 편입.
+   - 최종 검증 완료: `npm test` **92/92**(`unit.test.ts` **74/74**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **7/7**), `npm run test:api` **5/5**, `npm run test:cpp` **10/10** (`-Wall -Wextra -Werror`).
+
+---
+
+### 📅 [2026-12-20] - v3.0.1 우측 상단 알람 시계 · 중복 예약 · 사용자 확인 셀프 업데이트 · 5대 영역 2차 UX 고도화 (`TS-18`~`TS-21`)
+
+1. **우측 상단 알람용 시계 신설 · 상단고정 옵션 정리 · Windows 트레이 한글 UTF-8 보정 (`TS-18`)**:
+   - `TopRightAlarmClock.tsx` 및 `alarmClockHelpers.ts`를 신설해 데스크톱/웹 우측 상단에 알람용 시계 위젯을 기본 제공하고 위치·크기·투명도·12/24시간제 설정을 연동.
+   - 데스크톱 환경설정 모달에서 상단고정(`Always on Top`) 옵션을 제외하고, MSVC `/utf-8` 플래그·`tray_formatter.cpp` 유니코드 정규화 및 헤드리스 Windows CI DDC/Audio 가드(`cpp_v3_test.cpp`)를 적용.
+2. **예약 시간 중복 적용 및 사용자 확인 후 셀프 업데이트 (`TS-19`, `TS-20`)**:
+   - `generateUniqueRuleId`, `countOverlappingRuleTimes`, `sortTriggeredRulesNonDestructiveFirst` 및 `power_controller_main.cpp` 인덱스 기반 동시 실행으로 동일 `HH:MM` 중복 예약 시 비파괴 알람이 먼저 안전하게 실행되도록 개선.
+   - `updateHelpers.ts` 및 `GitHubUpdateBanner.tsx`로 시작 시 자동 확인 토글, 버전 건너뛰기/초기화, 명시적 사용자 승인 후 셀프 업데이트 진행 파이프라인 확립.
+3. **5대 영역 2차 UX·워크플로 명료화 (`TS-21`)**:
+   - `uxHelpers.ts` 확장(`formatEstimatedCompletionTime`, `resolveScheduleQuickTarget`, `filterScheduleRules`, `filterActivityLogs`, `resolveCompactPrimaryAction`).
+   - `DesktopControlTab.tsx` / `WebTimerControlTab.tsx`: 완료 예정 시각(`ETA`) 표시, 정시 예약 빠른 타깃(`+30m`, `+1h`, `18:00`, `23:00`) 및 `Enter` 키 즉시 시작 추가.
+   - `CompactWidget.tsx`: `minimal_bar` 일시정지 상태에서 `handleResumeTimer`로 정상 재개되도록 수정, 진행 바·ETA 및 실행 중 연장 프리셋 연동.
+   - `AdvancedScheduler.tsx` / `DesktopSchedulerHistoryTabs.tsx`: 규칙 검색·상태 필터(`전체/활성/꺼짐`)·`모두 켜기/끄기` 일괄 토글 및 동작 기록 키워드 검색·클립보드 복사 추가.
+   - `FleetHostMatrix.tsx` / `WebSettingsModal.tsx` / `CommercialLicenseModal.tsx` / `WebLogsTab.tsx` / `TopRightAlarmClock.tsx`: 호스트 테이블 `전체 선택/해제` 체크박스 실연동, 웹 설정 모달 GitHub 자동 업데이트 제어 동기화, 보안 감사 로그·웹 로그(`filterActivityLogs`) 검색 및 `Copy` 버튼, 알람 시계 ARIA 접근성 속성 보강, 원클릭 JSON 백업·복원(`backupHelpers.ts`, `BackupRestoreCard.tsx`), `vite.config.ts` 벤더 청크 분할·`React.lazy` 적용(메인 번들 `~647KB`) 및 `TS-18`~`TS-22` 단위 테스트(`53/53`)·`README.md` 버전 동기화 완결.
+4. **무새로고침 실시간 JSON 백업 복원 미리보기 & 모듈 분리 리팩토링 (`TS-23`)**:
+   - `backupHelpers.ts` / `BackupRestoreCard.tsx`: `summarizeBackupSnapshot`·`BACKUP_RESTORED_EVENT` 추가, 가져온 백업을 인라인 미리보기 카드로 표시한 뒤 `즉시 적용(Apply Live)` 승인 시에만 반영하도록 개선.
+   - `useBackupRestoreSync.ts`: `App.tsx`, `useDesktopController.ts`, `AdvancedScheduler.tsx`, `FavoritesManager.tsx`가 새로고침 없이 테마·언어·사운드·전원·알람 시계·웹/데스크톱 규칙·즐겨찾기를 즉시 동기화.
+   - `useCompactWidgetPrefs.ts` & `src/components/compact/*`: `App.tsx`의 위젯/타이포그래피 설정 상태와 `CompactWidget.tsx`의 드로어·다이얼러·제어 버튼·공용 메타데이터를 분리하고 `TS-23` 단위 테스트(`56/56`) 및 문서 동기화 완결.
+5. **백업 안전성(병합/교체/되돌리기 Undo) · 전체 설정 동기화 & 데스크톱/서버 라우트 모듈 분리 (`TS-24`)**:
+   - `backupHelpers.ts` / `BackupRestoreCard.tsx`: Schema v1 하위 호환을 유지하며 위젯 디자인/크기/투명도/글꼴/유예시간/강제종료 설정을 백업 대상에 추가하고, 미리보기에서 `병합(Merge)`/`전체 교체(Replace)` 선택(예상 건수·추가분 표시)과 직전 상태 원클릭 `되돌리기(Undo)` 구현.
+   - `App.tsx` / `useDesktopController.ts`: 확장된 위젯·타이머·강제종료 설정을 새로고침 없이 즉시 반영하도록 동기화.
+   - `useDesktopHostPrefs.ts`, `server/fleetDiscoveryRoutes.ts`, `server/fleetSecurityRoutes.ts`: 데스크톱 호스트/인증 제어 및 서버 탐색/페어링·큐/보안/라이선스 라우트를 분리하고 `TS-24` 단위 테스트(`59/59`) 및 문서 동기화 완결.
+6. **`App.tsx` 상태 훅 및 레이아웃/모달 서브 컴포넌트 분리 (`TS-25`)**:
+   - `useWebLogsAndNotifications.ts`, `useWebAppPreferences.ts`, `useWebSettingsDraft.ts`, `useWebTimerController.ts`, `WebNotificationToast.tsx`, `DesktopShellLayout.tsx`, `WebExplorerWindow.tsx`, `WebExplorerModals.tsx` 분리로 `App.tsx` 슬림화(`<650`라인) 및 `TS-25` 배선 검증 테스트(`60/60`) 완결.
+7. **대형 훅·모달·스케줄러·업데이트 배너 모듈 분리 & 복제/일괄 제어 정리 (`TS-26`)**:
+   - `useDesktopSoundPrefs.ts`, `useDesktopIdleLock.ts`, `useDesktopHostSync.ts`, `useFleetRealtimeSync.ts`, `useFleetRosterActions.ts`, `useFleetRemoteActions.ts`: 데스크톱·플리트 컨트롤러 훅을 단일 책임 서브 훅으로 분리.
+   - `schedulerRuleHelpers.ts`, `SchedulerRuleForm.tsx`, `SchedulerRuleCard.tsx`, `useGitHubReleaseCheck.ts`, `UpdateModal.tsx`, `WebSettingsGeneralSections.tsx`, `WebSettingsSystemSections.tsx`, `DesktopSettingsSoundSection.tsx`, `DesktopSettingsInfoSections.tsx`: 스케줄러·업데이트 배너·설정 모달을 섹션/유틸 모듈로 분리하고, 규칙 복제(`Duplicate`) 및 상태별 `모두 켜기/모두 끄기` 일괄 제어 UX를 순수 헬퍼 기반으로 보강(`TS-26` 단위 테스트, `62/62`).
+8. **`App.tsx` 잔여 웹 레이아웃 컨테이너 분리 (`TS-27`)**:
+   - `WebWorkspaceFrame.tsx`, `WebSimulatorOverlay.tsx`, `WebCompactWidgetStage.tsx` 분리로 `App.tsx`를 `610`라인으로 경량화하고 `TS-27-01` 회귀 검증 추가(`63/63`).
+9. **타이머/데스크톱/위젯/업데이트 UI 및 서버 `fleetRoutes` 잔여 모듈 분리 (`TS-28`)**:
+   - `src/components/timer/*`(6종: `WebTimerModeSelector`, `WebTimerTelemetryPanel`, `WebTimerSubToolsPanel`, `WebTimerAuthorFooter`, `DesktopPowerModeSelector`, `DesktopTimeInputsPanel`), `src/components/desktop/*`(4종: `DesktopMainUtilityWindow`, `DesktopSettingsSoundCard`, `DesktopSettingsConnectionCard`, `DesktopSettingsDeveloperCard`), `src/components/compact/CompactWidgetDesigns.tsx`, `src/components/update/UpdateModalSections.tsx` 분리 및 `UpdateModal` `Escape` 닫기·아이콘 버튼 `aria-label` 접근성 보강.
+   - `server/fleetRulesRoutes.ts`, `server/fleetRosterRoutes.ts`, `server/fleetDispatchRoutes.ts` 분리로 `server/fleetRoutes.ts`를 5개 라우트 등록 모듈 조합 래퍼로 슬림화(`isAllowedLanIpv4` SSRF 가드 및 기존 export 유지, `TS-28` 단위 테스트, `65/65`).
+10. **잔여 유틸·서버 리스너·상용 보안·데스크톱 모듈 분리 및 백업/접근성 마감 (`TS-29`)**:
+   - `src/utils/scripts/*`(`pythonScriptTemplate`, `innoSetupTemplate`), `src/utils/backup/*`(`backupSchema`, `backupMerge`) 분리 및 기존 `scriptGenerators.ts`/`backupHelpers.ts` re-export 유지; 백업 파일명 시각(`YYYYMMDD-HHMMSS`) 포함 다운로드 및 `BackupRestoreCard.tsx` 병합 충돌·업데이트 요약 배너(`↻N`) 보강.
+   - `server/lanPairingListener.ts`, `server/lanSessionListener.ts`, `server/lanBeaconListener.ts` 분리(`isAllowedLanIpv4` SSRF 가드 유지), `useCommercialLicenseState.ts`/`useHostCommandExecutor.ts`, `useDesktopTimerState.ts`/`useDesktopRulesAndEco.ts`, `DesktopSecondaryWindows.tsx`/`DesktopOverlays.tsx` 분리 및 `CommercialLicenseModal`/`LicenseTermsModal`/`SmartAdvisorModal`/`StartupTodayTasksModal` `Escape` 닫기·ARIA 속성 보강(`TS-29` 단위 테스트, `68/68`).
+
+---
 
 ### 📅 [2026-12-19] - v3.0.1 UX 개선 · 안전 가드 강화 · 모듈 리팩토링 · TS-17 단위 테스트 및 문서/버전 SSOT 동기화
 

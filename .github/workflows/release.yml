@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version tag (e.g. v3.0.0)'
+        description: 'Release version tag (e.g. v3.1.0)'
         required: false
-        default: 'v3.0.1'
+        default: 'v3.1.0'
 
 permissions:
   contents: write
@@ -102,7 +102,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.release_version }}" ]]; then
             TAG="${{ github.event.inputs.release_version }}"
           else
-            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v3.0.0' }")
+            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v3.1.0' }")
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Target Version Tag: $TAG"

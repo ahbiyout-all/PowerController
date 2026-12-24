@@ -46,7 +46,8 @@ const app = express();
 app.use(express.json({ limit: '256kb' }));
 
 // AI Studio cloud proxy requires port 3000; local runs can override via CUSTOM_PORT.
-const PORT = process.env.CUSTOM_PORT ? parseInt(process.env.CUSTOM_PORT, 10) : 3000;
+const parsedCustomPort = process.env.CUSTOM_PORT ? Number.parseInt(process.env.CUSTOM_PORT, 10) : 3000;
+const PORT = Number.isInteger(parsedCustomPort) && parsedCustomPort >= 1 && parsedCustomPort <= 65535 ? parsedCustomPort : 3000;
 const DEFAULT_TCP_PORT = DEFAULT_NETWORK_TCP_PORT;
 const DEFAULT_SESSION_PORT = 9989;
 const DEFAULT_PAIRING_PORT = 9990;

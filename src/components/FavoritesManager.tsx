@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Star, Plus, Trash2, Edit2, ShieldAlert, Clock, Power, Play, RotateCw, Moon, Laptop, LogOut } from 'lucide-react';
 import { FavoritePreset, PowerMode, ThemeType } from '../types';
+import { useBackupRestoreSync } from '../hooks/useBackupRestoreSync';
 
 interface FavoritesProps {
   onFavSelect: (mode: PowerMode, durationSeconds: number) => void;
@@ -80,6 +81,10 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
       setFavorites([]);
     }
   }, []);
+
+  useBackupRestoreSync((snapshot) => {
+    setFavorites(snapshot.favorites as unknown as FavoritePreset[]);
+  });
 
   // Save to local storage helper
   const saveFavorites = (updatedList: FavoritePreset[]) => {
@@ -407,18 +412,22 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   
                   <button
                     id={`btn-edit-fav-${fav.id}`}
+                    type="button"
                     onClick={(e) => handleStartEdit(fav, e)}
                     className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-amber-500 transition-colors"
                     title={lang === 'en' ? 'Edit Favorite' : '즐겨찾기 수정'}
+                    aria-label={lang === 'en' ? `Edit ${fav.label}` : `${fav.label} 수정`}
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
 
                   <button
                     id={`btn-delete-fav-${fav.id}`}
+                    type="button"
                     onClick={(e) => handleDelete(fav.id, e)}
                     className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-rose-500 transition-colors"
                     title={lang === 'en' ? 'Delete Favorite' : '즐겨찾기 삭제'}
+                    aria-label={lang === 'en' ? `Delete ${fav.label}` : `${fav.label} 삭제`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

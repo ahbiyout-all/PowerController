@@ -5,29 +5,73 @@
 
 ---
 
-## [v3.0.1] - 2026-12-19 (UX Polish · 안전 가드 강화 · 모듈 리팩토링 · TS-17 단위 테스트 추가)
+## [v3.1.0] - 2026-12-23 (커스텀 빠른 프리셋 · 주간 스케줄 타임라인/충돌 뷰 · 관제 그룹/태그/지연시간 배지 · 마이크로 인터랙션 · 14차 자아성찰 감사 & 95/95 테스트)
+
+### ✨ 1. 3대 핵심 신규 기능 (Backup Schema v1 & Commercial Protocol v3.0 100% 호환)
+- **사용자 정의 커스텀 빠른 프리셋 & 라벨 (`src/utils/quickPresets.ts`, `CustomQuickPresetModal.tsx`, `WebTimerSubToolsPanel.tsx`, `DesktopTimeInputsPanel.tsx`, `CompactControlSections.tsx`)**:
+  - `휴식(Quick Breaks)`/`퇴근·교대(Shift Endings)`/`점검(Maintenance)` 카테고리와 동작 방식(`즉시 지정`/`+시간 추가`), 라벨 이름을 갖는 커스텀 프리셋을 최대 24개까지 저장·삭제(`power_ctrl_custom_presets_v1`)하고 웹·데스크톱·컴팩트 위젯 드롭다운과 퀵 칩 바에 실시간 교차 동기화.
+- **주간 스케줄 타임라인 & 충돌 감지 뷰 (`src/utils/scheduleTimeline.ts`, `WeeklyScheduleTimeline.tsx`, `AdvancedScheduler.tsx`, `DesktopSchedulerHistoryTabs.tsx`)**:
+  - 웹·데스크톱 스케줄러에 `목록(List) / 타임라인(Timeline)` 토글을 추가하고 월~일 7일 × 24시간 시각 격자, 현재 시각 기준선, 모드별 색상 마커, 동일 분 `동시 실행(Stacked)`·`전원 충돌(Power Conflict)`·15분 이내 `근접 주의(Near <15m)` 충돌 클러스터 및 실행 순서 안내 제공.
+- **관제 호스트 그룹 요약 · 태그 필터 · 실시간 지연시간 배지 (`server/fleetRosterRoutes.ts`, `src/utils/fleetRosterUtils.ts`, `FleetGroupSummaryStrip.tsx`, `FleetHostMatrix.tsx`, `FleetAddHostDrawer.tsx`)**:
+  - 호스트별 최대 8개 태그(`tags`)를 백엔드·CSV(`;` 구분)·실시간 텔레메트리(비콘/세션/디스패치/스캔/폴링) 전반에 보존하고 `POST /api/fleet/host/meta` 일괄 그룹/태그 지정 API 신설.
+  - 상단 클릭형 그룹 요약 스트립(온라인 수·평균 응답 지연)·태그 필터 칩·선택 PC 일괄 분류 바와 좌석 그리드/상세 목록의 색상별 지연시간 배지(`<=25ms` 녹색 / `<=100ms` 황색 / `>100ms` 적색) 추가.
+
+### 🎨 2. 마이크로 인터랙션 & 14차 전수 자아성찰(Deep Audit) 버그 수정
+- **모션 접근성 준수 마이크로 인터랙션 (`src/index.css`)**: `@media (prefers-reduced-motion: reduce)`를 준수하는 `.pc-surface-enter`, `.pc-card-lift`, `.pc-status-ping`, `.pc-shimmer-bar` 애니메이션 추가.
+- **14차 자아성찰 오류 수정 (`TS-35`~`TS-37`)**:
+  - `CustomQuickPresetModal.tsx`: 최소 시간 검증 조건을 오류 안내(최소 1분)와 일치시켜 `totalSeconds < 60`으로 수정.
+  - `WeeklyScheduleTimeline.tsx`: 기본 `nowTime`을 `useMemo`로 안정화하고 동일 분에 겹친 이벤트 마커를 수평 분산(`staggerPct`)하여 모든 중복 규칙 클릭 보장.
+  - `useFleetRosterActions.ts`: `POST /api/fleet/host/meta` 실패 시 오류 무시 대신 예외 처리 및 로스터 재동기화로 클라이언트·서버 상태 불일치 방지.
+  - `useLabNetworkFleet.ts`: 그룹/태그 삭제로 사라진 `groupFilter`·`tagFilter` 자동 `'ALL'` 초기화 가드 추가.
+- **버전 관리 & 검증**: `package.json` `3.1.0` SSOT 기준 전 스택 동기화 완료, `npm test` **95/95**(`unit.test.ts` **77/77**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **7/7**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과.
+
+---
+
+## [v3.0.1] - 2026-12-22 (UX Polish · 원형 진행 링 · 카테고리 프리셋 · 전수 접근성/자아성찰 감사 · SSOT & 92/92 테스트)
 
 ### ✨ 1. 5대 핵심 화면 UX 개선 및 위험 동작 안전 가드 강화
 - **웹·데스크톱 메인 타이머 (`WebTimerControlTab.tsx`, `DesktopControlTab.tsx`, `App.tsx`)**:
-  - EULA 버튼 클릭 시 타이머가 초기화되던 오작동 수정(`onResetTimer()` 호출 제거).
-  - `+` 누적 시간 프리셋(`add:`)이 실제로 남은 시간을 연장(`computeExtendedRemainingSeconds`)하도록 `onAddPresetTime` 배선 및 데스크톱 실행 중 `+5m`/`+10m` 빠른 연장 버튼 추가.
-  - 타이머 입력 최대 시간을 `23`시간 → `99`시간으로 확장(정시 예약 모드는 `23`시간 유지), 정시 예약 대기 중 오늘/내일 및 남은 상대 시간 힌트(`getScheduleTargetHint`) 표시, 테마 대응 `<option>` 가독성 및 명확한 한글/영문 라벨(`Shutdown`, `Restart`, `Screen`, `Sign Out`) 정비.
+  - EULA 버튼 클릭 시 타이머가 초기화되던 오작동 수정(`onResetTimer()` 호출 제거), `add:` 누적 시간 프리셋 연장(`onAddPresetTime`) 및 실행 중 `+5m`/`+10m` 빠른 연장 버튼 추가.
+  - 타이머 입력 상한 `99`시간 확장, 정시 예약 오늘/내일 및 상대 시간 힌트(`getScheduleTargetHint`), 완료 예정 시각(`ETA` / `완료 예정 HH:MM:SS`) 실시간 표시, 정시 예약 빠른 타깃(`+30m`/`+1h`/`18:00`/`23:00`) 및 `Enter` 키 즉시 시작 지원.
 - **컴팩트 플로팅 위젯 (`CompactWidget.tsx`)**:
-  - 라이트/베이지 테마(`lightDrawer`) 설정 드로어의 하드코딩된 다크 텍스트·트랙 대비 수정.
-  - 파괴적 전원 모드 즉시 실행(`Trigger Action Now`)에 2단계 인라인 확인 가드(4초 자동 해제) 적용, `0–99`시간 입력, `aria-label` 및 슬림 바 모드 전환 `<button>` 접근성 보강.
-- **고급 스케줄 규칙 편집기 (`AdvancedScheduler.tsx`)**:
-  - 일회성(`once`) 규칙용 날짜 선택기(`<input type="date">`) 및 저장/복원 상태 연동, 상단 요약 바(`Active X / Y rules` · `Next: ...`) 추가.
-  - 삭제·파괴적 수동 테스트 버튼 2클릭 인라인 확인 가드(4초 자동 해제), `Escape` 편집 취소, 오래된 `errorMsg` 자동 초기화, `role="switch"` / `role="checkbox"` 접근성 개선.
+  - 라이트/베이지 테마(`lightDrawer`) 대비 보정, 즉시 실행 2단계 인라인 확인 가드(4초 자동 해제), `0–99`시간 입력, `Enter` 키 시작 및 실행 중 `+5m`/`+10m`/`+30m` 연장 프리셋 지원.
+  - 슬림 바(`minimal_bar`) 일시정지 상태에서 재생 버튼 클릭 시 초기화 대신 재개(`handleResumeTimer`)되도록 `resolveCompactPrimaryAction` 수정 및 진행 바·ETA 표시 추가.
+- **고급 스케줄 규칙 편집기 & 동작 기록 (`AdvancedScheduler.tsx`, `DesktopSchedulerHistoryTabs.tsx`)**:
+  - 일회성(`once`) 날짜 선택기(`<input type="date">`), 활성/다음 실행 요약 바, 삭제/파괴적 테스트 2클릭 인라인 확인, `Escape` 취소 및 규칙 검색·상태 필터(`전체/활성/꺼짐`)·`모두 켜기/끄기` 일괄 토글 추가.
+  - 데스크톱 동작 기록 탭 실시간 키워드 검색 및 클립보드 복사(`복사됨`) 버튼 지원.
 - **환경 설정 및 상용 라이선스 모달 (`WebSettingsModal.tsx`, `DesktopSettingsModal.tsx`, `CommercialLicenseModal.tsx`)**:
-  - `Escape` 닫기, `role="dialog" aria-modal="true"`, 미저장 변경 사항 배지(`isWebSettingsDirty`), 테마 대응 입력 컨트롤, 시크릿 키 표시/숨김 토글(`Eye`/`EyeOff`), Trial 초기화 2단계 확인(4초 자동 해제) 및 클립보드 복사 실패 인라인 피드백 추가.
-- **50대 관제 타워 (`FleetCommandRail.tsx`)**:
-  - PC 미선택(`selectedIps.length === 0`) 시 일괄 제어 버튼 비활성화 및 안내 문구 표시.
-  - 일괄 `shutdown`/`reboot`/`sleep` 실행 전 대상 대수 명시 2단계 확인 배너(`Confirm ... on N PCs?`, 5초 자동 해제) 및 TCP `9988` ACK 콘솔 `Copy` 버튼 추가.
+  - `Escape` 닫기, `role="dialog" aria-modal="true"`, 미저장 변경 배지(`isWebSettingsDirty`), 시크릿 키 표시/숨김 토글, Trial 초기화 2단계 확인 및 ReplayGuard 보안 감사 이벤트 스트림 복사 버튼 추가.
+  - `WebSettingsModal`에도 시작 시 자동 업데이트 확인·건너뛴 버전 초기화·업데이트 확인 및 릴리스 노트 열기 연동 추가.
+- **50대 관제 타워 (`FleetCommandRail.tsx`, `FleetHostMatrix.tsx`)**:
+  - PC 미선택 시 일괄 제어 비활성화, 파괴적 일괄 전원 동작 2단계 확인 배너(5초 자동 해제), ACK 콘솔 복사 및 호스트 테이블 헤더 `표시된 호스트 전체 선택/해제` 체크박스(`onToggleSelectAllVisible`) 실연동.
 
-### 🧱 2. 구조 정리 · 공용 유틸 분리 & 테스트 확장
-- **UX 순수 헬퍼 모듈 신설 (`src/utils/uxHelpers.ts`)**: `formatRelativeDuration`, `getScheduleTargetHint`, `isDestructivePowerAction`, `getTodayIsoLocal`, `computeRuleNextDate`, `summarizeScheduleRules`, `isWebSettingsDirty` 분리.
-- **빌드·모듈 정리 & 문서 정합화**: `build_cpp.bat` → `scripts/build_packages.py --cpp-only` 얇은 래퍼 통합, `App.tsx` 핵심 훅/유틸/셸 컴포넌트 분리, 전체 12종 네이티브 DLL `.cpp` 표기(`extern "C"` ABI 유지) 현행화 및 `docs/` 색인·버전 정책 동기화.
-- **단위 테스트 확장 (`tests/unit.test.ts`)**: `TS-17-01`~`TS-17-04` 추가(`36/36` 단위 테스트, `5/5` API 통합 테스트 통과).
+### 🕒 2. 우측 상단 알람용 시계 위젯 · 상단고정 옵션 정리 · Windows 트레이 한글 UTF-8 보정
+- **우측 상단 알람용 시계 (`TopRightAlarmClock.tsx`, `alarmClockHelpers.ts`)**:
+  - 데스크톱·웹 기본 우측 상단에 알람 시계 위젯을 기본 탑재하고 설정에서 표시 여부, 위치(우측 상단/하단·좌측 상단/하단), 12/24시간제, 초/날짜/다음 알람 배지, 투명도(`widgetOpacity`)·글자 크기 옵션을 지원.
+- **상단고정(Always on Top) 설정 옵션 제외**: 데스크톱 환경설정 모달에서 상단고정 옵션을 제거하고 컴팩트 미니 위젯 전환 동선으로 단순화.
+- **Windows 트레이 한글 인코딩 & CI 헤드리스 가드 (`cpp/CMakeLists.txt`, `cpp/src/tray_formatter.cpp`, `cpp/tests/cpp_v3_test.cpp`)**:
+  - MSVC `/utf-8` 플래그 및 UTF-16 한글 문자열 정규화로 Windows 시스템 트레이 툴팁·메뉴 한글 깨짐 해소, 헤드리스 Windows CI 러너(모니터 DDC/오디오 장치 부재 환경)에 맞춘 `cpp_v3_test` 가드 반영.
+
+### 🔁 3. 예약 시간 중복 적용 & 사용자 확인 기반 셀프 업데이트 고도화
+- **예약 시간 중복 적용 (`AdvancedScheduler.tsx`, `DesktopSchedulerHistoryTabs.tsx`, `power_controller_main.cpp`, `uxHelpers.ts`)**:
+  - 동일 `HH:MM` 시각에 여러 규칙(예: 알람 + 종료 등)을 충돌 ID(`generateUniqueRuleId`) 없이 중복 등록·동시 실행할 수 있으며, `sortTriggeredRulesNonDestructiveFirst`로 알람/알림 등 비파괴 동작이 종료/재시작보다 먼저 실행되도록 보장하고 목록에 `중복 시각 N개` 배지 안내 표시.
+- **사용자 확인 후 셀프 업데이트 (`updateHelpers.ts`, `GitHubUpdateBanner.tsx`, `DesktopAppView.tsx`, `self_updater.cpp`)**:
+  - 시작 시 자동 업데이트 확인(`autoCheckOnStartup`) ON/OFF, 특정 버전 건너뛰기(`skippedVersion`)·초기화, PE/SHA-256 검증 및 명시적 사용자 승인 후에만 인스톨러를 내려받아 실행·재시작.
+
+### 🧱 4. 구조 정리 · 공용 유틸 분리 · SVG 진행 링/프리셋 & 테스트 확장
+- **공용 유틸 · 훅 · 위젯 · 설정 · 서버 모듈 분리 (`src/utils/`, `src/hooks/`, `src/components/`, `server/`)**: `uxHelpers.ts`, `alarmClockHelpers.ts`, `updateHelpers.ts`, `quickPresets.ts`, `scriptGenerators.ts`(`scripts/pythonScriptTemplate`, `scripts/innoSetupTemplate`), `backupHelpers.ts`(`backup/backupSchema`, `backup/backupMerge`: 위젯/타이머 설정 포함 Schema v1 호환 확장, 타임스탬프 `HHMMSS` 파일명 내보내기, `mergeBackupObjectLists` 병합·교체·충돌 요약 배너·되돌리기 Undo), `schedulerRuleHelpers.ts`(복제·일괄 제어 헬퍼), `useBackupRestoreSync.ts`, `useCompactWidgetPrefs.ts`, `useCommercialLicenseState.ts`, `useHostCommandExecutor.ts`, `useDesktopHostPrefs.ts`, `useDesktopSoundPrefs.ts`, `useDesktopIdleLock.ts`, `useDesktopHostSync.ts`, `useDesktopTimerState.ts`, `useDesktopRulesAndEco.ts`, `useFleetRealtimeSync.ts`, `useFleetRosterActions.ts`, `useFleetRemoteActions.ts`, `useGitHubReleaseCheck.ts`, `useWebLogsAndNotifications.ts`, `useWebAppPreferences.ts`, `useWebSettingsDraft.ts`, `useWebTimerController.ts`, `DesktopShellLayout.tsx`, `WebExplorerWindow.tsx`, `WebExplorerModals.tsx`, `WebNotificationToast.tsx`, `WebWorkspaceFrame.tsx`, `WebSimulatorOverlay.tsx`, `WebCompactWidgetStage.tsx`, `timer/*`(8종: `CountdownProgressRing`, `QuickPresetCategoryFilter` 포함), `desktop/*`(6종: `DesktopSecondaryWindows`/`DesktopOverlays` 포함), `compact/CompactWidgetDesigns.tsx`, `update/UpdateModalSections.tsx`, `SchedulerRuleForm.tsx`, `SchedulerRuleCard.tsx`, `UpdateModal.tsx`, `CommercialLicenseModal.tsx`, `LicenseTermsModal.tsx`, `SmartAdvisorModal.tsx`, `StartupTodayTasksModal.tsx`, `WebSettingsGeneralSections.tsx`, `WebSettingsSystemSections.tsx`, `DesktopSettingsSoundSection.tsx`, `DesktopSettingsInfoSections.tsx`, `CompactConfigDrawer.tsx`, `CompactControlSections.tsx`, `CompactWidgetShared.ts`, `lanPairingListener.ts`, `lanSessionListener.ts`, `lanBeaconListener.ts`, `fleetDiscoveryRoutes.ts`, `fleetSecurityRoutes.ts`, `fleetRulesRoutes.ts`, `fleetRosterRoutes.ts`, `fleetDispatchRoutes.ts` 분리.
+- **원형 SVG 카운트다운 진행 링 & 카테고리별 빠른 프리셋 (`CountdownProgressRing.tsx`, `quickPresets.ts`, `QuickPresetCategoryFilter.tsx`)**:
+  - 웹(`WebTimerControlTab`), 데스크톱(`DesktopControlTab`), 컴팩트 플로팅 위젯(`neon_ring` 등 전 디자인)의 카운트다운 주위에 `stroke-dashoffset` 기반 부드러운 원형 SVG 진행 링 애니메이션 및 일시정지/최종 10초 상태 전환 적용 (`TS-32` 검증).
+  - 타이머 제어 탭과 컴팩트 위젯 프리셋 드롭다운에 `전체`/`빠른 휴식(Quick Breaks)`/`업무 마무리(Shift Endings)`/`시스템 관리(Maintenance)` 카테고리 필터 추가 (`TS-33` 검증).
+- **전 모달·위젯 ARIA 접근성 감사 & 13차 전수 자아성찰(Deep Audit) 오류 수정 (`TS-30`, `TS-31`, `TS-34`)**:
+  - 전 모달(`WebSettingsModal`, `DesktopSettingsModal`, `CommercialLicenseModal`, `LicenseTermsModal`, `SmartAdvisorModal`, `StartupTodayTasksModal`, `UpdateModal`)에 `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, `Escape` 닫기 및 탭(`role="tablist"`/`tab` + `aria-selected`), 모드 토글(`aria-pressed`), 상태 토스트(`role="status"` `aria-live="polite"`) 접근성 속성 일괄 적용 (`TS-31` 검증).
+  - **자아성찰 버그 수정 & `v3.0.1` SSOT 확장**:
+    - `useCompactWidgetPrefs.ts` & `CompactConfigDrawer.tsx`: `COMPACT_PREF_BOUNDS`, `parseClampedCompactInt`, `sanitizeCompactFont`, `sanitizeCompactDesign` 신설 및 슬라이더 `Number.isFinite` 가드로 비정상 값 저장 차단.
+    - `useDesktopTimerState.ts`: 대기(`!isTimerRunning && !justStopped`) 상태에서 시간 입력 또는 타이머 모드 변경 시 `remainingSeconds`·`totalSeconds` 즉시 동기화(정지 스냅샷 보존).
+    - `server.ts`: `CUSTOM_PORT` 환경 변수 정수 범위(`1..65535`) 검증 추가.
+    - `scripts/sync_version.py`: `cpp/include/pc_v3/self_updater.hpp`, `cpp/src/self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `.github/workflows/release.yml`까지 단일 버전 원천(`v3.0.1`) 자동 동기화 편입 (`TS-34` 검증).
+- **번들 최적화 (`vite.config.ts`, `App.tsx`, `DesktopNetworkSchedulerWindow.tsx`)**: `vendor-react`/`vendor-charts`/`vendor-motion` 청크 분리 및 주요 탭·모달 `React.lazy` 적용으로 메인 번들을 `~1.28MB`에서 `~647KB`로 감축.
+- **단위·통합·C++20 검증**: `npm test` **92/92** 통과(`tests/unit.test.ts` `TS-01`~`TS-34` **74/74**, `tests/scriptGenerators.test.ts` `SG-01`~`SG-11` **11/11**, `tests/backupHelpers.test.ts` `BK-01`~`BK-07` **7/7**), `TS-08` Express REST API 통합 테스트 **5/5** 통과, C++20 `-Wall -Wextra -Werror` 스위트 **10/10** 전 항목 통과.
 
 ---
 

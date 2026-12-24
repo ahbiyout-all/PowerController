@@ -53,7 +53,12 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
   onChangeNewRuleDays,
   onAddRule,
 }) => (
-  <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+  <div
+    role="region"
+    aria-label={L('원격 스케줄 규칙', 'Remote Schedule Rules')}
+    onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
+    className={`border rounded p-2.5 space-y-2 ${cardSurface}`}
+  >
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="font-bold text-[11.5px] flex items-center gap-1.5">
         <Calendar className="w-3.5 h-3.5 text-blue-500" />
@@ -81,6 +86,8 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
+          title={L('닫기', 'Close')}
+          aria-label={L('원격 스케줄 규칙 패널 닫기', 'Close remote schedule rules panel')}
           className={`p-0.5 rounded border cursor-pointer ${subtleBtn}`}
         >
           <X className="w-3.5 h-3.5" />
@@ -103,6 +110,7 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
                 type="checkbox"
                 checked={rule.enabled}
                 onChange={() => onToggleRule(rule.id)}
+                aria-label={L(`${rule.ruleName} 규칙 활성화`, `Enable rule ${rule.ruleName}`)}
                 className="rounded cursor-pointer"
               />
               <span className="font-mono tabular-nums font-bold">{rule.scheduleTime}</span>
@@ -114,6 +122,8 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
             <button
               type="button"
               onClick={() => onDeleteRule(rule.id)}
+              title={L('규칙 삭제', 'Delete rule')}
+              aria-label={L(`${rule.ruleName} 규칙 삭제`, `Delete rule ${rule.ruleName}`)}
               className="p-1 text-red-500 hover:opacity-80 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -129,17 +139,20 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
         value={newRuleName}
         onChange={e => onChangeNewRuleName(e.target.value)}
         placeholder={L('새 규칙 이름', 'New rule name')}
+        aria-label={L('새 규칙 이름', 'New rule name')}
         className={`sm:col-span-2 border rounded px-2 py-1 text-[11px] ${inputSurface}`}
       />
       <input
         type="time"
         value={newRuleTime}
         onChange={e => onChangeNewRuleTime(e.target.value)}
+        aria-label={L('실행 시각', 'Rule time')}
         className={`border rounded px-2 py-1 text-[11px] font-mono tabular-nums ${inputSurface}`}
       />
       <select
         value={newRuleCmd}
         onChange={e => onChangeNewRuleCmd(e.target.value)}
+        aria-label={L('실행 동작', 'Rule action')}
         className={`border rounded px-2 py-1 text-[11px] ${inputSurface}`}
       >
         <option value="shutdown">{L('종료', 'Shutdown')}</option>
@@ -151,6 +164,7 @@ export const FleetRemoteRulesDrawer: React.FC<FleetRemoteRulesDrawerProps> = ({
       <select
         value={newRuleDays}
         onChange={e => onChangeNewRuleDays(e.target.value)}
+        aria-label={L('반복 요일', 'Repeat days')}
         className={`border rounded px-2 py-1 text-[11px] ${inputSurface}`}
       >
         <option value="1,2,3,4,5">{L('평일 (월~금)', 'Weekdays')}</option>

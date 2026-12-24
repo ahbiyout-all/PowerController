@@ -35,7 +35,12 @@ export const FleetDiscoveryDrawer: React.FC<FleetDiscoveryDrawerProps> = ({
   onAddHost,
   onSendPairRequest,
 }) => (
-  <div className={`border rounded p-2.5 space-y-2 ${cardSurface}`}>
+  <div
+    role="region"
+    aria-label={L('LAN 자동 탐지 및 페어링', 'LAN Auto-Discovery and Pairing')}
+    onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
+    className={`border rounded p-2.5 space-y-2 ${cardSurface}`}
+  >
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="font-bold text-[11.5px] flex items-center gap-1.5">
         <Wifi className="w-3.5 h-3.5 text-emerald-500" />
@@ -53,6 +58,8 @@ export const FleetDiscoveryDrawer: React.FC<FleetDiscoveryDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
+          title={L('닫기', 'Close')}
+          aria-label={L('LAN 자동 탐지 패널 닫기', 'Close LAN auto-discovery panel')}
           className={`p-0.5 rounded border cursor-pointer ${subtleBtn}`}
         >
           <X className="w-3.5 h-3.5" />

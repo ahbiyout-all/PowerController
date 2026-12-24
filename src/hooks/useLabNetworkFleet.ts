@@ -1,30 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DiscoveredLanAgent,
   LabDevice,
   LabDeviceStatus,
   LicenseInfo,
   OutgoingPairingSession,
-  PendingCommandEntry,
   RemoteScheduleRule,
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { enforceSeatQuota } from '../utils/licenseV3';
-import { invokeCppHostRpc, isCppWebView2Runtime, subscribeCppHostEvents } from '../utils/cppWebViewBridge';
+import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 import {
   LAB_SCHEDULE_PROFILES,
-  type LocalInterfaceInfo,
   type BackendHostItem,
+  type LocalInterfaceInfo,
+  collectFleetTags,
+  computeGroupSummaries,
   mapBackendHost,
-  ipToInt,
-  isValidIpv4,
-  normalizeMacInput,
-  escapeCsvCell,
-  parseCsvRoster,
-  normalizePairRequest,
-  normalizeQueueItem,
-  normalizeRemoteRule,
 } from '../utils/fleetRosterUtils';
+import { useFleetRealtimeSync } from './useFleetRealtimeSync';
+import { useFleetRosterActions } from './useFleetRosterActions';
+import { useFleetRemoteActions } from './useFleetRemoteActions';
 
 export interface UseLabNetworkFleetParams {
   lang: AppLang;
@@ -70,18 +65,16 @@ export function useLabNetworkFleet({
   const selectedIps = controlledSelectedIps ?? internalSelectedIps;
   const setSelectedIps = onSelectedIpsChange ?? setInternalSelectedIps;
 
-  const [localInterface, setLocalInterface] = useState<LocalInterfaceInfo | null>(null);
-  const [beaconActive, setBeaconActive] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [gridCols, setGridCols] = useState<5 | 8 | 10>(10);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
+  const [tagFilter, setTagFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'all' | LabDeviceStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoPoll, setAutoPoll] = useState(true);
   const [wolStepMs, setWolStepMs] = useState<number>(250);
   const [selectedProfileId, setSelectedProfileId] = useState<string>(LAB_SCHEDULE_PROFILES[0].id);
 
-  // Batch Progress & Failed Targets
   const [failedIps, setFailedIps] = useState<string[]>([]);
   const [batchRunning, setBatchRunning] = useState(false);
   const batchRunningRef = useRef(false);
@@ -97,57 +90,15 @@ export function useLabNetworkFleet({
     rulesAdded?: number;
   } | null>(null);
 
-  // Manual Host Add Drawer
-  const [showAddHost, setShowAddHost] = useState(false);
-  const [addIp, setAddIp] = useState('');
-  const [addPort, setAddPort] = useState('9988');
-  const [addSeatNo, setAddSeatNo] = useState('');
-  const [addHostname, setAddHostname] = useState('');
-  const [addMac, setAddMac] = useState('');
-  const [addGroup, setAddGroup] = useState('LAN');
-
-  // Real IP Range Scanner Panel
-  const [showRangeScanner, setShowRangeScanner] = useState(false);
-  const [rangeStartIp, setRangeStartIp] = useState('');
-  const [rangeEndIp, setRangeEndIp] = useState('');
-  const [rangeSeatPrefix, setRangeSeatPrefix] = useState('PC-');
-  const [rangeGroup, setRangeGroup] = useState('LAN');
-  const [scanOnlyReachable, setScanOnlyReachable] = useState(true);
-
-  // LAN Auto-Discovery & ECDH Pairing Drawer
-  const [showDiscoveryDrawer, setShowDiscoveryDrawer] = useState(false);
-  const [isDiscovering, setIsDiscovering] = useState(false);
-  const [discoveredAgents, setDiscoveredAgents] = useState<DiscoveredLanAgent[]>([]);
-  const [pairingRequests, setPairingRequests] = useState<OutgoingPairingSession[]>([]);
-
-  // Offline Pending Queue Drawer
-  const [showQueueDrawer, setShowQueueDrawer] = useState(false);
-  const [pendingQueue, setPendingQueue] = useState<PendingCommandEntry[]>([]);
-
-  // Remote Client Schedule Rules Drawer
-  const [showRulesDrawer, setShowRulesDrawer] = useState(false);
-  const [rulesTargetIp, setRulesTargetIp] = useState('');
-  const [rulesLoading, setRulesLoading] = useState(false);
-  const [remoteRules, setRemoteRules] = useState<RemoteScheduleRule[]>([]);
-  const [newRemoteRuleName, setNewRemoteRuleName] = useState('');
-  const [newRemoteRuleTime, setNewRemoteRuleTime] = useState('18:00');
-  const [newRemoteRuleCmd, setNewRemoteRuleCmd] = useState('shutdown');
-  const [newRemoteRuleDays, setNewRemoteRuleDays] = useState('1,2,3,4,5');
-
-  // Table Sorting
   const [sortBy, setSortBy] = useState<'seatNo' | 'ip' | 'status' | 'rulesCount'>('seatNo');
   const [sortDesc, setSortDesc] = useState(false);
 
-  // Live Console Logs
   const [internalConsoleLogs, setInternalConsoleLogs] = useState<string[]>(() => [
     isEn
       ? `[${new Date().toLocaleTimeString('en-US')}] Real Protocol v3.0 Fleet Engine initialized (TCP 9988 · UDP 9986 Beacon)`
       : `[${new Date().toLocaleTimeString('ko-KR')}] 실전 Protocol v3.0 관제 엔진 준비 완료 (TCP 9988 · UDP 9986 비콘 수신 대기)`,
   ]);
   const consoleLogs = controlledConsoleLogs ?? internalConsoleLogs;
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const initializedRangeRef = useRef(false);
 
   const appendLog = useCallback(
     (line: string) => {
@@ -162,288 +113,40 @@ export function useLabNetworkFleet({
     [isEn, onAppendConsoleLog]
   );
 
-  // Sync roster & UDP 9986 beacon discoveries from native C++ host or Express backend
-  const hydrateRosterFromBackend = useCallback(
-    async (selectIfEmpty = false) => {
-      try {
-        if (isCppWebView2Runtime()) {
-          const resp = await invokeCppHostRpc<{
-            id: string;
-            ok: boolean;
-            beacon_active?: boolean;
-            hosts?: BackendHostItem[];
-            local_interface?: LocalInterfaceInfo;
-          }>('get_fleet_roster', {}, 2500);
-          if (resp?.ok) {
-            setBeaconActive(Boolean(resp.beacon_active));
-            if (resp.local_interface) {
-              setLocalInterface(resp.local_interface);
-              if (!initializedRangeRef.current && isValidIpv4(resp.local_interface.ip)) {
-                if (resp.local_interface.ip !== '127.0.0.1') {
-                  const prefix = resp.local_interface.ip.split('.').slice(0, 3).join('.');
-                  setRangeStartIp(`${prefix}.1`);
-                  setRangeEndIp(`${prefix}.50`);
-                } else {
-                  setRangeStartIp('127.0.0.1');
-                  setRangeEndIp('127.0.0.1');
-                }
-                setAddIp(prev => prev || resp.local_interface!.ip);
-                initializedRangeRef.current = true;
-              }
-            }
-            if (Array.isArray(resp.hosts)) {
-              const mapped = resp.hosts.map((h, i) => mapBackendHost(h, i));
-              setDevices(mapped);
-              if (selectIfEmpty && mapped.length > 0) {
-                setSelectedIps(prev => (prev.length === 0 ? mapped.map(m => m.ip) : prev));
-              }
-            }
-          }
-          return;
-        }
+  // Refs bridging mutually-referenced sub-hook callbacks cleanly without circular deps
+  const initRangeFromInterfaceRef = useRef<(info: LocalInterfaceInfo) => void>(() => undefined);
+  const rulesTargetIpRef = useRef<string>('');
+  const setRemoteRulesRef = useRef<React.Dispatch<React.SetStateAction<RemoteScheduleRule[]>>>(() => undefined);
+  const setPairingRequestsRef = useRef<React.Dispatch<React.SetStateAction<OutgoingPairingSession[]>>>(() => undefined);
+  const hydrateRosterRef = useRef<(selectIfEmpty?: boolean) => Promise<void>>(async () => undefined);
+  const refreshPendingQueueRef = useRef<() => Promise<void>>(async () => undefined);
+  const refreshPairingRequestsRef = useRef<() => Promise<void>>(async () => undefined);
 
-        const res = await fetch('/api/fleet/roster');
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          ok: boolean;
-          hosts?: BackendHostItem[];
-          localInterface?: LocalInterfaceInfo;
-          beaconListenerActive?: boolean;
-        };
-        if (data.ok) {
-          setBeaconActive(Boolean(data.beaconListenerActive));
-          if (data.localInterface) {
-            setLocalInterface(data.localInterface);
-            if (!initializedRangeRef.current && isValidIpv4(data.localInterface.ip)) {
-              if (data.localInterface.ip !== '127.0.0.1') {
-                const prefix = data.localInterface.ip.split('.').slice(0, 3).join('.');
-                setRangeStartIp(`${prefix}.1`);
-                setRangeEndIp(`${prefix}.50`);
-              } else {
-                setRangeStartIp('127.0.0.1');
-                setRangeEndIp('127.0.0.1');
-              }
-              setAddIp(prev => prev || data.localInterface!.ip);
-              initializedRangeRef.current = true;
-            }
-          }
-          if (Array.isArray(data.hosts)) {
-            const mapped = data.hosts.map((h, i) => mapBackendHost(h, i));
-            setDevices(mapped);
-            if (selectIfEmpty && mapped.length > 0) {
-              setSelectedIps(prev => (prev.length === 0 ? mapped.map(m => m.ip) : prev));
-            }
-          }
-        }
-      } catch {
-        // Ignore transient fetch errors during startup
-      }
-    },
-    [setDevices, setSelectedIps]
-  );
-
-  const refreshPendingQueue = useCallback(async () => {
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ ok: boolean; items?: Record<string, unknown>[] }>('get_pending_queue', {});
-        if (resp?.ok && Array.isArray(resp.items)) {
-          setPendingQueue(resp.items.map(normalizeQueueItem));
-        }
-        return;
-      }
-      const res = await fetch('/api/fleet/queue');
-      if (res.ok) {
-        const data = (await res.json()) as { ok: boolean; items?: Record<string, unknown>[] };
-        if (data.ok && Array.isArray(data.items)) {
-          setPendingQueue(data.items.map(normalizeQueueItem));
-        }
-      }
-    } catch {
-      // Ignore transient queue fetch errors
-    }
+  const onLocalInterfaceDetected = useCallback((info: LocalInterfaceInfo) => {
+    initRangeFromInterfaceRef.current(info);
   }, []);
 
-  const refreshPairingRequests = useCallback(async () => {
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{
-          ok: boolean;
-          sessions?: Record<string, unknown>[];
-          requests?: Record<string, unknown>[];
-        }>('get_pairing_requests', {});
-        const list = resp?.sessions ?? resp?.requests;
-        if (resp?.ok && Array.isArray(list)) {
-          setPairingRequests(list.map(normalizePairRequest));
-        }
-        return;
-      }
-      const res = await fetch('/api/fleet/pairing-requests');
-      if (res.ok) {
-        const data = (await res.json()) as {
-          ok: boolean;
-          sessions?: Record<string, unknown>[];
-          requests?: Record<string, unknown>[];
-        };
-        const list = data.sessions ?? data.requests;
-        if (data.ok && Array.isArray(list)) {
-          setPairingRequests(list.map(normalizePairRequest));
-        }
-      }
-    } catch {
-      // Ignore transient errors
-    }
+  const forwardSetRemoteRules: React.Dispatch<React.SetStateAction<RemoteScheduleRule[]>> = useCallback(value => {
+    setRemoteRulesRef.current(value);
   }, []);
 
-  // Hydrate persisted + beacon-discovered hosts on mount, and refresh passively every 5s
-  useEffect(() => {
-    hydrateRosterFromBackend(true);
-    refreshPendingQueue();
-    refreshPairingRequests();
-    const id = setInterval(() => {
-      if (!batchRunningRef.current) {
-        hydrateRosterFromBackend(false);
-      }
-    }, 5000);
-    return () => clearInterval(id);
-  }, [hydrateRosterFromBackend, refreshPendingQueue, refreshPairingRequests]);
+  const realtime = useFleetRealtimeSync({
+    L,
+    batchRunningRef,
+    rulesTargetIpRef,
+    setDevices,
+    setSelectedIps,
+    setRemoteRules: forwardSetRemoteRules,
+    onLocalInterfaceDetected,
+    appendLog,
+    onPlaySound,
+  });
 
-  // Poll pairing requests every 2s while any request is still pending approval
-  useEffect(() => {
-    const hasPending = pairingRequests.some(r => r.status === 'awaiting_approval' || r.status === 'pending');
-    if (!hasPending) return;
-    const id = setInterval(() => {
-      refreshPairingRequests();
-      hydrateRosterFromBackend(false);
-    }, 2000);
-    return () => clearInterval(id);
-  }, [pairingRequests, refreshPairingRequests, hydrateRosterFromBackend]);
+  hydrateRosterRef.current = realtime.hydrateRosterFromBackend;
+  refreshPendingQueueRef.current = realtime.refreshPendingQueue;
+  refreshPairingRequestsRef.current = realtime.refreshPairingRequests;
+  setPairingRequestsRef.current = realtime.setPairingRequests;
 
-  // Real-time event stream (C++ native push events OR Browser RFC 6455 /ws/fleet)
-  const rulesTargetIpRef = useRef(rulesTargetIp);
-  useEffect(() => {
-    rulesTargetIpRef.current = rulesTargetIp;
-  }, [rulesTargetIp]);
-
-  useEffect(() => {
-    if (isCppWebView2Runtime()) {
-      const unsub = subscribeCppHostEvents(payload => {
-        const ev = payload.event;
-        if (ev === 'pairing_update' || ev === 'pairing_status') {
-          const req = normalizePairRequest(payload);
-          if (req.reqId) {
-            setPairingRequests(prev => {
-              const idx = prev.findIndex(x => x.reqId === req.reqId);
-              if (idx >= 0) {
-                const next = [...prev];
-                next[idx] = req;
-                return next;
-              }
-              return [req, ...prev];
-            });
-            if (req.status === 'completed' || req.status === 'approved') {
-              onPlaySound?.('actionSuccess');
-              appendLog(L(`[페어링 완료] ${req.clientHostname || req.targetIp} 연결 승인됨`, `[Paired] ${req.clientHostname || req.targetIp} approved`));
-              hydrateRosterFromBackend(false);
-            }
-          } else {
-            refreshPairingRequests();
-          }
-        } else if (ev === 'pending_queue_update' || ev === 'queue_flushed') {
-          refreshPendingQueue();
-          hydrateRosterFromBackend(false);
-        } else if ((ev === 'device_rules' || ev === 'rules_list') && Array.isArray(payload.rules)) {
-          const ip = String(payload.ip || payload.target_ip || '');
-          if (!rulesTargetIpRef.current || ip === rulesTargetIpRef.current) {
-            setRemoteRules((payload.rules as Record<string, unknown>[]).map(normalizeRemoteRule));
-          }
-        } else if (ev === 'fleet_update' || ev === 'session_update') {
-          hydrateRosterFromBackend(false);
-        }
-      });
-      return unsub;
-    }
-
-    let ws: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempt = 0;
-    let closedByCleanup = false;
-
-    const connectWs = () => {
-      if (closedByCleanup) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws/fleet`;
-      try {
-        ws = new WebSocket(url);
-      } catch {
-        return;
-      }
-      ws.onopen = () => {
-        attempt = 0;
-      };
-      ws.onmessage = msgEvent => {
-        try {
-          const msg = JSON.parse(String(msgEvent.data)) as Record<string, unknown>;
-          const ev = typeof msg.event === 'string' ? msg.event : '';
-          const p = (msg.payload && typeof msg.payload === 'object' ? msg.payload : msg) as Record<string, unknown>;
-          if (ev === 'fleet_update') {
-            if (Array.isArray(p.hosts)) {
-              setDevices((p.hosts as BackendHostItem[]).map((h, i) => mapBackendHost(h, i)));
-            } else {
-              hydrateRosterFromBackend(false);
-            }
-          } else if (ev === 'pairing_update') {
-            const req = normalizePairRequest(p);
-            if (req.reqId) {
-              setPairingRequests(prev => {
-                const idx = prev.findIndex(x => x.reqId === req.reqId);
-                if (idx >= 0) {
-                  const next = [...prev];
-                  next[idx] = req;
-                  return next;
-                }
-                return [req, ...prev];
-              });
-              if (req.status === 'completed' || req.status === 'approved') {
-                onPlaySound?.('actionSuccess');
-                appendLog(L(`[페어링 완료] ${req.clientHostname || req.targetIp} 연결 승인됨`, `[Paired] ${req.clientHostname || req.targetIp} approved`));
-                hydrateRosterFromBackend(false);
-              }
-            }
-          } else if (ev === 'pending_queue_update') {
-            if (Array.isArray(p.items)) {
-              setPendingQueue((p.items as Record<string, unknown>[]).map(normalizeQueueItem));
-            } else {
-              refreshPendingQueue();
-            }
-          } else if (ev === 'device_rules' && Array.isArray(p.rules)) {
-            if (!rulesTargetIpRef.current || String(p.ip || '') === rulesTargetIpRef.current) {
-              setRemoteRules((p.rules as Record<string, unknown>[]).map(normalizeRemoteRule));
-            }
-          }
-        } catch {
-          // Ignore malformed WS frame
-        }
-      };
-      ws.onclose = () => {
-        if (closedByCleanup) return;
-        const delay = Math.min(15000, 1500 * Math.pow(1.6, Math.min(attempt, 5)));
-        attempt++;
-        reconnectTimer = setTimeout(connectWs, delay);
-      };
-      ws.onerror = () => {
-        ws?.close();
-      };
-    };
-
-    connectWs();
-    return () => {
-      closedByCleanup = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      ws?.close();
-    };
-  }, [L, appendLog, hydrateRosterFromBackend, onPlaySound, refreshPairingRequests, refreshPendingQueue, setDevices]);
-
-  // Keep parent Target IP input synchronized if callback provided
   useEffect(() => {
     if (onTargetIpsSync) {
       onTargetIpsSync(selectedIps.join(', '));
@@ -456,13 +159,29 @@ export function useLabNetworkFleet({
     return ['ALL', ...Array.from(s)];
   }, [devices]);
 
+  const allTags = useMemo(() => collectFleetTags(devices), [devices]);
+  const groupSummaries = useMemo(() => computeGroupSummaries(devices), [devices]);
+
+  useEffect(() => {
+    if (groupFilter !== 'ALL' && !groups.includes(groupFilter)) {
+      setGroupFilter('ALL');
+    }
+  }, [groupFilter, groups]);
+
+  useEffect(() => {
+    if (tagFilter !== 'ALL' && !allTags.includes(tagFilter)) {
+      setTagFilter('ALL');
+    }
+  }, [tagFilter, allTags]);
+
   const filteredDevices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = devices.filter(d => {
       if (groupFilter !== 'ALL' && d.group !== groupFilter) return false;
+      if (tagFilter !== 'ALL' && !(d.tags || []).includes(tagFilter)) return false;
       if (statusFilter !== 'all' && d.status !== statusFilter) return false;
       if (q) {
-        const hay = `${d.seatNo} ${d.ip} ${d.hostname} ${d.mac} ${d.memo || ''}`.toLowerCase();
+        const hay = `${d.seatNo} ${d.ip} ${d.hostname} ${d.mac} ${d.group} ${(d.tags || []).join(' ')} ${d.memo || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -476,7 +195,7 @@ export function useLabNetworkFleet({
       else if (sortBy === 'rulesCount') cmp = a.rulesCount - b.rulesCount;
       return sortDesc ? -cmp : cmp;
     });
-  }, [devices, groupFilter, statusFilter, searchQuery, sortBy, sortDesc]);
+  }, [devices, groupFilter, tagFilter, statusFilter, searchQuery, sortBy, sortDesc]);
 
   const kpis = useMemo(() => {
     const online = devices.filter(d => d.status === 'online').length;
@@ -485,7 +204,6 @@ export function useLabNetworkFleet({
     return { total: devices.length, online, offline, failed, selected: selectedIps.length };
   }, [devices, selectedIps]);
 
-  // Real Parallel Batch Coordinator (C++20 WinSock2 OR Node.js Express TCP 9988)
   const devicesRef = useRef<LabDevice[]>(devices);
   useEffect(() => {
     devicesRef.current = devices;
@@ -635,7 +353,7 @@ export function useLabNetworkFleet({
           const totalQueued =
             (nativeResp as { queued?: number }).queued ?? (nativeResp.results || []).filter(r => Boolean(r.queued)).length;
           const totalFail = nativeResp.failed ?? newFailed.length;
-          if (totalQueued > 0) refreshPendingQueue();
+          if (totalQueued > 0) void refreshPendingQueueRef.current();
           setFailedIps(newFailed);
           setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
           if (!opts.silent) {
@@ -657,7 +375,6 @@ export function useLabNetworkFleet({
           return;
         }
 
-        // Express Real Backend Dispatch / Poll
         const endpoint = opts.kind === 'poll' ? '/api/fleet/poll' : '/api/fleet/dispatch';
         const res = await fetch(endpoint, {
           method: 'POST',
@@ -712,7 +429,7 @@ export function useLabNetworkFleet({
             ? data.offline ?? newFailed.length
             : data.failed ?? newFailed.length;
 
-        if (totalQueued > 0) refreshPendingQueue();
+        if (totalQueued > 0) void refreshPendingQueueRef.current();
         setFailedIps(newFailed);
         setBatchProgress({ done: targetList.length, total: targetList.length, ok: totalOk, fail: totalFail, label });
 
@@ -743,21 +460,19 @@ export function useLabNetworkFleet({
         batchRunningRef.current = false;
       }
     },
-    [L, appendLog, authToken, getPortForIp, licenseInfo, onOpenCommercialLicense, onPlaySound, onToast, refreshPendingQueue, setDevices]
+    [L, appendLog, authToken, getPortForIp, licenseInfo, onOpenCommercialLicense, onPlaySound, onToast, setDevices]
   );
 
-  // Automatic 15s genuine TCP 9988 status polling when enabled and hosts exist
   useEffect(() => {
     if (!autoPoll) return;
     const id = setInterval(() => {
       if (batchRunningRef.current || devicesRef.current.length === 0) return;
       const ips = devicesRef.current.map(d => d.ip);
-      runBatchOnTargets('Auto Poll', ips, { kind: 'poll', silent: true });
+      void runBatchOnTargets('Auto Poll', ips, { kind: 'poll', silent: true });
     }, 15000);
     return () => clearInterval(id);
   }, [autoPoll, runBatchOnTargets]);
 
-  // Real Staggered Wake-on-LAN Execution
   const runStaggeredWol = async () => {
     if (batchRunning) return;
     const selectedTargets = devices.filter(d => selectedIps.includes(d.ip) && d.mac && d.status !== 'online');
@@ -866,629 +581,43 @@ export function useLabNetworkFleet({
     }
   };
 
-  // Real IPv4 Range Scan (TCP 9988 + ARP MAC + Reverse DNS)
-  const handleRunRangeScan = async () => {
-    if (batchRunning) return;
-    try {
-      const startNum = ipToInt(rangeStartIp);
-      const endNum = ipToInt(rangeEndIp);
-      if (endNum < startNum) throw new Error(L('종료 IP가 시작 IP보다 작습니다.', 'End IP must be >= Start IP.'));
-      const count = endNum - startNum + 1;
-      if (count > 254) throw new Error(L('최대 254대까지만 일괄 스캔할 수 있습니다.', 'Maximum 254 hosts per scan.'));
+  const roster = useFleetRosterActions({
+    L,
+    authToken,
+    gridCols,
+    devices,
+    selectedIps,
+    batchRunning,
+    batchRunningRef,
+    setBatchRunning,
+    setBatchProgress,
+    setDevices,
+    setSelectedIps,
+    setFailedIps,
+    setGroupFilter,
+    hydrateRosterRef,
+    runBatchOnTargets,
+    appendLog,
+    onToast,
+    onPlaySound,
+  });
+  initRangeFromInterfaceRef.current = roster.initRangeFromInterface;
 
-      setBatchRunning(true);
-      batchRunningRef.current = true;
-      setBatchProgress({ done: 0, total: count, ok: 0, fail: 0, label: L('대역 실제 스캔', 'LAN Scan') });
-
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{
-          id: string;
-          ok: boolean;
-          quota_allowed?: boolean;
-          message?: string;
-          scanned?: number;
-          online?: number;
-          offline?: number;
-          hosts?: BackendHostItem[];
-        }>(
-          'scan_ip_range',
-          {
-            start_ip: rangeStartIp.trim(),
-            end_ip: rangeEndIp.trim(),
-            port: 9988,
-            seat_prefix: rangeSeatPrefix || 'PC-',
-            group: rangeGroup || 'LAN',
-            cols: gridCols,
-            register_all: !scanOnlyReachable,
-          },
-          Math.max(8000, count * 60)
-        );
-        if (!resp || !resp.ok) {
-          throw new Error(resp?.message || L('네이티브 IP 대역 스캔 실패', 'Native range scan failed'));
-        }
-        await hydrateRosterFromBackend(true);
-        setShowRangeScanner(false);
-        setGroupFilter('ALL');
-        setFailedIps([]);
-        setBatchProgress({
-          done: resp.scanned || count,
-          total: resp.scanned || count,
-          ok: resp.online || 0,
-          fail: resp.offline || 0,
-          label: L('대역 스캔', 'LAN Scan'),
-        });
-        onPlaySound?.('actionSuccess');
-        appendLog(
-          L(
-            `실제 IP 대역 스캔 완료 (${rangeStartIp}~${rangeEndIp}): 응답 ${resp.online || 0}대 / 무응답 ${resp.offline || 0}대`,
-            `LAN scan completed (${rangeStartIp}–${rangeEndIp}): ${resp.online || 0} online · ${resp.offline || 0} offline`
-          )
-        );
-        onToast?.(
-          L(
-            `스캔 완료: 온라인 ${resp.online || 0}대 확인 (${resp.hosts?.length || 0}대 등록)`,
-            `Scan complete: ${resp.online || 0} online (${resp.hosts?.length || 0} registered)`
-          ),
-          'success'
-        );
-        return;
-      }
-
-      const res = await fetch('/api/fleet/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          startIp: rangeStartIp.trim(),
-          endIp: rangeEndIp.trim(),
-          port: 9988,
-          seatPrefix: rangeSeatPrefix || 'PC-',
-          group: rangeGroup || 'LAN',
-          cols: gridCols,
-          registerAll: !scanOnlyReachable,
-          authToken: authToken || undefined,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok: boolean;
-        message?: string;
-        scanned?: number;
-        online?: number;
-        offline?: number;
-        hosts?: BackendHostItem[];
-      };
-      if (!res.ok || !data.ok) {
-        throw new Error(data.message || L('서버 IP 대역 스캔 실패', 'Backend range scan failed'));
-      }
-      await hydrateRosterFromBackend(true);
-      setShowRangeScanner(false);
-      setGroupFilter('ALL');
-      setFailedIps([]);
-      setBatchProgress({
-        done: data.scanned || count,
-        total: data.scanned || count,
-        ok: data.online || 0,
-        fail: data.offline || 0,
-        label: L('대역 스캔', 'LAN Scan'),
-      });
-      onPlaySound?.('actionSuccess');
-      appendLog(
-        L(
-          `실제 IP 대역 스캔 완료 (${rangeStartIp}~${rangeEndIp}): 응답 ${data.online || 0}대 / 무응답 ${data.offline || 0}대`,
-          `LAN scan completed (${rangeStartIp}–${rangeEndIp}): ${data.online || 0} online · ${data.offline || 0} offline`
-        )
-      );
-      onToast?.(
-        L(
-          `스캔 완료: 온라인 ${data.online || 0}대 확인 (${data.hosts?.length || 0}대 등록)`,
-          `Scan complete: ${data.online || 0} online (${data.hosts?.length || 0} registered)`
-        ),
-        'success'
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      appendLog(`[Scan] ERR: ${msg}`);
-      onToast?.(msg, 'error');
-    } finally {
-      setBatchRunning(false);
-      batchRunningRef.current = false;
-    }
-  };
-
-  // Register a real host manually (or local interface)
-  const handleUpsertHost = async (payload: {
-    ip: string;
-    port?: number;
-    seatNo?: string;
-    hostname?: string;
-    mac?: string;
-    group?: string;
-    isSelf?: boolean;
-  }) => {
-    if (!isValidIpv4(payload.ip)) {
-      onToast?.(L('올바른 IPv4 주소를 입력하세요 (예: 192.168.0.10).', 'Enter a valid IPv4 address.'), 'error');
-      return;
-    }
-    const cleanMac = payload.mac ? normalizeMacInput(payload.mac) : '';
-    if (payload.mac && !cleanMac) {
-      onToast?.(L('MAC 주소 형식이 올바르지 않습니다 (예: 00:1A:2B:3C:4D:5E).', 'Invalid MAC format.'), 'error');
-      return;
-    }
-
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ id: string; ok: boolean; message?: string }>('upsert_fleet_host', {
-          ip: payload.ip.trim(),
-          port: payload.port || 9988,
-          seat_no: payload.seatNo || '',
-          hostname: payload.hostname || '',
-          mac: cleanMac,
-          group: payload.group || 'LAN',
-          is_self: Boolean(payload.isSelf),
-        });
-        if (!resp?.ok) {
-          throw new Error(resp?.message || L('호스트 등록 실패', 'Failed to add host'));
-        }
-        await hydrateRosterFromBackend(false);
-        await runBatchOnTargets('Poll Host', [payload.ip.trim()], { kind: 'poll', silent: true });
-      } else {
-        const res = await fetch('/api/fleet/host', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ip: payload.ip.trim(),
-            port: payload.port || 9988,
-            seatNo: payload.seatNo || undefined,
-            hostname: payload.hostname || undefined,
-            mac: cleanMac || undefined,
-            group: payload.group || 'LAN',
-            isSelf: Boolean(payload.isSelf),
-            authToken: authToken || undefined,
-          }),
-        });
-        const data = (await res.json()) as { ok: boolean; message?: string; host?: BackendHostItem };
-        if (!res.ok || !data.ok) {
-          throw new Error(data.message || L('호스트 등록 실패', 'Failed to add host'));
-        }
-        await hydrateRosterFromBackend(false);
-      }
-
-      setSelectedIps(prev => (prev.includes(payload.ip.trim()) ? prev : [...prev, payload.ip.trim()]));
-      setShowAddHost(false);
-      setAddIp('');
-      setAddSeatNo('');
-      setAddHostname('');
-      setAddMac('');
-      onPlaySound?.('actionSuccess');
-      appendLog(L(`PC 등록 및 연결 확인 완료: ${payload.ip.trim()}`, `Registered & probed host: ${payload.ip.trim()}`));
-      onToast?.(L(`${payload.ip.trim()} 등록 완료`, `Registered ${payload.ip.trim()}`), 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      onToast?.(msg, 'error');
-    }
-  };
-
-  const handleRemoveSelectedHosts = async () => {
-    if (selectedIps.length === 0) return;
-    try {
-      if (isCppWebView2Runtime()) {
-        await invokeCppHostRpc('remove_fleet_host', { ips_csv: selectedIps.join(',') });
-      } else {
-        await fetch('/api/fleet/host', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ips: selectedIps }),
-        });
-      }
-      const removedCount = selectedIps.length;
-      setSelectedIps([]);
-      setFailedIps(prev => prev.filter(ip => !selectedIps.includes(ip)));
-      await hydrateRosterFromBackend(false);
-      appendLog(L(`선택된 PC ${removedCount}대 목록에서 제거`, `Removed ${removedCount} selected host(s)`));
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
-
-  const handleClearRoster = async () => {
-    if (devices.length === 0) return;
-    try {
-      if (isCppWebView2Runtime()) {
-        await invokeCppHostRpc('clear_fleet_roster', {});
-      } else {
-        await fetch('/api/fleet/host', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clearAll: true }),
-        });
-      }
-      setDevices([]);
-      setSelectedIps([]);
-      setFailedIps([]);
-      appendLog(L('등록된 관제 PC 목록이 초기화되었습니다.', 'Fleet roster cleared.'));
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
-
-  // CSV Export & Import
-  const handleExportCsv = () => {
-    const header = 'seat_no,ip,mac,hostname,group,row,col,memo';
-    const body = devices
-      .map(d =>
-        [d.seatNo, d.ip, d.mac, d.hostname, d.group, d.row, d.col, d.memo || '']
-          .map(escapeCsvCell)
-          .join(',')
-      )
-      .join('\n');
-    const blob = new Blob([`\uFEFF${header}\n${body}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'powernetworkscheduler_roster.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-    onPlaySound?.('actionSuccess');
-    appendLog(L(`CSV 내보내기 완료 (${devices.length}대)`, `Exported CSV (${devices.length} seats).`));
-  };
-
-  const handleImportCsvFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const text = String(reader.result || '');
-      const parsed = parseCsvRoster(text);
-      if (parsed.length === 0) {
-        onToast?.(L('CSV에서 유효한 IP 행을 찾지 못했습니다.', 'No valid IP rows found in CSV.'), 'error');
-        return;
-      }
-
-      try {
-        if (isCppWebView2Runtime()) {
-          await invokeCppHostRpc('clear_fleet_roster', {});
-          for (const d of parsed) {
-            await invokeCppHostRpc('upsert_fleet_host', {
-              ip: d.ip,
-              port: 9988,
-              seat_no: d.seatNo,
-              hostname: d.hostname,
-              mac: d.mac,
-              group: d.group,
-              row: d.row,
-              col: d.col,
-              memo: d.memo || '',
-            });
-          }
-          await hydrateRosterFromBackend(true);
-        } else {
-          const res = await fetch('/api/fleet/import', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ hosts: parsed, replace: true }),
-          });
-          if (res.ok) {
-            await hydrateRosterFromBackend(true);
-          }
-        }
-        const importedIps = parsed.map(p => p.ip);
-        setSelectedIps(importedIps);
-        setFailedIps([]);
-        onPlaySound?.('actionSuccess');
-        appendLog(L(`CSV 대장 등록 완료 (${parsed.length}대) — 실상태 폴링 시작`, `Imported ${parsed.length} PC(s) from CSV; probing...`));
-        onToast?.(L(`${parsed.length}대 CSV 등록 완료 · 실상태 확인 중`, `Imported ${parsed.length} PC(s) · polling status`), 'success');
-        await runBatchOnTargets('CSV Poll', importedIps, { kind: 'poll', silent: true });
-      } catch (err) {
-        onToast?.(String(err instanceof Error ? err.message : err), 'error');
-      }
-    };
-    reader.readAsText(file, 'utf-8');
-    e.target.value = '';
-  };
-
-  const toggleSelectIp = (ip: string) => {
-    onPlaySound?.('buttonClick');
-    setSelectedIps(prev => (prev.includes(ip) ? prev.filter(x => x !== ip) : [...prev, ip]));
-  };
-
-  // LAN Auto-Discovery & ECDH Pairing Handlers
-  const handleDiscoverLanAgents = async () => {
-    if (isDiscovering) return;
-    setShowDiscoveryDrawer(true);
-    setIsDiscovering(true);
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ ok: boolean; agents?: Record<string, unknown>[]; message?: string }>(
-          'discover_lan_agents',
-          { timeout_ms: 1500 },
-          4000
-        );
-        if (!resp?.ok) throw new Error(resp?.message || L('LAN 탐지 실패', 'LAN discovery failed'));
-        const list: DiscoveredLanAgent[] = (resp.agents || []).map(a => ({
-          ip: String(a.ip || ''),
-          port: Number(a.port ?? 9988),
-          hwid: String(a.hwid || ''),
-          hostname: String(a.hostname || a.ip || ''),
-          mac: String(a.mac || '').toUpperCase(),
-          paired: Boolean(a.paired),
-          samePcLinked: Boolean(a.samePcLinked ?? a.same_pc_linked),
-          latencyMs: Number(a.latencyMs ?? a.latency_ms ?? 1),
-        }));
-        setDiscoveredAgents(list);
-        appendLog(L(`LAN 자동 탐지 완료: ${list.length}대 발견`, `LAN discovery complete: ${list.length} agent(s)`));
-      } else {
-        const res = await fetch('/api/fleet/discover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ timeoutMs: 1500 }),
-        });
-        const data = (await res.json()) as { ok: boolean; agents?: Record<string, unknown>[]; message?: string };
-        if (!res.ok || !data.ok) throw new Error(data.message || L('LAN 탐지 실패', 'LAN discovery failed'));
-        const list: DiscoveredLanAgent[] = (data.agents || []).map(a => ({
-          ip: String(a.ip || ''),
-          port: Number(a.port ?? 9988),
-          hwid: String(a.hwid || ''),
-          hostname: String(a.hostname || a.ip || ''),
-          mac: String(a.mac || '').toUpperCase(),
-          paired: Boolean(a.paired),
-          samePcLinked: Boolean(a.samePcLinked ?? a.same_pc_linked),
-          latencyMs: Number(a.latencyMs ?? a.latency_ms ?? 1),
-        }));
-        setDiscoveredAgents(list);
-        appendLog(L(`LAN 자동 탐지 완료: ${list.length}대 발견`, `LAN discovery complete: ${list.length} agent(s)`));
-      }
-      await refreshPairingRequests();
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    } finally {
-      setIsDiscovering(false);
-    }
-  };
-
-  const handleSendPairRequest = async (agent: DiscoveredLanAgent) => {
-    try {
-      onPlaySound?.('buttonClick');
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc(
-          'send_pair_request',
-          { target_ip: agent.ip, port: agent.port || 9988 },
-          5000
-        );
-        if (!resp?.ok) throw new Error(String(resp?.message || L('페어링 요청 실패', 'Pairing request failed')));
-        const req = normalizePairRequest(resp);
-        setPairingRequests(prev => [req, ...prev.filter(x => x.reqId !== req.reqId)]);
-        appendLog(L(`연결 승인 요청 발송 (${agent.ip}, 확인 코드 ${req.sasCode})`, `Sent pairing request to ${agent.ip} (SAS ${req.sasCode})`));
-        onToast?.(L(`${agent.hostname || agent.ip}에 확인 코드 [${req.sasCode}] 요청을 보냈습니다.`, `Pairing SAS [${req.sasCode}] sent to ${agent.ip}`), 'info');
-      } else {
-        const res = await fetch('/api/fleet/pair', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ targetIp: agent.ip, port: agent.port || 9988 }),
-        });
-        const data = (await res.json()) as Record<string, unknown>;
-        if (!res.ok || !data.ok) throw new Error(String(data.message || L('페어링 요청 실패', 'Pairing request failed')));
-        const req = normalizePairRequest(data);
-        setPairingRequests(prev => [req, ...prev.filter(x => x.reqId !== req.reqId)]);
-        appendLog(L(`연결 승인 요청 발송 (${agent.ip}, 확인 코드 ${req.sasCode})`, `Sent pairing request to ${agent.ip} (SAS ${req.sasCode})`));
-        onToast?.(L(`${agent.hostname || agent.ip}에 확인 코드 [${req.sasCode}] 요청을 보냈습니다.`, `Pairing SAS [${req.sasCode}] sent to ${agent.ip}`), 'info');
-      }
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
-
-  const handleCancelQueuedCommand = async (queueId: string) => {
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ ok: boolean }>('cancel_pending_command', { queue_id: queueId });
-        if (!resp?.ok) throw new Error(L('대기 명령 취소 실패', 'Failed to cancel queued command'));
-      } else {
-        const res = await fetch(`/api/fleet/queue/${encodeURIComponent(queueId)}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error(L('대기 명령 취소 실패', 'Failed to cancel queued command'));
-      }
-      await refreshPendingQueue();
-      await hydrateRosterFromBackend(false);
-      onPlaySound?.('buttonClick');
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
-
-  const handleOpenRemoteRules = async (ip: string) => {
-    const port = getPortForIp(ip);
-    setRulesTargetIp(ip);
-    setShowRulesDrawer(true);
-    setRulesLoading(true);
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{
-          ok: boolean;
-          offline?: boolean;
-          queued?: boolean;
-          message?: string;
-          rules?: Record<string, unknown>[];
-        }>(
-          'query_device_rules',
-          { ip, port },
-          4000
-        );
-        if (!resp?.ok && !resp?.offline && !resp?.queued) {
-          throw new Error(resp?.message || L('원격 규칙 조회 실패', 'Failed to query device rules'));
-        }
-        setRemoteRules((resp.rules || []).map(normalizeRemoteRule));
-        if (resp?.offline) {
-          onToast?.(L('오프라인 상태여서 마지막 캐시 규칙을 표시합니다.', 'Host offline; displaying cached rules.'), 'info');
-        }
-      } else {
-        const res = await fetch('/api/fleet/rules', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ip, port }),
-        });
-        const data = (await res.json()) as {
-          ok: boolean;
-          offline?: boolean;
-          queued?: boolean;
-          message?: string;
-          rules?: Record<string, unknown>[];
-        };
-        if (!res.ok || (!data.ok && !data.offline && !data.queued)) {
-          throw new Error(data.message || L('원격 규칙 조회 실패', 'Failed to query device rules'));
-        }
-        setRemoteRules((data.rules || []).map(normalizeRemoteRule));
-        if (data.offline) {
-          onToast?.(L('오프라인 상태여서 마지막 캐시 규칙을 표시합니다.', 'Host offline; displaying cached rules.'), 'info');
-        }
-      }
-      onPlaySound?.('buttonClick');
-    } catch (err) {
-      setRemoteRules([]);
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    } finally {
-      setRulesLoading(false);
-    }
-  };
-
-  const handleSyncRemoteRules = async (rulesToSync: RemoteScheduleRule[]) => {
-    if (!rulesTargetIp) return;
-    const port = getPortForIp(rulesTargetIp);
-    try {
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ ok: boolean; queued?: boolean; message?: string }>(
-          'sync_device_rules',
-          {
-            ip: rulesTargetIp,
-            port,
-            op: 'replace',
-            queue_if_offline: true,
-            rules: rulesToSync.map(r => ({
-              id: r.id,
-              rule_name: r.ruleName,
-              cmd: r.cmd,
-              time: r.scheduleTime,
-              schedule_time: r.scheduleTime,
-              days_csv: r.daysCsv,
-              enabled: r.enabled,
-              force_close: r.forceClose,
-            })),
-          },
-          4000
-        );
-        if (!resp?.ok && !resp?.queued) throw new Error(resp?.message || L('규칙 동기화 실패', 'Rule sync failed'));
-        onPlaySound?.('actionSuccess');
-        appendLog(
-          resp.queued
-            ? L(`[대기 큐 등록] ${rulesTargetIp} 규칙 ${rulesToSync.length}건 부팅 시 자동 동기화 예정`, `[Queued] ${rulesToSync.length} rule(s) for ${rulesTargetIp}`)
-            : L(`[규칙 동기화] ${rulesTargetIp}에 규칙 ${rulesToSync.length}건 반영 완료`, `[Rules Synced] Applied ${rulesToSync.length} rule(s) to ${rulesTargetIp}`)
-        );
-        onToast?.(
-          resp.queued
-            ? L('오프라인 상태여서 대기 큐에 등록되었습니다.', 'Host offline; rule sync queued.')
-            : L(`${rulesTargetIp}에 규칙을 동기화했습니다.`, `Synced rules to ${rulesTargetIp}.`),
-          'success'
-        );
-      } else {
-        const res = await fetch('/api/fleet/rules/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ip: rulesTargetIp,
-            port,
-            op: 'replace',
-            queueIfOffline: true,
-            rules: rulesToSync,
-          }),
-        });
-        const data = (await res.json()) as { ok: boolean; queued?: boolean; message?: string };
-        if (!res.ok || (!data.ok && !data.queued)) {
-          throw new Error(data.message || L('규칙 동기화 실패', 'Rule sync failed'));
-        }
-        onPlaySound?.('actionSuccess');
-        appendLog(
-          data.queued
-            ? L(`[대기 큐 등록] ${rulesTargetIp} 규칙 ${rulesToSync.length}건 부팅 시 자동 동기화 예정`, `[Queued] ${rulesToSync.length} rule(s) for ${rulesTargetIp}`)
-            : L(`[규칙 동기화] ${rulesTargetIp}에 규칙 ${rulesToSync.length}건 반영 완료`, `[Rules Synced] Applied ${rulesToSync.length} rule(s) to ${rulesTargetIp}`)
-        );
-        onToast?.(
-          data.queued
-            ? L('오프라인 상태여서 대기 큐에 등록되었습니다.', 'Host offline; rule sync queued.')
-            : L(`${rulesTargetIp}에 규칙을 동기화했습니다.`, `Synced rules to ${rulesTargetIp}.`),
-          'success'
-        );
-      }
-      await refreshPendingQueue();
-      await hydrateRosterFromBackend(false);
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
-
-  const handleRemoteTimerControl = async (action: 'pause' | 'resume' | 'cancel') => {
-    if (selectedIps.length === 0) {
-      onToast?.(L('타이머를 제어할 PC를 먼저 선택해 주세요.', 'Select target PC(s) first.'), 'error');
-      return;
-    }
-    try {
-      onPlaySound?.('buttonClick');
-      if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{
-          ok: boolean;
-          delivered?: number;
-          succeeded?: number;
-          queued?: number;
-          message?: string;
-        }>(
-          'control_device_timer',
-          {
-            ips_csv: selectedIps.map(ip => `${ip}:${getPortForIp(ip)}`).join(','),
-            action,
-            queue_if_offline: true,
-          },
-          4000
-        );
-        if (!resp?.ok) throw new Error(resp?.message || L('원격 타이머 제어 실패', 'Timer control failed'));
-        const okCount = resp.delivered ?? resp.succeeded ?? 0;
-        const qCount = resp.queued ?? 0;
-        const failCount = Math.max(0, selectedIps.length - okCount - qCount);
-        appendLog(
-          L(
-            `[타이머 ${action}] 전달 ${okCount}대 · 대기 큐 ${qCount}대 · 미응답 ${failCount}대`,
-            `[Timer ${action}] ${okCount} OK · ${qCount} queued · ${failCount} failed`
-          )
-        );
-      } else {
-        const res = await fetch('/api/fleet/timer-control', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ targets: selectedIps, action, queueIfOffline: true }),
-        });
-        const data = (await res.json()) as {
-          ok: boolean;
-          delivered?: number;
-          succeeded?: number;
-          queued?: number;
-          hosts?: BackendHostItem[];
-          message?: string;
-        };
-        if (!res.ok || !data.ok) throw new Error(data.message || L('원격 타이머 제어 실패', 'Timer control failed'));
-        if (Array.isArray(data.hosts)) {
-          setDevices(data.hosts.map((h, i) => mapBackendHost(h, i)));
-        }
-        const okCount = data.delivered ?? data.succeeded ?? 0;
-        const qCount = data.queued ?? 0;
-        const failCount = Math.max(0, selectedIps.length - okCount - qCount);
-        appendLog(
-          L(
-            `[타이머 ${action}] 전달 ${okCount}대 · 대기 큐 ${qCount}대 · 미응답 ${failCount}대`,
-            `[Timer ${action}] ${okCount} OK · ${qCount} queued · ${failCount} failed`
-          )
-        );
-      }
-      await refreshPendingQueue();
-      await hydrateRosterFromBackend(false);
-    } catch (err) {
-      onToast?.(String(err instanceof Error ? err.message : err), 'error');
-    }
-  };
+  const remote = useFleetRemoteActions({
+    L,
+    selectedIps,
+    getPortForIp,
+    setDevices,
+    setPairingRequests: realtime.setPairingRequests,
+    refreshPairingRequests: realtime.refreshPairingRequests,
+    refreshPendingQueue: realtime.refreshPendingQueue,
+    hydrateRosterFromBackend: realtime.hydrateRosterFromBackend,
+    appendLog,
+    onToast,
+    onPlaySound,
+  });
+  rulesTargetIpRef.current = remote.rulesTargetIp;
+  setRemoteRulesRef.current = remote.setRemoteRules;
 
   const handleClearConsoleLogs = useCallback(() => {
     if (onClearConsoleLogs) {
@@ -1505,14 +634,16 @@ export function useLabNetworkFleet({
     devices,
     selectedIps,
     setSelectedIps,
-    localInterface,
-    beaconActive,
+    localInterface: realtime.localInterface,
+    beaconActive: realtime.beaconActive,
     viewMode,
     setViewMode,
     gridCols,
     setGridCols,
     groupFilter,
     setGroupFilter,
+    tagFilter,
+    setTagFilter,
     statusFilter,
     setStatusFilter,
     searchQuery,
@@ -1528,77 +659,82 @@ export function useLabNetworkFleet({
     batchRunning,
     batchProgress,
     lastBatchAction,
-    showAddHost,
-    setShowAddHost,
-    addIp,
-    setAddIp,
-    addPort,
-    setAddPort,
-    addSeatNo,
-    setAddSeatNo,
-    addHostname,
-    setAddHostname,
-    addMac,
-    setAddMac,
-    addGroup,
-    setAddGroup,
-    showRangeScanner,
-    setShowRangeScanner,
-    rangeStartIp,
-    setRangeStartIp,
-    rangeEndIp,
-    setRangeEndIp,
-    rangeSeatPrefix,
-    setRangeSeatPrefix,
-    rangeGroup,
-    setRangeGroup,
-    scanOnlyReachable,
-    setScanOnlyReachable,
-    showDiscoveryDrawer,
-    setShowDiscoveryDrawer,
-    isDiscovering,
-    discoveredAgents,
-    pairingRequests,
-    showQueueDrawer,
-    setShowQueueDrawer,
-    pendingQueue,
-    showRulesDrawer,
-    setShowRulesDrawer,
-    rulesTargetIp,
-    rulesLoading,
-    remoteRules,
-    setRemoteRules,
-    newRemoteRuleName,
-    setNewRemoteRuleName,
-    newRemoteRuleTime,
-    setNewRemoteRuleTime,
-    newRemoteRuleCmd,
-    setNewRemoteRuleCmd,
-    newRemoteRuleDays,
-    setNewRemoteRuleDays,
+    showAddHost: roster.showAddHost,
+    setShowAddHost: roster.setShowAddHost,
+    addIp: roster.addIp,
+    setAddIp: roster.setAddIp,
+    addPort: roster.addPort,
+    setAddPort: roster.setAddPort,
+    addSeatNo: roster.addSeatNo,
+    setAddSeatNo: roster.setAddSeatNo,
+    addHostname: roster.addHostname,
+    setAddHostname: roster.setAddHostname,
+    addMac: roster.addMac,
+    setAddMac: roster.setAddMac,
+    addGroup: roster.addGroup,
+    setAddGroup: roster.setAddGroup,
+    addTags: roster.addTags,
+    setAddTags: roster.setAddTags,
+    showRangeScanner: roster.showRangeScanner,
+    setShowRangeScanner: roster.setShowRangeScanner,
+    rangeStartIp: roster.rangeStartIp,
+    setRangeStartIp: roster.setRangeStartIp,
+    rangeEndIp: roster.rangeEndIp,
+    setRangeEndIp: roster.setRangeEndIp,
+    rangeSeatPrefix: roster.rangeSeatPrefix,
+    setRangeSeatPrefix: roster.setRangeSeatPrefix,
+    rangeGroup: roster.rangeGroup,
+    setRangeGroup: roster.setRangeGroup,
+    scanOnlyReachable: roster.scanOnlyReachable,
+    setScanOnlyReachable: roster.setScanOnlyReachable,
+    showDiscoveryDrawer: remote.showDiscoveryDrawer,
+    setShowDiscoveryDrawer: remote.setShowDiscoveryDrawer,
+    isDiscovering: remote.isDiscovering,
+    discoveredAgents: remote.discoveredAgents,
+    pairingRequests: realtime.pairingRequests,
+    showQueueDrawer: remote.showQueueDrawer,
+    setShowQueueDrawer: remote.setShowQueueDrawer,
+    pendingQueue: realtime.pendingQueue,
+    showRulesDrawer: remote.showRulesDrawer,
+    setShowRulesDrawer: remote.setShowRulesDrawer,
+    rulesTargetIp: remote.rulesTargetIp,
+    rulesLoading: remote.rulesLoading,
+    remoteRules: remote.remoteRules,
+    setRemoteRules: remote.setRemoteRules,
+    newRemoteRuleName: remote.newRemoteRuleName,
+    setNewRemoteRuleName: remote.setNewRemoteRuleName,
+    newRemoteRuleTime: remote.newRemoteRuleTime,
+    setNewRemoteRuleTime: remote.setNewRemoteRuleTime,
+    newRemoteRuleCmd: remote.newRemoteRuleCmd,
+    setNewRemoteRuleCmd: remote.setNewRemoteRuleCmd,
+    newRemoteRuleDays: remote.newRemoteRuleDays,
+    setNewRemoteRuleDays: remote.setNewRemoteRuleDays,
     setSortBy,
     setSortDesc,
     consoleLogs,
-    fileInputRef,
+    fileInputRef: roster.fileInputRef,
     groups,
+    allTags,
+    groupSummaries,
     filteredDevices,
     kpis,
-    refreshPendingQueue,
+    refreshPendingQueue: realtime.refreshPendingQueue,
     runBatchOnTargets,
     runStaggeredWol,
-    handleRunRangeScan,
-    handleUpsertHost,
-    handleRemoveSelectedHosts,
-    handleClearRoster,
-    handleExportCsv,
-    handleImportCsvFile,
-    toggleSelectIp,
-    handleDiscoverLanAgents,
-    handleSendPairRequest,
-    handleCancelQueuedCommand,
-    handleOpenRemoteRules,
-    handleSyncRemoteRules,
-    handleRemoteTimerControl,
+    handleRunRangeScan: roster.handleRunRangeScan,
+    handleUpsertHost: roster.handleUpsertHost,
+    handleRemoveSelectedHosts: roster.handleRemoveSelectedHosts,
+    handleClearRoster: roster.handleClearRoster,
+    handleExportCsv: roster.handleExportCsv,
+    handleImportCsvFile: roster.handleImportCsvFile,
+    handleBulkAssignMeta: roster.handleBulkAssignMeta,
+    toggleSelectIp: roster.toggleSelectIp,
+    handleDiscoverLanAgents: remote.handleDiscoverLanAgents,
+    handleSendPairRequest: remote.handleSendPairRequest,
+    handleCancelQueuedCommand: remote.handleCancelQueuedCommand,
+    handleOpenRemoteRules: remote.handleOpenRemoteRules,
+    handleSyncRemoteRules: remote.handleSyncRemoteRules,
+    handleRemoteTimerControl: remote.handleRemoteTimerControl,
     handleClearConsoleLogs,
   };
 }

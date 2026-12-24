@@ -437,7 +437,27 @@ static void testSelfUpdaterAndUserConfirmation() {
     PC_REQUIRE(denied.find("\"ok\": false") != std::string::npos);
     PC_REQUIRE(denied.find("\"user_declined\": true") != std::string::npos);
 
-    // 5b) With user_confirmed=true & matching PE+SHA256, succeeds verification & staging
+    // 5a-2) Untrusted non-HTTPS URL rejected even when user_confirmed=true
+    std::string bad_url = host.handleWebRpcMessage(
+        "{\"id\":\"u2\",\"method\":\"perform_self_update\","
+        "\"tag_name\":\"v3.1.0\","
+        "\"download_url\":\"http://evil.example.com/setup.exe\","
+        "\"installer_filename\":\"PowerController_Setup_v3.1.0.exe\","
+        "\"user_confirmed\":true}"
+    );
+    PC_REQUIRE(bad_url.find("\"ok\": false") != std::string::npos);
+    PC_REQUIRE(bad_url.find("\"stage\": \"validate\"") != std::string::npos);
+
+    // 5a-3) Auto-update check preference RPC toggles cleanly
+    std::string au_def = host.handleWebRpcMessage("{\"id\":\"au1\",\"method\":\"get_auto_update_check\"}");
+    PC_REQUIRE(au_def.find("\"enabled\": true") != std::string::npos);
+    std::string au_off = host.handleWebRpcMessage("{\"id\":\"au2\",\"method\":\"set_auto_update_check\",\"enabled\":false}");
+    PC_REQUIRE(au_off.find("\"ok\": true") != std::string::npos && au_off.find("\"enabled\": false") != std::string::npos);
+    PC_REQUIRE(!host.isAutoUpdateCheckEnabled());
+    std::string au_on = host.handleWebRpcMessage("{\"id\":\"au3\",\"method\":\"set_auto_update_check\",\"enabled\":true}");
+    PC_REQUIRE(au_on.find("\"enabled\": true") != std::string::npos && host.isAutoUpdateCheckEnabled());
+
+    // 5b) With user_confirmed=true & matching PE+SHA256, succeeds verification & staging with progress callbacks
     SelfUpdateRequest req_ok;
     req_ok.tag_name = "v3.1.0";
     req_ok.download_url = manifest_client.download_url;
@@ -449,16 +469,36 @@ static void testSelfUpdaterAndUserConfirmation() {
     req_ok.user_confirmed = true;
     req_ok.silent_install = true;
     req_ok.skip_launch_for_test = true;
-    auto approved = SelfUpdater::performSelfUpdate(req_ok, tmp_updates.string());
+    std::vector<SelfUpdateProgressEvent> progress_events;
+    auto approved = SelfUpdater::performSelfUpdate(
+        req_ok,
+        tmp_updates.string(),
+        nullptr,
+        [&](const SelfUpdateProgressEvent& ev) {
+            progress_events.push_back(ev);
+        }
+    );
     PC_REQUIRE(approved.ok && approved.restarted_to_installer && approved.sha256_hex == expected_sha);
+    PC_REQUIRE(progress_events.size() >= 5);
+    PC_REQUIRE(progress_events.front().stage == "confirm");
+    PC_REQUIRE(progress_events.back().stage == "done" && progress_events.back().percent == 100);
 
-    // 5c) Bad SHA-256 rejected
+    // 5c) Bad SHA-256 rejected and emits error progress event
     std::string bad_sha = expected_sha;
     bad_sha[0] = (bad_sha[0] == 'a') ? 'b' : 'a';
     SelfUpdateRequest req_bad = req_ok;
     req_bad.expected_sha256 = bad_sha;
-    auto rejected_hash = SelfUpdater::performSelfUpdate(req_bad, tmp_updates.string());
+    std::vector<SelfUpdateProgressEvent> bad_events;
+    auto rejected_hash = SelfUpdater::performSelfUpdate(
+        req_bad,
+        tmp_updates.string(),
+        nullptr,
+        [&](const SelfUpdateProgressEvent& ev) {
+            bad_events.push_back(ev);
+        }
+    );
     PC_REQUIRE(!rejected_hash.ok && rejected_hash.stage == "verify");
+    PC_REQUIRE(!bad_events.empty() && bad_events.back().stage == "error");
 
     // 6. Role isolation checks for ClientAgent vs NetworkScheduler
     std::string client_info = host.handleWebRpcMessage("{\"id\":\"r1\",\"method\":\"get_host_info\"}");

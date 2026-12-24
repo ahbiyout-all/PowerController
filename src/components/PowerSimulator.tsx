@@ -130,11 +130,26 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
     }
   }, [complete, autoCloseSec, onClose]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const CurrentIcon = meta.icon;
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070e17] text-white select-none">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={meta.title}
+        className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070e17] text-white select-none"
+      >
         {/* Soft custom color-glowing background ambient light */}
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-600/10 rounded-full blur-[130px]" />
         <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-[130px]" />
@@ -179,7 +194,14 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
               </div>
               
               {/* Progress Bar */}
-              <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden mb-3">
+              <div
+                role="progressbar"
+                aria-label={meta.title}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round((Math.min(step, steps.length) / steps.length) * 100)}
+                className="w-full h-2 bg-white/10 rounded-full overflow-hidden mb-3"
+              >
                 <motion.div
                   className="h-full bg-blue-500 rounded-full"
                   initial={{ width: 0 }}
@@ -206,6 +228,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
             {/* Instant Emergency Force Cancel */}
             <button
               id="btn-simulation-cancel"
+              type="button"
               onClick={onClose}
               className="px-5 py-2.5 bg-white/10 hover:bg-white/15 active:scale-95 border border-white/10 hover:border-white/20 rounded-xl text-xs font-semibold tracking-wide transition-all cursor-pointer"
             >
@@ -237,6 +260,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
             <div className="flex gap-2.5 w-full">
               <button
                 id="btn-sim-reset"
+                type="button"
                 onClick={onRestartSimulation}
                 className="flex-1 py-3 bg-blue-600 hover:bg-blue-500 active:scale-95 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-blue-600/30 font-display"
               >
@@ -245,6 +269,7 @@ export default function PowerSimulator({ mode, onClose, onRestartSimulation, lan
               </button>
               <button
                 id="btn-sim-exit"
+                type="button"
                 onClick={onClose}
                 className="flex-1 py-3 bg-white/10 hover:bg-white/15 active:scale-95 border border-white/10 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer font-display"
               >

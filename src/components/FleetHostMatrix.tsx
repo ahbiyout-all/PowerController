@@ -1,8 +1,13 @@
 import React from 'react';
-import { Check, Clock, Pause, RotateCcw } from 'lucide-react';
+import { Clock, Pause, RotateCcw } from 'lucide-react';
 import { LabDevice, ThemeType } from '../types';
 import { AppLang } from '../utils/i18n';
-import { formatTimerShort, type LocalInterfaceInfo } from '../utils/fleetRosterUtils';
+import {
+  formatLatencyBadge,
+  formatTimerShort,
+  getTagChipColor,
+  type LocalInterfaceInfo,
+} from '../utils/fleetRosterUtils';
 
 export interface FleetBatchActionOpts {
   kind: 'power' | 'profile' | 'poll' | 'clear';
@@ -37,6 +42,7 @@ export interface FleetHostMatrixProps {
     rulesAdded?: number;
   } | null;
   onToggleSelectIp: (ip: string) => void;
+  onToggleSelectAllVisible?: () => void;
   onSortColumn: (col: 'seatNo' | 'ip' | 'status' | 'rulesCount') => void;
   onOpenAddHost: () => void;
   onOpenRangeScanner: () => void;
@@ -66,6 +72,7 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
   batchProgress,
   lastBatchAction,
   onToggleSelectIp,
+  onToggleSelectAllVisible,
   onSortColumn,
   onOpenAddHost,
   onOpenRangeScanner,
@@ -75,6 +82,8 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
   onClearRoster,
 }) => {
   const L = (ko: string, en: string) => (lang === 'en' ? en : ko);
+  const allVisibleSelected =
+    filteredDevices.length > 0 && filteredDevices.every((pc) => selectedIps.includes(pc.ip));
 
   return (
     <div className="lg:col-span-8 space-y-2.5 min-w-0">
@@ -145,18 +154,24 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                 ? 'bg-slate-100 border-slate-300 opacity-80'
                 : 'bg-[#11151f] border-[#23293a] opacity-75';
 
+              const latBadge = formatLatencyBadge(pc.latencyMs, pc.status, lang, isLight);
+              const hostTags = pc.tags || [];
+              const visibleTags = hostTags.slice(0, 2);
+              const extraTags = Math.max(0, hostTags.length - visibleTags.length);
+
               return (
                 <button
                   key={pc.ip}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onToggleSelectIp(pc.ip)}
-                  title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · MAC: ${pc.mac || '-'} · ${pc.lastError || pc.lastAck || ''}`}
-                  className={`text-left border rounded p-1.5 transition-colors cursor-pointer select-none flex flex-col justify-between gap-0.5 ${tileStyle}`}
+                  title={`${pc.seatNo} · ${pc.ip} · ${pc.hostname} · ${pc.group}${hostTags.length ? ` [${hostTags.map(t => `#${t}`).join(' ')}]` : ''} · MAC: ${pc.mac || '-'} · ${latBadge.title} · ${pc.lastError || pc.lastAck || ''}`}
+                  className={`text-left border rounded p-1.5 transition-colors cursor-pointer select-none flex flex-col justify-between gap-0.5 pc-card-lift ${tileStyle}`}
                 >
                   <div className="flex items-center justify-between gap-1 w-full">
                     <span className="font-mono tabular-nums font-bold text-[10px] truncate">{pc.seatNo}</span>
                     <span
-                      className={`font-mono text-[9px] font-bold shrink-0 ${
+                      className={`font-mono text-[9px] font-bold shrink-0 inline-flex items-center gap-1 ${
                         pc.status === 'online'
                           ? isLight
                             ? 'text-emerald-700'
@@ -168,16 +183,42 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                           : subText
                       }`}
                     >
+                      {pc.status === 'online' && (
+                        <span className="relative inline-flex w-1.5 h-1.5 rounded-full bg-emerald-500 pc-status-ping" />
+                      )}
                       {pc.status === 'online' ? 'ON' : pc.status === 'failed' ? 'ERR' : 'OFF'}
                     </span>
                   </div>
-                  <div
-                    className={`font-mono tabular-nums text-[10px] font-semibold truncate ${
-                      isLight ? 'text-blue-700' : 'text-blue-400'
-                    }`}
-                  >
-                    {shortIp}
+                  <div className="flex items-center justify-between gap-1 w-full">
+                    <span
+                      className={`font-mono tabular-nums text-[10px] font-semibold truncate ${
+                        isLight ? 'text-blue-700' : 'text-blue-400'
+                      }`}
+                    >
+                      {shortIp}
+                    </span>
+                    <span
+                      title={latBadge.title}
+                      className={`font-mono tabular-nums text-[8.5px] font-bold px-1 rounded border leading-tight shrink-0 ${latBadge.badgeClass}`}
+                    >
+                      {latBadge.label}
+                    </span>
                   </div>
+                  {visibleTags.length > 0 && (
+                    <div className="flex items-center gap-0.5 overflow-hidden">
+                      {visibleTags.map(tag => (
+                        <span
+                          key={tag}
+                          className={`text-[8px] font-mono px-1 rounded border leading-tight truncate max-w-[54px] ${getTagChipColor(tag, isLight)}`}
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                      {extraTags > 0 && (
+                        <span className={`text-[8px] font-mono shrink-0 ${subText}`}>+{extraTags}</span>
+                      )}
+                    </div>
+                  )}
                   <div className={`text-[9px] font-mono tabular-nums truncate flex items-center gap-1 ${subText}`}>
                     {pc.timerRunning && pc.remainingSeconds ? (
                       <>
@@ -190,8 +231,8 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                         {pc.timerPaused && <span className="text-amber-500">II</span>}
                       </>
                     ) : (
-                      <span>
-                        {`R:${pc.rulesCount} · ${pc.latencyMs ? `${pc.latencyMs}ms` : '-'}${
+                      <span className="truncate">
+                        {`${pc.group || 'Default'} · R:${pc.rulesCount}${
                           pc.sessionConnected ? ' · S' : ''
                         }${pc.queuedCount && pc.queuedCount > 0 ? ` · Q${pc.queuedCount}` : ''}`}
                       </span>
@@ -207,7 +248,14 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
               <thead className={`sticky top-0 z-10 border-b ${cardSurface}`}>
                 <tr>
                   <th className="py-2 px-2 w-7">
-                    <Check className="w-3 h-3" />
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={() => onToggleSelectAllVisible?.()}
+                      aria-label={L('표시된 전체 선택/해제', 'Select or deselect all visible hosts')}
+                      title={L('표시된 전체 선택/해제', 'Select or deselect all visible hosts')}
+                      className="rounded cursor-pointer"
+                    />
                   </th>
                   <th className="py-2 px-2 cursor-pointer" onClick={() => onSortColumn('seatNo')}>
                     {L('좌석', 'Seat')}
@@ -216,10 +264,12 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                     IP
                   </th>
                   <th className="py-2 px-2">{L('호스트명', 'Host')}</th>
+                  <th className="py-2 px-2">{L('그룹 / 태그', 'Group / Tags')}</th>
                   <th className="py-2 px-2">MAC (WOL)</th>
                   <th className="py-2 px-2 cursor-pointer" onClick={() => onSortColumn('status')}>
                     {L('상태', 'Status')}
                   </th>
+                  <th className="py-2 px-2">{L('지연', 'Latency')}</th>
                   <th className="py-2 px-2">{L('타이머', 'Timer')}</th>
                   <th className="py-2 px-2 cursor-pointer" onClick={() => onSortColumn('rulesCount')}>
                     {L('규칙', 'Rules')}
@@ -230,6 +280,8 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
               <tbody className={`divide-y ${dividerBorder}`}>
                 {filteredDevices.map(pc => {
                   const isSelected = selectedIps.includes(pc.ip);
+                  const latBadge = formatLatencyBadge(pc.latencyMs, pc.status, lang, isLight);
+                  const hostTags = pc.tags || [];
                   return (
                     <tr
                       key={pc.ip}
@@ -245,11 +297,35 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                       }`}
                     >
                       <td className="py-1.5 px-2">
-                        <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {}}
+                          aria-label={L(`${pc.seatNo} (${pc.ip}) 선택`, `Select ${pc.seatNo} (${pc.ip})`)}
+                          className="rounded cursor-pointer"
+                        />
                       </td>
                       <td className="py-1.5 px-2 font-bold">{pc.seatNo}</td>
                       <td className={`py-1.5 px-2 ${isLight ? 'text-blue-700' : 'text-blue-400'}`}>{pc.ip}</td>
                       <td className="py-1.5 px-2 font-sans">{pc.hostname}</td>
+                      <td className="py-1.5 px-2 font-sans">
+                        <div className="flex flex-wrap items-center gap-1 max-w-[160px]">
+                          <span className={`text-[10px] font-semibold ${subText}`}>{pc.group || 'Default'}</span>
+                          {hostTags.slice(0, 2).map(tag => (
+                            <span
+                              key={tag}
+                              className={`text-[9px] font-mono px-1 rounded border leading-tight ${getTagChipColor(tag, isLight)}`}
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                          {hostTags.length > 2 && (
+                            <span className={`text-[9px] font-mono ${subText}`} title={hostTags.map(t => `#${t}`).join(' ')}>
+                              +{hostTags.length - 2}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className={`py-1.5 px-2 ${subText}`}>{pc.mac || '-'}</td>
                       <td className="py-1.5 px-2 font-sans font-bold">
                         <span
@@ -266,9 +342,9 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                           }`}
                         >
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
+                            className={`relative inline-flex w-1.5 h-1.5 rounded-full ${
                               pc.status === 'online'
-                                ? 'bg-emerald-500'
+                                ? 'bg-emerald-500 pc-status-ping'
                                 : pc.status === 'failed'
                                 ? 'bg-red-500'
                                 : 'bg-slate-400'
@@ -280,6 +356,14 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                             ? L('실패', 'Failed')
                             : L('오프라인', 'Offline')}
                           {pc.sessionConnected && <span className={`text-[10px] font-mono ${subText}`}>· 세션</span>}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-2">
+                        <span
+                          title={latBadge.title}
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${latBadge.badgeClass}`}
+                        >
+                          {latBadge.label}
                         </span>
                       </td>
                       <td className="py-1.5 px-2 text-amber-500">
@@ -348,9 +432,16 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
             )}
           </div>
         </div>
-        <div className={`w-full h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}>
+        <div
+          role="progressbar"
+          aria-label={L('일괄 작업 진행률', 'Batch operation progress')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}
+          className={`w-full h-1.5 rounded-full overflow-hidden ${isLight ? 'bg-black/10' : 'bg-white/10'}`}
+        >
           <div
-            className={`h-full transition-all duration-200 ${batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+            className={`h-full transition-all duration-200 ${batchProgress.fail > 0 ? 'bg-amber-500' : 'bg-emerald-500'} ${batchRunning ? 'pc-shimmer-bar' : ''}`}
             style={{
               width: batchProgress.total > 0 ? `${Math.round((batchProgress.done / batchProgress.total) * 100)}%` : '0%',
             }}

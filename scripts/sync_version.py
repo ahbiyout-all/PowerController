@@ -7,8 +7,10 @@ Propagates version from package.json to all codebase, installer, C++, Python, an
   - main.py / network_scheduler.py / installer.py (APP_VERSION)
   - index.html & public/manifest.json
   - PowerController.iss & PowerNetworkScheduler.iss (#define MyAppVersion)
-  - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
-  - Register_Firewall_Rules.bat, scripts/build_all_platforms.bat, push_to_github.sh, push_to_github.ps1, github_sync.py
+  - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/include/pc_v3/self_updater.hpp, cpp/src/self_updater.cpp
+  - cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
+  - Register_Firewall_Rules.bat, build.bat, build_cpp.bat, scripts/build_packages.py, scripts/clean_github_release_assets.py
+  - scripts/build_all_platforms.bat, push_to_github.sh, push_to_github.ps1, github_sync.py
   - .github/workflows/release.yml
   - docs/PATCHNOTES.md & docs/patch_notes.md
   - version_*.txt (Windows version info stamps)
@@ -40,7 +42,7 @@ def sync_versions():
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
-    version = pkg_data.get("version", "3.0.0").strip()
+    version = pkg_data.get("version", "3.1.0").strip()
     major_minor = ".".join(version.split(".")[:2])
     print(f"[*] Base Version (package.json SSOT): v{version}")
 
@@ -110,6 +112,22 @@ def sync_versions():
                 ),
             ),
         )
+    update_file(
+        "cpp/include/pc_v3/self_updater.hpp",
+        lambda s: re.sub(
+            r'((?:current_version|fallback_tag)\s*=\s*")\d+\.\d+\.\d+(")',
+            rf'\g<1>{version}\g<2>',
+            s,
+        ),
+    )
+    update_file(
+        "cpp/src/self_updater.cpp",
+        lambda s: re.sub(
+            r'(clean_tag\s*=\s*"v)\d+\.\d+\.\d+(")',
+            rf'\g<1>{version}\g<2>',
+            s,
+        ),
+    )
 
     # 5. HTML & PWA Manifest
     update_file(
@@ -168,16 +186,94 @@ def sync_versions():
         lambda s: re.sub(r'return "\d+\.\d+\.\d+"', f'return "{version}"', s),
     )
     update_file(
+        "build.bat",
+        lambda s: re.sub(
+            r'(set "APP_VERSION=)\d+\.\d+\.\d+(")',
+            rf'\g<1>{version}\g<2>',
+            re.sub(
+                r"(v=')[0-9]+\.[0-9]+\.[0-9]+(')",
+                rf'\g<1>{version}\g<2>',
+                re.sub(
+                    r"(\.get\('version',\s*')[0-9]+\.[0-9]+\.[0-9]+(')",
+                    rf'\g<1>{version}\g<2>',
+                    s,
+                ),
+            ),
+        ),
+    )
+    update_file(
+        "build_cpp.bat",
+        lambda s: re.sub(
+            r'(PowerController Commercial v)\d+\.\d+\.\d+',
+            rf'\g<1>{version}',
+            s,
+        ),
+    )
+    update_file(
+        "scripts/build_packages.py",
+        lambda s: re.sub(
+            r'(Commercial(?:\s+C\+\+20)?\s+v)\d+\.\d+\.\d+',
+            rf'\g<1>{version}',
+            re.sub(
+                r'(\.get\("version",\s*")\d+\.\d+\.\d+(")',
+                rf'\g<1>{version}\g<2>',
+                re.sub(
+                    r'(return\s+")\d+\.\d+\.\d+(")',
+                    rf'\g<1>{version}\g<2>',
+                    s,
+                ),
+            ),
+        ),
+    )
+    update_file(
+        "scripts/clean_github_release_assets.py",
+        lambda s: re.sub(
+            r'(\.get\("version",\s*")\d+\.\d+\.\d+(")',
+            rf'\g<1>{version}\g<2>',
+            re.sub(
+                r'(return\s+")\d+\.\d+\.\d+(")',
+                rf'\g<1>{version}\g<2>',
+                s,
+            ),
+        ),
+    )
+    update_file(
         ".github/workflows/release.yml",
-        lambda s: re.sub(r"default:\s*'v\d+\.\d+\.\d+'", f"default: 'v{version}'", s),
+        lambda s: re.sub(
+            r"('v)\d+\.\d+\.\d+(')",
+            rf'\g<1>{version}\g<2>',
+            re.sub(
+                r"(\(e\.g\. v)\d+\.\d+\.\d+(\))",
+                rf'\g<1>{version}\g<2>',
+                re.sub(r"default:\s*'v\d+\.\d+\.\d+'", f"default: 'v{version}'", s),
+            ),
+        ),
     )
 
-    # 7. Docs changelog headers
+    # 7. Docs changelog headers & README.md
     for doc in ("docs/PATCHNOTES.md", "docs/patch_notes.md"):
         update_file(
             doc,
             lambda s: re.sub(r'## \[v[0-9]+(?:\.[0-9]+)*[^\]]*\]', f'## [v{version}]', s, count=1),
         )
+    update_file(
+        "README.md",
+        lambda s: re.sub(
+            r'PowerController_Setup_v\d+\.\d+\.\d+\.exe',
+            f'PowerController_Setup_v{version}.exe',
+            re.sub(
+                r'PowerNetworkScheduler_Setup_v\d+\.\d+\.\d+\.exe',
+                f'PowerNetworkScheduler_Setup_v{version}.exe',
+                re.sub(
+                    r'^# PowerController v\d+\.\d+\.\d+',
+                    f'# PowerController v{version}',
+                    s,
+                    count=1,
+                    flags=re.MULTILINE,
+                ),
+            ),
+        ),
+    )
 
     # 8. Windows PE resource version_*.txt files
     v_parts = version.split(".")

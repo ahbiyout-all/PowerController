@@ -72,6 +72,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   const [confirmResetArmed, setConfirmResetArmed] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedHwid, setCopiedHwid] = useState(false);
+  const [copiedAudit, setCopiedAudit] = useState(false);
 
   useEffect(() => {
     setKeyInput(licenseInfo.licenseKey || '');
@@ -86,6 +87,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       setFeedback(null);
       setConfirmResetArmed(false);
       setShowSecret(false);
+      setCopiedAudit(false);
     }
   }, [isOpen]);
 
@@ -214,6 +216,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={L('라이선스 & 보안 관제 센터', 'License & Security Center')}
         className={`w-full max-w-[780px] rounded-xl border shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ${surfaceBg}`}
       >
         {/* Modal Header */}
@@ -323,7 +326,12 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 {feedback.ok ? <ShieldCheck className="w-4 h-4 shrink-0" /> : <ShieldAlert className="w-4 h-4 shrink-0" />}
                 <span>{feedback.text}</span>
               </span>
-              <button type="button" onClick={() => setFeedback(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
+              <button
+                type="button"
+                aria-label={L('알림 닫기', 'Dismiss feedback')}
+                onClick={() => setFeedback(null)}
+                className="opacity-70 hover:opacity-100 cursor-pointer"
+              >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -486,9 +494,30 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
 
             {/* Security Audit Log Table */}
             <div className={`border rounded-md p-2.5 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1 ${inputBg}`}>
-              <div className={`flex items-center gap-1.5 pb-1 border-b border-gray-500/15 font-bold ${mutedText}`}>
-                <Terminal className="w-3.5 h-3.5" />
-                <span>{L('보안 감사 이벤트 스트림 (ReplayGuard v3.0)', 'Security Audit Feed (ReplayGuard v3.0)')}</span>
+              <div className={`flex items-center justify-between gap-1.5 pb-1 border-b border-gray-500/15 font-bold ${mutedText}`}>
+                <div className="flex items-center gap-1.5">
+                  <Terminal className="w-3.5 h-3.5" />
+                  <span>{L('보안 감사 이벤트 스트림 (ReplayGuard v3.0)', 'Security Audit Feed (ReplayGuard v3.0)')}</span>
+                </div>
+                {securityEvents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = securityEvents
+                        .map(ev => `[${ev.timestamp}] [${ev.status}] ${ev.sourceIp} — ${ev.detail}`)
+                        .join('\n');
+                      navigator.clipboard?.writeText(text);
+                      setCopiedAudit(true);
+                      setTimeout(() => setCopiedAudit(false), 1800);
+                    }}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${inputBg}`}
+                    aria-label={L('감사 로그 복사', 'Copy Audit Feed')}
+                    title={L('감사 로그 복사', 'Copy Audit Feed')}
+                  >
+                    {copiedAudit ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedAudit ? L('복사됨', 'Copied') : L('복사', 'Copy')}</span>
+                  </button>
+                )}
               </div>
               {securityEvents.length === 0 ? (
                 <div className={mutedText}>

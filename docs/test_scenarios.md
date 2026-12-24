@@ -1,6 +1,6 @@
 # PowerController v3.0 테스트 시나리오 및 단위 테스트 명세
 
-본 문서는 **PowerController v3.0.1** 및 **PowerNetworkScheduler v3.0.1**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `36/36`, API 통합 검증 `5/5` 통과)
+본 문서는 **PowerController v3.1.0** 및 **PowerNetworkScheduler v3.1.0**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `95/95` — `unit.test.ts` `77/77` · `scriptGenerators.test.ts` `11/11` · `backupHelpers.test.ts` `7/7`, API 통합 검증 `5/5`, C++20 스위트 `10/10` 전 항목 통과)
 
 ---
 
@@ -25,6 +25,19 @@
 | **TS-15** | 서버 LAN 리스너·HWID DHCP 마이그레이션 | `tests/unit.test.ts` | `server/lanListeners.ts` DHCP IP 변경 시 로스터·규칙·큐 이관 및 TCP/UDP 리스너 생명주기 |
 | **TS-16** | 서버 WebSocket 업그레이드·Fleet 라우터 | `tests/unit.test.ts` | `server/wsUpgrade.ts` CSWSH 403 차단·Ping/Pong 제어 프레임, `server/fleetRoutes.ts` SSRF 차단 및 대기 큐 응답 |
 | **TS-17** | UX 공용 헬퍼 유틸리티 (`uxHelpers.ts`) | `tests/unit.test.ts` | 상대 시간 포맷, 정시 예약 오늘/내일 힌트, 파괴적 전원 판별, `once`/매일/요일/간격 규칙 다음 실행일·요약 계산, 설정 미저장 변경 감지 |
+| **TS-18** | 우측 상단 알람 시계 & 트레이 UTF-8 인코딩 | `tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `alarmClockHelpers.ts` 기본값·클램핑·포맷·긴급도·위치 클래스, CMake `/utf-8` 및 한글 트레이 문자열 유니코드 검증 |
+| **TS-19** | 중복 예약 시각 & 비파괴 알람 우선 실행 | `tests/unit.test.ts`, `cpp/apps/power_controller_main.cpp` | 충돌 없는 고유 규칙 ID 생성, 활성 규칙 중복 `HH:MM` 카운트, 비파괴 알람 우선 정렬 및 C++ 다중 인덱스 트리거 검증 |
+| **TS-20** | 사용자 확인 후 셀프 업데이트 (`updateHelpers.ts`) | `tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp` | 자동 확인 기본값·영속화, 건너뛴 버전/수동 확인 모달 게이트, 다운로드 용량 및 한/영 진행 단계 포맷 검증 |
+| **TS-21** | ETA · 빠른 예약 · 검색 필터 · 위젯 재개 & 회귀 | `tests/unit.test.ts` | 완료 예정 시각(`ETA`) 계산, 빠른 예약 24시 롤오버, 규칙·로그 필터링, 컴팩트 위젯 `minimal_bar` 재개 및 테이블 전체 선택 회귀 검증 |
+| **TS-22~TS-29** | 백업·복원, 병합/Undo, 대규모 모듈 분리 & 모달 가드 | `tests/unit.test.ts` | Schema v1 백업 왕복·병합/교체·Undo, 타임스탬프 파일명, `vite.config.ts` 청크 분리, `App`/`Desktop`/`Fleet`/`Server`/`Scripts`/`Backup` 모듈 분리 |
+| **TS-30 / SG-01~11 / BK-01~07** | 모듈화 스크립트 생성기 & 백업 헬퍼 전문 스위트 | `tests/unit.test.ts`, `tests/scriptGenerators.test.ts`, `tests/backupHelpers.test.ts` | `pythonScriptTemplate`, `innoSetupTemplate`, `backupSchema`, `backupMerge` 단일 모듈 검증 및 배럴 re-export 회귀 |
+| **TS-31** | 전 모달·위젯 ARIA 접근성 감사 | `tests/unit.test.ts` | 전 모달 `role="dialog"`/`aria-modal`/`aria-labelledby`/`Escape`, 알람 시계·위젯·라이선스/스마트 어드바이저·오늘의 작업 모달 ARIA 속성 |
+| **TS-32** | 원형 SVG 카운트다운 진행 링 애니메이션 | `tests/unit.test.ts` | `CountdownProgressRing` `stroke-dashoffset` 계산, 웹·데스크톱·컴팩트 위젯 연동 및 일시정지/최종 10초 상태 전환 |
+| **TS-33** | 카테고리별 빠른 프리셋 필터링 | `tests/unit.test.ts` | `quickPresets.ts` 카테고리 매핑(`Quick Breaks`/`Shift Endings`/`Maintenance`), `QuickPresetCategoryFilter` 웹·컴팩트 드롭다운 연동 |
+| **TS-34** | 13차 전수 자아성찰 버그 수정 & `v3.0.1` SSOT 일관성 | `tests/unit.test.ts` | `useCompactWidgetPrefs` 경계 정제·저장, `useDesktopTimerState` 대기 시간 동기화, `CUSTOM_PORT` 가드, 탭/토글/토스트 ARIA, 전 스택 `v3.0.1` SSOT |
+| **TS-35** | 사용자 정의 커스텀 빠른 프리셋 & 라벨 | `tests/unit.test.ts` | `quickPresets.ts` 커스텀 CRUD·정제·24개 상한·병합 그룹, `CustomQuickPresetModal` 최소 1분 검증 및 웹·데스크톱·컴팩트 위젯 연동 |
+| **TS-36** | 주간 스케줄 타임라인 & 충돌 감지 뷰 | `tests/unit.test.ts` | `scheduleTimeline.ts` 요일 파싱(숫자/한/영), `stacked`/`destructive_overlap`/`proximity` 충돌 탐지, 웹·데스크톱 토글 및 마커 수평 분산 |
+| **TS-37** | 관제 그룹·태그·지연시간 배지 & 마이크로 인터랙션 | `tests/unit.test.ts` | `normalizeHostTags`, CSV `;` 왕복, 지연시간 등급(`fast`/`good`/`slow`), 그룹 평균 지연, `/api/fleet/host/meta` 롤백, 필터 초기화, CSS 모션 클래스 |
 
 ---
 
@@ -145,24 +158,105 @@
 - **TS-17-03 (일회성 날짜·다음 실행일·규칙 요약 계산)**: `getTodayIsoLocal`, `computeRuleNextDate`, `summarizeScheduleRules`가 `once`/`daily`/`weekly`/`interval` 규칙의 활성 개수와 가장 빠른 다음 실행 규칙을 정확히 계산하는지 검증.
 - **TS-17-04 (웹 설정 미저장 변경 감지)**: `isWebSettingsDirty`가 기준선 대비 변경 없음(`false`)과 드래프트 필드 변경(`true`)을 정확히 감지하는지 검증.
 
+### TS-18: 우측 상단 알람용 시계 & Windows 트레이 UTF-8 (`src/utils/alarmClockHelpers.ts`, `cpp/`)
+- **TS-18-01 (알람 시계 기본값 및 정규화)**: `DEFAULT_ALARM_CLOCK_SETTINGS` 및 `normalizeAlarmClockSettings`가 우측 상단(`top-right`) 기본 위치, 불투명도(`40~100`), 글자 크기(`14~28`) 경계 클램핑을 정확히 수행하는지 검증.
+- **TS-18-02 (시계 포맷·긴급도·위치 클래스)**: `formatAlarmClockTime`, `formatAlarmClockDate`, `getAlarmClockUrgency`, `getAlarmClockPositionClass`, `formatShortCountdown` 출력 검증.
+- **TS-18-03 (MSVC `/utf-8` & 한글 트레이 UTF-8 정합)**: `cpp/CMakeLists.txt`와 `scripts/build_packages.py`에 `/utf-8` 컴파일러 플래그가 포함되어 Windows 시스템 트레이 한글 깨짐이 방지되는지 소스 회귀 검증.
+
+### TS-19: 예약 시간 중복 적용 & 동시 실행 우선순위 (`src/utils/uxHelpers.ts`, `cpp/apps/power_controller_main.cpp`)
+- **TS-19-01 (고유 규칙 ID 충돌 방지)**: `generateUniqueRuleId`가 동일 밀리초 내 연속 생성에서도 중복 ID를 만들지 않는지 검증.
+- **TS-19-02 (동일 `HH:MM` 중복 횟수 집계)**: `countOverlappingRuleTimes`가 활성화된 규칙의 동일 시각 중복만 정확히 집계하는지 검증.
+- **TS-19-03 (비파괴 알람 우선 실행 & C++ 동시 트리거)**: `sortTriggeredRulesNonDestructiveFirst`가 `alarm`/`notify`를 전원 종료·재시작보다 먼저 배치하고, `power_controller_main.cpp`가 인덱스 기반 `rkey`와 `stable_sort`로 중복 예약 누락 없이 실행하는지 검증.
+
+### TS-20: 사용자 확인 기반 셀프 업데이트 (`src/utils/updateHelpers.ts`)
+- **TS-20-01 (업데이트 확인 설정 영속화)**: `loadAutoUpdatePrefs` / `saveAutoUpdatePrefs`가 `autoCheckOnStartup` 기본값(`true`)과 `skippedVersion`을 저장·복원하는지 검증.
+- **TS-20-02 (확인 모달 자동 열기 게이트)**: `shouldAutoOpenUpdateModal`이 건너뛴 버전의 자동 팝업을 억제하되 수동 확인(`isManualCheck=true`) 또는 더 높은 새 버전(`v3.0.3`)에서는 모달을 열어 사용자 승인을 요청하는지 검증.
+- **TS-20-03 (전송 크기·단계 라벨 포맷)**: `formatUpdateBytes` (`B`/`KB`/`MB`) 및 `getUpdateStageLabel` (`ko`/`en`) 출력 검증.
+
+### TS-21: 완료 예정 시각(ETA) · 빠른 예약 · 규칙/로그 필터 & 위젯·관제 회귀 (`src/utils/uxHelpers.ts`)
+- **TS-21-01 (완료 예정 시각 계산)**: `formatEstimatedCompletionTime`이 `0` 이하에서 `null`, 당일/익일 자정 롤오버 시 `ETA HH:MM:SS` / `완료 예정 내일 HH:MM:SS`를 반환하는지 검증.
+- **TS-21-02 (정시 예약 빠른 타깃)**: `resolveScheduleQuickTarget`이 `+30m`, `+1h` 자정 넘김 롤오버와 `18:00`, `23:00` 고정을 정확히 계산하는지 검증.
+- **TS-21-03 (규칙 및 로그 검색 필터)**: `filterScheduleRules`(`all`/`active`/`paused` + 대소문자 무시 검색)와 `filterActivityLogs` 정확성 검증.
+- **TS-21-04 (컴팩트 위젯 재개 & 호스트 테이블 회귀)**: `resolveCompactPrimaryAction` 상태 매핑, `CompactWidget.tsx` 슬림 바(`minimal_bar`)의 `resume` 분기 및 `FleetHostMatrix.tsx` 전체 선택 체크박스·미사용 `Check` 임포트 제거 회귀 검증.
+- **TS-21-05 (웹 로그 검색/복사 패리티 & 알람 시계 접근성)**: `WebLogsTab.tsx`의 `filterActivityLogs` 실시간 검색·클립보드 복사 동등성 및 `TopRightAlarmClock.tsx`의 `aria-label`·`aria-expanded` 접근성 속성 검증.
+
+### TS-22: JSON 백업·복원 & 번들 코드 스플리팅 (`src/utils/backupHelpers.ts`, `vite.config.ts`)
+- **TS-22-01 (백업 스냅샷 왕복 복원)**: `createBackupSnapshot` / `serializeBackupSnapshot` / `parseAndValidateBackup` / `applyBackupSnapshot`가 환경설정·웹/데스크톱 규칙·즐겨찾기를 무손실 복원하는지 검증.
+- **TS-22-02 (잘못된 백업 차단 및 새니타이징)**: 빈 값/깨진 JSON/비지원 `appId`/`schemaVersion`/2MB 초과 파일 차단, 볼륨·잠금 시간·알람 시계 범위 클램핑 및 `__proto__` 등 위험 키 제거 검증.
+- **TS-22-03 (청크 분할 및 지연 로딩 회귀)**: `vite.config.ts`의 `manualChunks`(`vendor-react`, `vendor-charts`, `vendor-motion`) 설정, `App.tsx` 주요 탭·모달 `React.lazy` 적용 및 설정 화면 `BackupRestoreCard` 연동 검증.
+
+### TS-23: 실시간 무새로고침 백업 복원 미리보기 & 모듈 분리 (`BackupRestoreCard.tsx`, `useBackupRestoreSync.ts`, `useCompactWidgetPrefs.ts`, `src/components/compact/*`)
+- **TS-23-01 (백업 요약 메타데이터)**: `summarizeBackupSnapshot`가 설정 개수·웹/데스크톱 규칙 수·즐겨찾기 수·핵심 미리보기 필드 및 `BACKUP_RESTORED_EVENT` 상수를 정확히 반환하는지 검증.
+- **TS-23-02 (미리보기 → 실시간 적용 흐름)**: `BackupRestoreCard.tsx`가 가져온 백업을 즉시 덮어쓰지 않고 미리보기 후 `Apply Live` 승인으로 적용하며, `App.tsx`/`useDesktopController.ts`/`AdvancedScheduler.tsx`/`FavoritesManager.tsx`가 `useBackupRestoreSync`로 새로고침 없이 즉시 반영하는지 검증.
+- **TS-23-03 (집중 훅·위젯 서브 컴포넌트 추출 회귀)**: `useBackupRestoreSync.ts`, `useCompactWidgetPrefs.ts`, `CompactWidgetShared.ts`, `CompactConfigDrawer.tsx`, `CompactControlSections.tsx` 추출 및 배선 상태 검증(`TS-21-04` 보존).
+
+### TS-24: 전체 설정 백업·병합/교체/되돌리기(Undo) & 데스크톱/서버 라우트 모듈 분리 (`backupHelpers.ts`, `BackupRestoreCard.tsx`, `useDesktopHostPrefs.ts`, `server/fleet*Routes.ts`)
+- **TS-24-01 (Schema v1 확장 호환성)**: 위젯 디자인/크기/투명도/글꼴/유예시간/강제종료 옵션 왕복 저장·복원 및 기존 구형 Schema v1 백업 하위 호환·범위 클램핑 검증.
+- **TS-24-02 (병합/교체 및 Undo 델타 계산)**: `mergeBackupObjectLists` / `resolveBackupMergeStats` / `applyBackupSnapshot({ mode: 'merge' | 'replace' })`가 기존 규칙 보존·ID 업데이트·추가 건수 계산 및 원클릭 되돌리기 복원을 정확히 수행하는지 검증.
+- **TS-24-03 (UI 제어 및 모듈 추출 회귀)**: `BackupRestoreCard.tsx`의 `Merge`/`Replace` 라디오 그룹·`Undo` 버튼 및 `useDesktopHostPrefs.ts`·`fleetDiscoveryRoutes.ts`·`fleetSecurityRoutes.ts` 배선 검증.
+
+### TS-25: `App.tsx` 상태 훅 및 레이아웃/모달 서브 컴포넌트 분리
+- **TS-25-01 (`App.tsx` 슬림화 및 배선 회귀)**: `useWebLogsAndNotifications`, `useWebAppPreferences`, `useWebSettingsDraft`, `useWebTimerController`, `WebNotificationToast`, `DesktopShellLayout`, `WebExplorerWindow`, `WebExplorerModals` 8개 모듈 존재·배선 및 `App.tsx` `<650` 라인 유지 검증.
+
+### TS-26: 대형 훅·스케줄러·업데이트 배너·설정 모달 분리 & 복제/일괄 제어 헬퍼 (`schedulerRuleHelpers.ts`, `src/hooks/*`, `src/components/scheduler|update|settings/*`)
+- **TS-26-01 (`schedulerRuleHelpers` 순수 유틸 검증)**: `duplicateScheduleRule`(고유 ID·`days` 클론·`isActive: true`·`lastExecuted` 초기화), `setAllScheduleRulesActive`(불변 일괄 토글), `getBulkRuleToggleState`(`empty`/`all_active`/`all_paused`/`mixed`), `getNextOccurrenceDate`/`getNextOccurrenceString`(`once`/`daily`/`weekly`/`interval`/일시정지), 요일/타입/모드 라벨 헬퍼 검증.
+- **TS-26-02 (모듈 분리 및 공개 export 회귀)**: 데스크톱/플리트/업데이트 훅 7종, `schedulerRuleHelpers.ts`, 스케줄러·업데이트·웹/데스크톱 설정 서브 컴포넌트 7종 존재 및 상위 래퍼 배선/re-export 유지 검증.
+
+### TS-27: `App.tsx` 잔여 웹 레이아웃 컨테이너 분리
+- **TS-27-01 (웹 워크스페이스 컨테이너 추출 회귀)**: `WebWorkspaceFrame.tsx`, `WebSimulatorOverlay.tsx`, `WebCompactWidgetStage.tsx` 존재·배선 및 `App.tsx` `<615` 라인 유지 검증.
+
+### TS-28: 타이머·데스크톱·위젯·업데이트 UI 및 서버 `fleetRoutes` 잔여 모듈 분리 + 접근성/Escape 가드
+- **TS-28-01 (UI 서브 패널 추출 및 UX 안전 가드)**: `src/components/timer/*`(6종), `src/components/desktop/*`(4종), `src/components/compact/CompactWidgetDesigns.tsx`, `src/components/update/UpdateModalSections.tsx` 존재·배선, `CompactWidget` `minimal_bar`·`TS-21-04` 보존, `UpdateModal` `Escape` 닫기(설치 중 차단) 및 `aria-label` 접근성 검증.
+- **TS-28-02 (서버 라우트 분리 및 SSRF 가드 회귀)**: `server/fleetRulesRoutes.ts`, `server/fleetRosterRoutes.ts`, `server/fleetDispatchRoutes.ts` 존재·`fleetRoutes.ts` 5대 라우트 등록 배선, `FleetRoutesContext`/`TcpCommandV3Ack`/`createFleetRouter` export 유지 및 `isAllowedLanIpv4` SSRF 가드 유지 검증.
+
+### TS-29: 잔여 유틸·서버 리스너·상용 보안·데스크톱 컨트롤러/뷰 분리 + 백업 타임스탬프/충돌 요약·모달 접근성 감사
+- **TS-29-01 (스크립트 생성기 & 백업 스키마/병합 분리 + 타임스탬프 파일명/업데이트 요약)**: `src/utils/scripts/pythonScriptTemplate.ts`, `innoSetupTemplate.ts`, `src/utils/backup/backupSchema.ts`, `backupMerge.ts` 분리·re-export 유지, `buildBackupFilename` 기본값(`YYYYMMDD`) 호환 및 `{ includeTime: true }` 시 `YYYYMMDD-HHMMSS` 파일명 생성, `applyBackupSnapshot({ mode: 'merge' })` 반환 `updatedWebRules`/`updatedDesktopRules`/`updatedFavorites` 및 `BackupRestoreCard.tsx` 충돌 요약 배너 검증.
+- **TS-29-02 (서버 LAN 리스너 & 상용 보안 훅 분리)**: `server/lanPairingListener.ts`, `server/lanSessionListener.ts`, `server/lanBeaconListener.ts` 분리·`isAllowedLanIpv4` SSRF 가드 유지 및 `server/lanListeners.ts` `createLanListeners` 조합, `src/hooks/useCommercialLicenseState.ts`, `useHostCommandExecutor.ts` 분리 및 `useCommercialSecurity.ts` 공개 타입/반환 계약 유지 검증.
+- **TS-29-03 (데스크톱 컨트롤러/뷰 추가 분리 & 모달 Escape/ARIA 감사)**: `src/hooks/useDesktopTimerState.ts`, `useDesktopRulesAndEco.ts`, `src/components/desktop/DesktopSecondaryWindows.tsx`, `DesktopOverlays.tsx` 분리·배선 유지, `CommercialLicenseModal`, `LicenseTermsModal`, `SmartAdvisorModal`, `StartupTodayTasksModal`의 `Escape` 닫기 및 `role="dialog"`/`aria-label` 접근성 속성 검증.
+
+### TS-30 & SG-01~SG-11 / BK-01~BK-07: 모듈화 스크립트 생성기 & 백업 헬퍼 전문 테스트
+- **SG-01 ~ SG-11 (`tests/scriptGenerators.test.ts`, 11/11)**:
+  - `pythonScriptTemplate.ts` 앱 이름/비ASCII 문자 정제, 모드별 전원 명령(`shutdown`/`restart`/`sleep`/`logout`/`lock`), 강제 종료 플래그(`/f`), 한/영 로케일 주석, `innoSetupTemplate.ts` 12대 DLL 번들·방화벽 포트(`9986/9988/9989/9990`)·AppId·`Escape` 가드·레거시 배럴 `scriptGenerators.ts` re-export 일치 검증.
+- **BK-01 ~ BK-07 (`tests/backupHelpers.test.ts`, 7/7)**:
+  - `backupSchema.ts` 및 `backupMerge.ts` 스냅샷 생성, 손상 JSON·프로토타입 오염(`__proto__`) 차단, 2MB 제한, `Merge`/`Replace` 병합 델타·충돌 카운트·타임스탬프 파일명(`buildBackupFilename`) 및 `backupHelpers.ts` re-export 검증.
+- **TS-30-01 (`tests/unit.test.ts`)**: 분리된 `src/utils/scripts/*` 및 `src/utils/backup/*` 배럴 export 계약 및 회귀 유지 검증.
+
+### TS-31: 전 모달·위젯 ARIA 접근성 감사 (`tests/unit.test.ts`)
+- **TS-31-01**: `WebSettingsModal`, `DesktopSettingsModal`, `CommercialLicenseModal`, `LicenseTermsModal`, `SmartAdvisorModal`, `StartupTodayTasksModal`, `UpdateModal`, `CompactWidget`, `TopRightAlarmClock`의 `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, `aria-label`, `Escape` 키 핸들러 정합성 검증.
+
+### TS-32: 원형 SVG 카운트다운 진행 링 애니메이션 (`CountdownProgressRing.tsx`)
+- **TS-32-01**: `CountdownProgressRing` 컴포넌트 존재·SVG `circle` `strokeDashoffset` 계산·`isPaused`/`isFinalTenSeconds` 상태 스타일링 및 `WebTimerControlTab`, `DesktopControlTab`, `CompactWidget` 연동을 검증.
+
+### TS-33: 카테고리별 빠른 프리셋 필터링 (`src/utils/quickPresets.ts`, `QuickPresetCategoryFilter.tsx`)
+- **TS-33-01**: `PRESET_CATEGORIES`, `filterQuickPresetsByCategory`, `resolveQuickPresetCategory`가 `all`/`breaks`/`shift`/`maintenance` 카테고리를 정확히 분류·필터링하고 `WebTimerControlTab`, `DesktopControlTab`, `CompactControlSections`에 연동되었는지 검증.
+
+### TS-34: 13차 전수 자아성찰(Deep Audit) 회귀 방지 & 크로스 스택 `v3.0.1` SSOT 검증
+- **TS-34-01 (자아성찰 버그 수정 & ARIA 회귀 검증)**:
+  - `useCompactWidgetPrefs.ts`의 `COMPACT_PREF_BOUNDS`, `parseClampedCompactInt`, `sanitizeCompactFont`, `sanitizeCompactDesign` 경계 클램핑·화이트리스트 정제·`localStorage` 동기 저장 및 `CompactConfigDrawer.tsx` `Number.isFinite` 가드 검증.
+  - `useDesktopTimerState.ts`의 `wasTimerRunningRef` + `useEffect`를 통해 대기 상태에서 `inputH`/`inputM`/`inputS` 변경 시 `remainingSeconds`/`totalSeconds`가 즉시 동기화되고 정지 스냅샷은 보존되는지 검증.
+  - `server.ts`의 `CUSTOM_PORT`(`1..65535`) 범위 검증 및 `DesktopMainUtilityWindow`(`role="tablist"`, `role="tab"`, `aria-selected`, `role="status"` `aria-live="polite"`), `WebTimerModeSelector`/`DesktopControlTab`(`aria-pressed`) ARIA 속성 검증.
+- **TS-34-02 (크로스 스택 `v3.0.1` 단일 버전 원천 일관성)**:
+  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 `v3.0.1`로 일치하는지 검증.
+
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 (Node.js + tsx)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 92/92 = unit 74 + scriptGenerators 11 + backupHelpers 7)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증
 npm run lint
 npm run build
 
-# 3) Express REST API 통합 테스트 (빌드 후 실행)
+# 3) Express REST API 통합 테스트 (빌드 후 실행, 5/5)
 npm run test:api
 
-# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++)
+# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 10/10)
 npm run test:cpp
 
-# 5) Python 문법 검증
-python3 -m py_compile main.py network_scheduler.py native_bridge.py installer.py schedule_share_builder.py ui_modern.py scripts/sync_version.py
+# 5) Python 문법 검증 및 버전 SSOT 동기화 확인
+python3 scripts/sync_version.py
+python3 -m py_compile main.py network_scheduler.py native_bridge.py installer.py schedule_share_builder.py ui_modern.py scripts/sync_version.py scripts/build_packages.py scripts/clean_github_release_assets.py
 ```

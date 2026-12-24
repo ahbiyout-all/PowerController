@@ -74,6 +74,7 @@ export interface BackendHostItem {
   hostname?: string;
   mac?: string;
   group?: string;
+  tags?: string[] | string;
   row?: number;
   col?: number;
   memo?: string;
@@ -118,6 +119,7 @@ export function mapBackendHost(item: BackendHostItem, index: number): LabDevice 
     hostname: item.hostname || item.ip,
     mac: (item.mac || '').toUpperCase(),
     group: item.group || 'Default',
+    tags: normalizeHostTags(item.tags),
     row: typeof item.row === 'number' && item.row > 0 ? item.row : Math.floor(index / 10) + 1,
     col: typeof item.col === 'number' && item.col > 0 ? item.col : (index % 10) + 1,
     memo: item.memo || '',
@@ -232,6 +234,7 @@ export function parseCsvRoster(csvText: string): LabDevice[] {
       hostname,
       mac,
       group,
+      tags: normalizeHostTags(rowObj['tags'] || rowObj['tag'] || ''),
       row: rowNum,
       col: colNum,
       memo: rowObj['memo'] || rowObj['note'] || '',
@@ -295,3 +298,170 @@ export function normalizeRemoteRule(r: Record<string, unknown>, idx: number): Re
     forceClose: r.forceClose !== undefined ? Boolean(r.forceClose) : r.force_close !== false,
   };
 }
+
+export const MAX_HOST_TAGS = 8;
+export const MAX_HOST_TAG_LEN = 20;
+
+export function normalizeHostTags(raw: unknown): string[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[;,|]+/)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const clean = item
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .toLowerCase()
+      .slice(0, MAX_HOST_TAG_LEN);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_HOST_TAGS) break;
+  }
+  return out;
+}
+
+export function parseTagsInput(text: string): string[] {
+  return normalizeHostTags(text);
+}
+
+export type LatencyTier = 'fast' | 'good' | 'slow' | 'offline';
+
+export interface LatencyBadgeInfo {
+  tier: LatencyTier;
+  label: string;
+  title: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+export function formatLatencyBadge(
+  latencyMs?: number,
+  status: LabDeviceStatus = 'offline',
+  lang: 'ko' | 'en' = 'ko',
+  isLight = false
+): LatencyBadgeInfo {
+  const isEn = lang === 'en';
+  if (status !== 'online' || typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs < 0) {
+    return {
+      tier: 'offline',
+      label: '-',
+      title: isEn ? 'No live latency sample' : '실시간 응답 지연 정보 없음',
+      badgeClass: isLight
+        ? 'bg-slate-200/80 text-slate-600 border-slate-300'
+        : 'bg-white/5 text-slate-400 border-white/10',
+      dotClass: status === 'failed' ? 'bg-red-500' : 'bg-slate-400',
+    };
+  }
+  const ms = Math.max(1, Math.round(latencyMs));
+  if (ms <= 25) {
+    return {
+      tier: 'fast',
+      label: `${ms}ms`,
+      title: isEn ? `Fast LAN response (${ms}ms)` : `빠른 LAN 응답 (${ms}ms)`,
+      badgeClass: isLight
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      dotClass: 'bg-emerald-500',
+    };
+  }
+  if (ms <= 100) {
+    return {
+      tier: 'good',
+      label: `${ms}ms`,
+      title: isEn ? `Moderate latency (${ms}ms)` : `양호한 응답 지연 (${ms}ms)`,
+      badgeClass: isLight
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+      dotClass: 'bg-amber-500',
+    };
+  }
+  return {
+    tier: 'slow',
+    label: `${ms}ms`,
+    title: isEn ? `High latency (${ms}ms)` : `지연 높음 (${ms}ms)`,
+    badgeClass: isLight
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    dotClass: 'bg-rose-500',
+  };
+}
+
+const TAG_PALETTE_DARK = [
+  'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  'bg-violet-500/15 text-violet-300 border-violet-500/30',
+  'bg-teal-500/15 text-teal-300 border-teal-500/30',
+  'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+];
+
+const TAG_PALETTE_LIGHT = [
+  'bg-sky-50 text-sky-800 border-sky-200',
+  'bg-violet-50 text-violet-800 border-violet-200',
+  'bg-teal-50 text-teal-800 border-teal-200',
+  'bg-amber-50 text-amber-800 border-amber-200',
+  'bg-rose-50 text-rose-800 border-rose-200',
+  'bg-indigo-50 text-indigo-800 border-indigo-200',
+];
+
+export function getTagChipColor(tag: string, isLight: boolean): string {
+  let hash = 0;
+  for (let i = 0; i < tag.length; i++) {
+    hash = (hash * 31 + tag.charCodeAt(i)) >>> 0;
+  }
+  const palette = isLight ? TAG_PALETTE_LIGHT : TAG_PALETTE_DARK;
+  return palette[hash % palette.length];
+}
+
+export function collectFleetTags(devices: LabDevice[]): string[] {
+  const seen = new Set<string>();
+  for (const d of devices) {
+    for (const tag of d.tags || []) {
+      const clean = tag.trim().toLowerCase();
+      if (clean) seen.add(clean);
+    }
+  }
+  return Array.from(seen).sort((a, b) => a.localeCompare(b));
+}
+
+export interface GroupSummary {
+  group: string;
+  total: number;
+  online: number;
+  failed: number;
+  avgLatencyMs?: number;
+}
+
+export function computeGroupSummaries(devices: LabDevice[]): GroupSummary[] {
+  const map = new Map<string, { total: number; online: number; failed: number; latSum: number; latCount: number }>();
+  for (const d of devices) {
+    const key = d.group || 'Default';
+    const cur = map.get(key) || { total: 0, online: 0, failed: 0, latSum: 0, latCount: 0 };
+    cur.total += 1;
+    if (d.status === 'online') {
+      cur.online += 1;
+      if (typeof d.latencyMs === 'number' && Number.isFinite(d.latencyMs) && d.latencyMs >= 0) {
+        cur.latSum += d.latencyMs;
+        cur.latCount += 1;
+      }
+    } else if (d.status === 'failed') {
+      cur.failed += 1;
+    }
+    map.set(key, cur);
+  }
+  return Array.from(map.entries())
+    .map(([group, stat]) => ({
+      group,
+      total: stat.total,
+      online: stat.online,
+      failed: stat.failed,
+      avgLatencyMs: stat.latCount > 0 ? Math.max(1, Math.round(stat.latSum / stat.latCount)) : undefined,
+    }))
+    .sort((a, b) => a.group.localeCompare(b.group));
+}
+

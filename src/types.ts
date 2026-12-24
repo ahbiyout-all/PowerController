@@ -2,8 +2,8 @@
  * Types for the Power Shutdown & Restart Controller app
  */
 
-export const APP_VERSION = '3.0.1';
-export const APP_RELEASE_DATE = '2026-12-01';
+export const APP_VERSION = '3.1.0';
+export const APP_RELEASE_DATE = '2026-12-23';
 export const COMMERCIAL_PROTOCOL_VERSION = '3.0';
 export const DEFAULT_PORT = 3032;
 export const DEVELOPER_NAME = 'AhBiYout';
@@ -117,6 +117,7 @@ export interface LabDevice {
   hostname: string;
   mac: string;
   group: string;
+  tags?: string[];
   row: number;
   col: number;
   memo?: string;

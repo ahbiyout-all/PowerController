@@ -22,6 +22,21 @@ import {
   getAlarmClockPositionClass,
   formatShortCountdown,
 } from '../src/utils/alarmClockHelpers';
+import {
+  BACKUP_APP_ID,
+  BACKUP_SCHEMA_VERSION,
+  BACKUP_RESTORED_EVENT,
+  STORAGE_KEYS,
+  MAX_BACKUP_BYTES,
+  createBackupSnapshot,
+  serializeBackupSnapshot,
+  parseAndValidateBackup,
+  applyBackupSnapshot,
+  buildBackupFilename,
+  summarizeBackupSnapshot,
+  mergeBackupObjectLists,
+  resolveBackupMergeStats,
+} from '../src/utils/backupHelpers';
 import { validateCommercialLicenseKeyServer } from '../server/licenseVerifier';
 import {
   DEFAULT_NETWORK_TCP_PORT,
@@ -53,6 +68,12 @@ import {
   normalizePairRequest,
   normalizeQueueItem,
   normalizeRemoteRule,
+  normalizeHostTags,
+  parseTagsInput,
+  formatLatencyBadge,
+  getTagChipColor,
+  collectFleetTags,
+  computeGroupSummaries,
 } from '../src/utils/fleetRosterUtils';
 import {
   assertSafeDataPath,
@@ -101,7 +122,34 @@ import {
   computeExtendedRemainingSeconds,
   formatCountdownTime,
   computeSecondsUntilClockTarget,
+  computeProgressRingGeometry,
 } from '../src/utils/timerHelpers';
+import {
+  QUICK_PRESET_CATEGORIES,
+  QUICK_PRESET_CATEGORY_STORAGE_KEY,
+  filterQuickPresets,
+  getQuickPresetGroups,
+  getQuickPresetSlotButtons,
+  isValidQuickPresetCategory,
+  loadQuickPresetCategory,
+  parseQuickPresetValue,
+  saveQuickPresetCategory,
+  CUSTOM_QUICK_PRESETS_STORAGE_KEY,
+  MAX_CUSTOM_QUICK_PRESETS,
+  formatPresetDurationShort,
+  sanitizeCustomQuickPresets,
+  loadCustomQuickPresets,
+  saveCustomQuickPresets,
+  createCustomQuickPreset,
+  deleteCustomQuickPreset,
+  getMergedQuickPresetGroups,
+} from '../src/utils/quickPresets';
+import {
+  buildWeeklyTimeline,
+  parseDaysForTimeline,
+  parseTimeToMinutes,
+  resolveConflictSeverity,
+} from '../src/utils/scheduleTimeline';
 import {
   computeRuleNextDate,
   formatRelativeDuration,
@@ -113,6 +161,11 @@ import {
   generateUniqueRuleId,
   countOverlappingRuleTimes,
   sortTriggeredRulesNonDestructiveFirst,
+  formatEstimatedCompletionTime,
+  resolveScheduleQuickTarget,
+  filterScheduleRules,
+  filterActivityLogs,
+  resolveCompactPrimaryAction,
 } from '../src/utils/uxHelpers';
 import type { DraftSettingsState } from '../src/components/WebSettingsModal';
 import type { PowerSchedule } from '../src/types';
@@ -122,7 +175,14 @@ import {
   saveLanguagePreference,
   clearLanguagePreference,
 } from '../src/utils/i18n';
-import { generatePythonScript, generateInnoSetupScript } from '../src/utils/scriptGenerators';
+import {
+  generatePythonScript,
+  generateInnoSetupScript,
+  NATIVE_DLL_FILES,
+  FIREWALL_PORT_RULES,
+  sanitizeScriptName,
+  createScriptTemplateContext,
+} from '../src/utils/scriptGenerators';
 import {
   isCppWebView2Runtime,
   detectNativeAppRole,
@@ -130,7 +190,32 @@ import {
   postCppHostRpc,
   subscribeCppHostEvents,
 } from '../src/utils/cppWebViewBridge';
-import type { EnvelopeV3, LicenseInfo } from '../src/types';
+import {
+  isNewerVersion,
+  loadAutoUpdatePrefs,
+  saveAutoUpdatePrefs,
+  isVersionSkipped,
+  shouldAutoOpenUpdateModal,
+  formatUpdateBytes,
+  getUpdateStageLabel,
+} from '../src/utils/updateHelpers';
+import {
+  duplicateScheduleRule,
+  setAllScheduleRulesActive,
+  getBulkRuleToggleState,
+  getNextOccurrenceDate,
+  getNextOccurrenceString,
+  getDaysLabel,
+  getScheduleTypeLabel,
+  getSchedulerPowerModeLabel,
+} from '../src/utils/schedulerRuleHelpers';
+import {
+  COMPACT_PREF_BOUNDS,
+  parseClampedCompactInt,
+  sanitizeCompactFont,
+  sanitizeCompactDesign,
+} from '../src/hooks/useCompactWidgetPrefs';
+import { APP_VERSION, APP_RELEASE_DATE, type EnvelopeV3, type LicenseInfo } from '../src/types';
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -1483,4 +1568,1523 @@ test('TS-19-03: simultaneous rules execute non-destructive alerts before power a
   assert.match(cppMain, /std::to_string\(idx\)/);
   assert.match(cppMain, /std::stable_sort\(to_trigger\.begin\(\), to_trigger\.end\(\)/);
 });
+
+test('TS-20-01: updateHelpers preferences default enabled and persist skipped version', () => {
+  const storage = createMemoryStorage();
+  const def = loadAutoUpdatePrefs(storage);
+  assert.equal(def.autoCheckOnStartup, true);
+  assert.equal(def.skippedVersion, '');
+
+  const updated = saveAutoUpdatePrefs({ autoCheckOnStartup: false, skippedVersion: 'v3.0.2' }, storage);
+  assert.equal(updated.autoCheckOnStartup, false);
+  assert.equal(updated.skippedVersion, 'v3.0.2');
+
+  const reloaded = loadAutoUpdatePrefs(storage);
+  assert.equal(reloaded.autoCheckOnStartup, false);
+  assert.equal(reloaded.skippedVersion, 'v3.0.2');
+});
+
+test('TS-20-02: updateHelpers confirmation modal gate respects skipped version and manual override', () => {
+  assert.equal(isNewerVersion('v3.0.2', '3.0.1'), true);
+  assert.equal(isNewerVersion('v3.0.1', '3.0.1'), false);
+  assert.equal(isVersionSkipped('v3.0.2', '3.0.2'), true);
+  assert.equal(isVersionSkipped('v3.0.3', 'v3.0.2'), false);
+
+  assert.equal(
+    shouldAutoOpenUpdateModal({
+      autoOpenOnDetect: true,
+      autoCheckOnStartup: true,
+      latestTag: 'v3.0.2',
+      currentVersion: '3.0.1',
+      skippedVersion: 'v3.0.2',
+      isManualCheck: false,
+    }),
+    false
+  );
+
+  assert.equal(
+    shouldAutoOpenUpdateModal({
+      autoOpenOnDetect: true,
+      autoCheckOnStartup: false,
+      latestTag: 'v3.0.2',
+      currentVersion: '3.0.1',
+      skippedVersion: '',
+      isManualCheck: true,
+    }),
+    true
+  );
+
+  assert.equal(
+    shouldAutoOpenUpdateModal({
+      autoOpenOnDetect: true,
+      autoCheckOnStartup: true,
+      latestTag: 'v3.0.3',
+      currentVersion: '3.0.1',
+      skippedVersion: 'v3.0.2',
+      isManualCheck: false,
+    }),
+    true
+  );
+});
+
+test('TS-20-03: updateHelpers formats download sizes and localized stages cleanly', () => {
+  assert.equal(formatUpdateBytes(0), '0 B');
+  assert.equal(formatUpdateBytes(512), '512 B');
+  assert.equal(formatUpdateBytes(1536), '1.5 KB');
+  assert.equal(formatUpdateBytes(2621440), '2.5 MB');
+  assert.match(getUpdateStageLabel('download', 'ko'), /다운로드/);
+  assert.match(getUpdateStageLabel('verify', 'en'), /PE & SHA-256/);
+});
+
+test('TS-21-01: formatEstimatedCompletionTime computes same-day and tomorrow ETA labels', () => {
+  const base = new Date(2026, 4, 15, 23, 30, 0);
+  assert.equal(formatEstimatedCompletionTime(0, base, 'en'), null);
+  assert.equal(formatEstimatedCompletionTime(-5, base, 'ko'), null);
+
+  const sameDay = formatEstimatedCompletionTime(900, base, 'en');
+  assert.ok(sameDay);
+  assert.equal(sameDay.timeText, '23:45:00');
+  assert.equal(sameDay.isTomorrow, false);
+  assert.equal(sameDay.label, 'ETA 23:45:00');
+
+  const nextDayKo = formatEstimatedCompletionTime(3600, base, 'ko');
+  assert.ok(nextDayKo);
+  assert.equal(nextDayKo.timeText, '00:30:00');
+  assert.equal(nextDayKo.isTomorrow, true);
+  assert.equal(nextDayKo.label, '완료 예정 내일 00:30:00');
+});
+
+test('TS-21-02: resolveScheduleQuickTarget computes relative and fixed 24h targets cleanly', () => {
+  const late = new Date(2026, 4, 15, 23, 40, 0);
+  assert.deepEqual(resolveScheduleQuickTarget('+30m', late), { hour: 0, minute: 10 });
+  assert.deepEqual(resolveScheduleQuickTarget('+1h', late), { hour: 0, minute: 40 });
+  assert.deepEqual(resolveScheduleQuickTarget('18:00', late), { hour: 18, minute: 0 });
+  assert.deepEqual(resolveScheduleQuickTarget('23:00', late), { hour: 23, minute: 0 });
+});
+
+test('TS-21-03: filterScheduleRules and filterActivityLogs filter by status and case-insensitive text', () => {
+  const rules = [
+    { label: 'Nightly Shutdown', time: '23:00', mode: 'shutdown', isActive: true },
+    { name: 'Morning Wake Alarm', time: '08:30', mode: 'alarm', enabled: false },
+    { label: 'Lunch Lock', time: '12:15', mode: 'lock', isActive: true },
+  ];
+
+  assert.equal(filterScheduleRules(rules, '', 'all').length, 3);
+  assert.equal(filterScheduleRules(rules, '', 'active').length, 2);
+  assert.equal(filterScheduleRules(rules, '', 'paused').length, 1);
+  assert.equal(filterScheduleRules(rules, '23:00', 'active').length, 1);
+  assert.equal(filterScheduleRules(rules, 'alarm', 'all').length, 1);
+  assert.equal(filterScheduleRules(rules, 'alarm', 'active').length, 0);
+
+  const logs = [
+    '[10:00:00] Timer started for shutdown',
+    '[10:05:00] Fleet WOL sent to 192.168.1.50',
+    '[10:10:00] Settings saved cleanly',
+  ];
+  assert.equal(filterActivityLogs(logs, '').length, 3);
+  assert.equal(filterActivityLogs(logs, 'WOL').length, 1);
+  assert.equal(filterActivityLogs(logs, 'timer').length, 1);
+});
+
+test('TS-21-04: compact widget primary action & fleet/modal UX regressions', () => {
+  assert.equal(resolveCompactPrimaryAction('idle'), 'start');
+  assert.equal(resolveCompactPrimaryAction('running'), 'pause');
+  assert.equal(resolveCompactPrimaryAction('paused'), 'resume');
+  assert.equal(resolveCompactPrimaryAction('complete'), 'start');
+
+  const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
+  assert.match(compactSrc, /resolveCompactPrimaryAction\(timerState\)/);
+  assert.match(compactSrc, /minimalPrimaryAction === 'resume'/);
+
+  const fleetSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/FleetHostMatrix.tsx'), 'utf8');
+  assert.match(fleetSrc, /onToggleSelectAllVisible/);
+  assert.doesNotMatch(fleetSrc, /import\s*\{[^}]*\bCheck\b[^}]*\}\s*from\s*'lucide-react'/);
+});
+
+test('TS-21-05: WebLogsTab log search/copy parity and TopRightAlarmClock accessibility attributes', () => {
+  const webLogsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebLogsTab.tsx'), 'utf8');
+  assert.match(webLogsSrc, /filterActivityLogs\(logs,\s*logQuery\)/);
+  assert.match(webLogsSrc, /navigator\.clipboard\?\.writeText/);
+
+  const clockSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/TopRightAlarmClock.tsx'), 'utf8');
+  assert.match(clockSrc, /aria-label=\{L\('알람 시계 옵션',\s*'Alarm clock options'\)\}/);
+  assert.match(clockSrc, /aria-expanded=\{popoverOpen\}/);
+});
+
+test('TS-22-01: backupHelpers round-trips preferences, schedules, and favorites cleanly', () => {
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+  };
+
+  map.set(STORAGE_KEYS.theme, 'dark');
+  map.set(STORAGE_KEYS.soundTheme, 'marimba');
+  map.set(STORAGE_KEYS.soundVolume, '72');
+  map.set(STORAGE_KEYS.hourlyChime, 'true');
+  map.set(STORAGE_KEYS.idleLockEnabled, 'true');
+  map.set(STORAGE_KEYS.idleLockMinutes, '15');
+  map.set(STORAGE_KEYS.webRules, JSON.stringify([{ id: 'r1', label: 'Night Off', time: '23:00', mode: 'shutdown' }]));
+  map.set(STORAGE_KEYS.desktopRules, JSON.stringify([{ id: 'd1', name: 'Alarm', time: '09:00', mode: 'alarm' }]));
+  map.set(STORAGE_KEYS.favorites, JSON.stringify([{ id: 'f1', label: '30m Sleep', mode: 'sleep', durationSec: 1800 }]));
+
+  const fixedNow = new Date(2026, 11, 20, 15, 0, 0);
+  const snapshot = createBackupSnapshot('3.0.1', mockStorage, fixedNow);
+  assert.equal(snapshot.schemaVersion, BACKUP_SCHEMA_VERSION);
+  assert.equal(snapshot.appId, BACKUP_APP_ID);
+  assert.equal(snapshot.preferences.theme, 'dark');
+  assert.equal(snapshot.preferences.soundTheme, 'marimba');
+  assert.equal(snapshot.preferences.soundVolume, 72);
+  assert.equal(snapshot.schedules.length, 1);
+  assert.equal(snapshot.desktopSchedules.length, 1);
+  assert.equal(snapshot.favorites.length, 1);
+  assert.equal(buildBackupFilename('3.0.1', fixedNow), 'powercontroller-backup-v3.0.1-20261220.json');
+
+  const raw = serializeBackupSnapshot(snapshot);
+  const parsed = parseAndValidateBackup(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const targetMap = new Map<string, string>();
+  const targetStorage = {
+    getItem: (k: string) => targetMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      targetMap.set(k, v);
+    },
+  };
+  const summary = applyBackupSnapshot(parsed.data, targetStorage);
+  assert.equal(summary.appliedPreferences, 6);
+  assert.equal(summary.webRulesCount, 1);
+  assert.equal(summary.desktopRulesCount, 1);
+  assert.equal(summary.favoritesCount, 1);
+  assert.equal(targetMap.get(STORAGE_KEYS.theme), 'dark');
+  assert.equal(targetMap.get(STORAGE_KEYS.soundTheme), 'marimba');
+});
+
+test('TS-22-02: parseAndValidateBackup rejects invalid payloads, clamps values, and strips unsafe keys', () => {
+  assert.deepEqual(parseAndValidateBackup(''), { ok: false, error: 'empty_payload' });
+  assert.deepEqual(parseAndValidateBackup('{broken'), { ok: false, error: 'invalid_json' });
+  assert.deepEqual(parseAndValidateBackup('[]'), { ok: false, error: 'invalid_format' });
+  assert.deepEqual(
+    parseAndValidateBackup(JSON.stringify({ appId: 'OtherApp', schemaVersion: 1 })),
+    { ok: false, error: 'unsupported_app' }
+  );
+  assert.deepEqual(
+    parseAndValidateBackup(JSON.stringify({ appId: 'PowerController', schemaVersion: 99 })),
+    { ok: false, error: 'unsupported_schema' }
+  );
+  assert.deepEqual(parseAndValidateBackup('x'.repeat(MAX_BACKUP_BYTES + 1)), {
+    ok: false,
+    error: 'file_too_large',
+  });
+
+  const crafted =
+    '{"schemaVersion":1,"appId":"PowerController","appVersion":"3.0.1","preferences":{"theme":"neon","soundTheme":"unknown","soundVolume":180,"idleLockMinutes":0,"alarmClock":{"opacity":12,"size":"xl"}},"schedules":[{"id":"ok","__proto__":{"polluted":true}},"bad-entry",123],"desktopSchedules":[],"favorites":[]}';
+  const res = parseAndValidateBackup(crafted);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.data.preferences.theme, undefined);
+  assert.equal(res.data.preferences.soundTheme, undefined);
+  assert.equal(res.data.preferences.soundVolume, 100);
+  assert.equal(res.data.preferences.idleLockMinutes, 1);
+  assert.equal(res.data.preferences.alarmClock?.opacity, 45);
+  assert.equal(res.data.preferences.alarmClock?.size, 'md');
+  assert.equal(res.data.schedules.length, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(res.data.schedules[0], '__proto__'), false);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
+test('TS-22-03: Vite manualChunks and App/DesktopNetworkSchedulerWindow lazy loading are configured', () => {
+  const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
+  assert.match(viteSrc, /return\s+'vendor-motion'/);
+  assert.match(viteSrc, /return\s+'vendor-charts'/);
+  assert.match(viteSrc, /return\s+'vendor-react'/);
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /React\.lazy\(\(\) => import\('\.\/components\/AdvancedScheduler'\)\)/);
+  assert.match(appSrc, /React\.lazy\(\(\) => import\('\.\/components\/LabNetworkFleetPanel'\)\)/);
+  assert.match(appSrc, /React\.lazy\(\(\) => import\('\.\/components\/CompactWidget'\)\)/);
+
+  const webSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebSettingsModal.tsx'), 'utf8');
+  assert.match(webSettingsSrc, /BackupRestoreCard/);
+  const desktopSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSettingsTab.tsx'), 'utf8');
+  assert.match(desktopSettingsSrc, /BackupRestoreCard/);
+});
+
+test('TS-23-01: summarizeBackupSnapshot computes accurate counts and preview fields', () => {
+  const snapshot = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    appId: BACKUP_APP_ID,
+    appVersion: '3.0.1',
+    exportedAt: '2026-12-20T12:00:00.000Z',
+    preferences: {
+      theme: 'dark' as const,
+      lang: 'ko' as const,
+      soundTheme: 'crystal' as const,
+      soundVolume: 65,
+      hourlyChime: true,
+      alarmClock: { ...DEFAULT_ALARM_CLOCK_SETTINGS, enabled: false },
+    },
+    schedules: [{ id: 'w1' }, { id: 'w2' }],
+    desktopSchedules: [{ id: 'd1' }],
+    favorites: [{ id: 'f1' }, { id: 'f2' }, { id: 'f3' }],
+  };
+  const summary = summarizeBackupSnapshot(snapshot);
+  assert.equal(summary.appVersion, '3.0.1');
+  assert.equal(summary.preferenceCount, 6);
+  assert.equal(summary.webRulesCount, 2);
+  assert.equal(summary.desktopRulesCount, 1);
+  assert.equal(summary.favoritesCount, 3);
+  assert.equal(summary.theme, 'dark');
+  assert.equal(summary.lang, 'ko');
+  assert.equal(summary.soundTheme, 'crystal');
+  assert.equal(summary.soundVolume, 65);
+  assert.equal(summary.alarmClockEnabled, false);
+  assert.equal(BACKUP_RESTORED_EVENT, 'power:backup-restored');
+});
+
+test('TS-23-02: BackupRestoreCard stages preview before live apply and listeners sync without reload', () => {
+  const cardSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BackupRestoreCard.tsx'), 'utf8');
+  assert.match(cardSrc, /summarizeBackupSnapshot/);
+  assert.match(cardSrc, /setPendingBackup\(parsed\.data\)/);
+  assert.match(cardSrc, /handleConfirmApply/);
+  assert.match(cardSrc, /Apply Live/);
+  assert.doesNotMatch(cardSrc, /reload recommended/i);
+  assert.doesNotMatch(cardSrc, /새로고침 권장/);
+
+  for (const rel of [
+    'src/App.tsx',
+    'src/hooks/useDesktopController.ts',
+    'src/components/AdvancedScheduler.tsx',
+    'src/components/FavoritesManager.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /useBackupRestoreSync\(/, `${rel} must subscribe via useBackupRestoreSync`);
+  }
+});
+
+test('TS-23-03: App.tsx and CompactWidget.tsx extracted hooks and sub-components are wired cleanly', () => {
+  const expectedFiles = [
+    'src/hooks/useBackupRestoreSync.ts',
+    'src/hooks/useCompactWidgetPrefs.ts',
+    'src/components/compact/CompactWidgetShared.ts',
+    'src/components/compact/CompactConfigDrawer.tsx',
+    'src/components/compact/CompactControlSections.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /useCompactWidgetPrefs\(/);
+
+  const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
+  assert.match(compactSrc, /CompactConfigDrawer/);
+  assert.match(compactSrc, /CompactControlButtons/);
+  assert.match(compactSrc, /CompactDialerInput/);
+  assert.match(compactSrc, /CompactQuickPresets/);
+  assert.match(compactSrc, /COMPACT_ACTION_ITEMS/);
+});
+
+test('TS-24-01: backupHelpers supports optional widget/timer prefs while keeping Schema v1 compatibility', () => {
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+  };
+
+  map.set(STORAGE_KEYS.widgetDesign, 'cyber');
+  map.set(STORAGE_KEYS.widgetWidth, '380');
+  map.set(STORAGE_KEYS.clockFontSize, '14');
+  map.set(STORAGE_KEYS.timerFontSize, '30');
+  map.set(STORAGE_KEYS.widgetOpacity, '85');
+  map.set(STORAGE_KEYS.mainOpacity, '90');
+  map.set(STORAGE_KEYS.showCurrentTimeCompact, 'true');
+  map.set(STORAGE_KEYS.selectedFont, 'font-mono');
+  map.set(STORAGE_KEYS.graceSeconds, '45');
+  map.set(STORAGE_KEYS.forceCloseEnabled, 'false');
+
+  const snapshot = createBackupSnapshot('3.0.1', mockStorage);
+  assert.equal(snapshot.schemaVersion, BACKUP_SCHEMA_VERSION);
+  assert.equal(snapshot.preferences.widgetDesign, 'cyber_hud');
+  assert.equal(snapshot.preferences.widgetWidth, 380);
+  assert.equal(snapshot.preferences.clockFontSize, 14);
+  assert.equal(snapshot.preferences.timerFontSize, 30);
+  assert.equal(snapshot.preferences.widgetOpacity, 85);
+  assert.equal(snapshot.preferences.mainOpacity, 90);
+  assert.equal(snapshot.preferences.showCurrentTimeCompact, true);
+  assert.equal(snapshot.preferences.selectedFont, 'font-mono');
+  assert.equal(snapshot.preferences.graceSeconds, 45);
+  assert.equal(snapshot.preferences.forceCloseEnabled, false);
+
+  const summary = summarizeBackupSnapshot(snapshot);
+  assert.equal(summary.widgetDesign, 'cyber_hud');
+  assert.equal(summary.graceSeconds, 45);
+  assert.equal(summary.forceCloseEnabled, false);
+  assert.equal(summary.preferenceCount, 10);
+
+  // Older Schema v1 backups without widget/timer prefs must still validate cleanly
+  const legacyV1 = parseAndValidateBackup(
+    JSON.stringify({
+      schemaVersion: 1,
+      appId: BACKUP_APP_ID,
+      appVersion: '3.0.1',
+      preferences: { theme: 'beige', widgetWidth: 999, graceSeconds: -10, selectedFont: 'bad-font' },
+      schedules: [],
+      desktopSchedules: [],
+      favorites: [],
+    })
+  );
+  assert.equal(legacyV1.ok, true);
+  if (!legacyV1.ok) return;
+  assert.equal(legacyV1.data.preferences.theme, 'beige');
+  assert.equal(legacyV1.data.preferences.widgetWidth, 440);
+  assert.equal(legacyV1.data.preferences.graceSeconds, 0);
+  assert.equal(legacyV1.data.preferences.selectedFont, undefined);
+});
+
+test('TS-24-02: mergeBackupObjectLists and applyBackupSnapshot merge mode preserve existing items and compute delta stats', () => {
+  const existingList = [
+    { id: 'r1', label: 'Existing 1', time: '22:00' },
+    { id: 'r2', label: 'Existing 2', time: '23:00' },
+  ];
+  const incomingList = [
+    { id: 'r2', label: 'Updated 2', time: '23:30' },
+    { id: 'r3', label: 'Added 3', time: '07:00' },
+  ];
+  const mergeRes = mergeBackupObjectLists(existingList, incomingList);
+  assert.equal(mergeRes.total, 3);
+  assert.equal(mergeRes.added, 1);
+  assert.equal(mergeRes.updated, 1);
+  assert.equal(mergeRes.merged[1].label, 'Updated 2');
+  assert.equal(mergeRes.merged[2].id, 'r3');
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  store.set(STORAGE_KEYS.webRules, JSON.stringify(existingList));
+  store.set(STORAGE_KEYS.favorites, JSON.stringify([{ id: 'f1', label: 'Keep Fav' }]));
+
+  const currentSnap = createBackupSnapshot('3.0.1', mockStorage);
+  const incomingSnap = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    appId: BACKUP_APP_ID,
+    appVersion: '3.0.1',
+    exportedAt: '2026-12-21T00:00:00.000Z',
+    preferences: { theme: 'dark' as const },
+    schedules: incomingList,
+    desktopSchedules: [{ id: 'd1', name: 'Desk Rule' }],
+    favorites: [{ id: 'f2', label: 'New Fav' }],
+  };
+
+  const stats = resolveBackupMergeStats(currentSnap, incomingSnap);
+  assert.deepEqual(stats.web, { total: 3, added: 1, updated: 1 });
+  assert.deepEqual(stats.desktop, { total: 1, added: 1, updated: 0 });
+  assert.deepEqual(stats.favorites, { total: 2, added: 1, updated: 0 });
+
+  const applied = applyBackupSnapshot(incomingSnap, mockStorage, { mode: 'merge' });
+  assert.equal(applied.mode, 'merge');
+  assert.equal(applied.webRulesCount, 3);
+  assert.equal(applied.addedWebRules, 1);
+  assert.equal(applied.favoritesCount, 2);
+  assert.equal(applied.addedFavorites, 1);
+
+  const reverted = applyBackupSnapshot(currentSnap, mockStorage, { mode: 'replace' });
+  assert.equal(reverted.mode, 'replace');
+  assert.equal(reverted.webRulesCount, 2);
+  assert.equal(reverted.favoritesCount, 1);
+});
+
+test('TS-24-03: BackupRestoreCard exposes Merge/Replace/Undo UI and extracted desktop/server modules are wired', () => {
+  const cardSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BackupRestoreCard.tsx'), 'utf8');
+  assert.match(cardSrc, /role="radiogroup"/);
+  assert.match(cardSrc, /setRestoreMode\('merge'\)/);
+  assert.match(cardSrc, /setRestoreMode\('replace'\)/);
+  assert.match(cardSrc, /handleUndoRestore/);
+  assert.match(cardSrc, /resolveBackupMergeStats/);
+
+  for (const rel of [
+    'src/hooks/useDesktopHostPrefs.ts',
+    'server/fleetDiscoveryRoutes.ts',
+    'server/fleetSecurityRoutes.ts',
+  ]) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const desktopHookSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopController.ts'), 'utf8');
+  assert.match(desktopHookSrc, /useDesktopHostPrefs\(/);
+  assert.match(desktopHookSrc, /p\.forceCloseEnabled/);
+
+  const routesSrc = fs.readFileSync(path.join(process.cwd(), 'server/fleetRoutes.ts'), 'utf8');
+  assert.match(routesSrc, /registerFleetDiscoveryRoutes\(router, ctx\)/);
+  assert.match(routesSrc, /registerFleetSecurityRoutes\(router, ctx\)/);
+});
+
+test('TS-25-01: App.tsx extracted hooks and layout/modal sub-components are wired cleanly', () => {
+  const expectedFiles = [
+    'src/hooks/useWebLogsAndNotifications.ts',
+    'src/hooks/useWebAppPreferences.ts',
+    'src/hooks/useWebSettingsDraft.ts',
+    'src/hooks/useWebTimerController.ts',
+    'src/components/WebNotificationToast.tsx',
+    'src/components/DesktopShellLayout.tsx',
+    'src/components/WebExplorerWindow.tsx',
+    'src/components/WebExplorerModals.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /useWebLogsAndNotifications\(/);
+  assert.match(appSrc, /useWebAppPreferences\(/);
+  assert.match(appSrc, /useWebSettingsDraft\(/);
+  assert.match(appSrc, /useWebTimerController\(/);
+  assert.match(appSrc, /<DesktopShellLayout/);
+  assert.match(appSrc, /<WebExplorerWindow/);
+  assert.match(appSrc, /<WebExplorerModals/);
+  assert.ok(appSrc.split('\n').length < 650, `Expected slim App.tsx (<650 lines), got ${appSrc.split('\n').length}`);
+});
+
+test('TS-26-01: schedulerRuleHelpers duplicate, bulk toggle, occurrence, and label helpers', () => {
+  const baseRule: PowerSchedule = {
+    id: 'rule-base-1',
+    label: 'Evening Sleep',
+    type: 'weekly',
+    mode: 'sleep',
+    time: '23:30',
+    days: [1, 2, 3, 4, 5],
+    isActive: false,
+    forceCloseApps: true,
+    warningNotification: true,
+    createdAt: '2026-12-20T08:00:00.000Z',
+    lastExecuted: '2026-12-20T23:30:00.000Z',
+  };
+
+  const dupEn = duplicateScheduleRule(baseRule, 'en', '2026-12-21T09:00:00.000Z');
+  assert.notEqual(dupEn.id, baseRule.id);
+  assert.equal(dupEn.label, 'Evening Sleep (Copy)');
+  assert.equal(dupEn.isActive, true);
+  assert.equal(dupEn.lastExecuted, undefined);
+  assert.equal(dupEn.createdAt, '2026-12-21T09:00:00.000Z');
+  assert.deepEqual(dupEn.days, [1, 2, 3, 4, 5]);
+  assert.notEqual(dupEn.days, baseRule.days, 'duplicated days array must be cloned');
+
+  const dupKo = duplicateScheduleRule(baseRule, 'ko');
+  assert.equal(dupKo.label, 'Evening Sleep (복제)');
+
+  assert.equal(getBulkRuleToggleState([]), 'empty');
+  assert.equal(getBulkRuleToggleState([{ ...baseRule, isActive: true }]), 'all_active');
+  assert.equal(getBulkRuleToggleState([{ ...baseRule, isActive: false }]), 'all_paused');
+  assert.equal(
+    getBulkRuleToggleState([
+      { ...baseRule, id: 'a', isActive: true },
+      { ...baseRule, id: 'b', isActive: false },
+    ]),
+    'mixed'
+  );
+
+  const allOn = setAllScheduleRulesActive([baseRule, { ...baseRule, id: 'b', isActive: true }], true);
+  assert.equal(allOn.every(r => r.isActive), true);
+  assert.equal(baseRule.isActive, false, 'setAllScheduleRulesActive must not mutate input');
+
+  const allOff = setAllScheduleRulesActive(allOn, false);
+  assert.equal(allOff.every(r => !r.isActive), true);
+
+  // Monday 2026-12-21 10:00 local time
+  const now = new Date(2026, 11, 21, 10, 0, 0, 0);
+  const onceDate = getNextOccurrenceDate(
+    { ...baseRule, type: 'once', date: '2026-12-25', time: '09:15', isActive: true },
+    now
+  );
+  assert.ok(onceDate);
+  assert.equal(onceDate.getFullYear(), 2026);
+  assert.equal(onceDate.getMonth(), 11);
+  assert.equal(onceDate.getDate(), 25);
+  assert.equal(onceDate.getHours(), 9);
+  assert.equal(onceDate.getMinutes(), 15);
+
+  const dailyTomorrow = getNextOccurrenceDate(
+    { ...baseRule, type: 'daily', time: '08:00', isActive: true },
+    now
+  );
+  assert.ok(dailyTomorrow);
+  assert.equal(dailyTomorrow.getDate(), 22);
+
+  const weeklyNext = getNextOccurrenceDate({ ...baseRule, isActive: true }, now);
+  assert.ok(weeklyNext);
+  assert.equal(weeklyNext.getDate(), 21);
+  assert.equal(weeklyNext.getHours(), 23);
+
+  assert.equal(getNextOccurrenceDate({ ...baseRule, days: [], isActive: true }, now), null);
+
+  const intervalRule: PowerSchedule = {
+    ...baseRule,
+    type: 'interval',
+    intervalMinutes: 30,
+    isActive: true,
+    createdAt: new Date(2026, 11, 21, 9, 45, 0, 0).toISOString(),
+  };
+  const nextInterval = getNextOccurrenceDate(intervalRule, now);
+  assert.ok(nextInterval);
+  assert.equal(nextInterval.getHours(), 10);
+  assert.equal(nextInterval.getMinutes(), 15);
+
+  assert.equal(getNextOccurrenceString(baseRule, now, 'en'), 'Paused');
+  assert.equal(getNextOccurrenceString(baseRule, now, 'ko'), '일시 정지됨');
+  assert.match(getNextOccurrenceString({ ...baseRule, isActive: true }, now, 'en'), /^Runs in 13h 30m 0s$/);
+  assert.match(getNextOccurrenceString({ ...baseRule, isActive: true }, now, 'ko'), /^13시간 30분 0초 후 실행$/);
+
+  assert.equal(getDaysLabel([1, 2, 3, 4, 5], 'en'), 'Weekdays (Mon-Fri)');
+  assert.equal(getDaysLabel([0, 1, 2, 3, 4, 5, 6], 'ko'), '매일');
+  assert.equal(getDaysLabel([], 'en'), 'None');
+  assert.equal(getScheduleTypeLabel('interval', 'en'), 'Interval');
+  assert.equal(getSchedulerPowerModeLabel('alarm', 'ko'), '예약 알람 알림');
+});
+
+test('TS-26-02: TS-26 modular splits for desktop/fleet hooks, scheduler, update banner, and settings modals are wired', () => {
+  const expectedFiles = [
+    'src/hooks/useDesktopSoundPrefs.ts',
+    'src/hooks/useDesktopIdleLock.ts',
+    'src/hooks/useDesktopHostSync.ts',
+    'src/hooks/useFleetRealtimeSync.ts',
+    'src/hooks/useFleetRosterActions.ts',
+    'src/hooks/useFleetRemoteActions.ts',
+    'src/utils/schedulerRuleHelpers.ts',
+    'src/components/scheduler/SchedulerRuleForm.tsx',
+    'src/components/scheduler/SchedulerRuleCard.tsx',
+    'src/hooks/useGitHubReleaseCheck.ts',
+    'src/components/update/UpdateModal.tsx',
+    'src/components/settings/WebSettingsGeneralSections.tsx',
+    'src/components/settings/WebSettingsSystemSections.tsx',
+    'src/components/settings/DesktopSettingsSoundSection.tsx',
+    'src/components/settings/DesktopSettingsInfoSections.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const desktopSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopController.ts'), 'utf8');
+  assert.match(desktopSrc, /useDesktopSoundPrefs\(/);
+  assert.match(desktopSrc, /useDesktopIdleLock\(/);
+  assert.match(desktopSrc, /useDesktopHostSync\(/);
+  assert.match(desktopSrc, /useDesktopHostPrefs\(/);
+  assert.match(desktopSrc, /useBackupRestoreSync\(/);
+
+  const fleetSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useLabNetworkFleet.ts'), 'utf8');
+  assert.match(fleetSrc, /useFleetRealtimeSync\(/);
+  assert.match(fleetSrc, /useFleetRosterActions\(/);
+  assert.match(fleetSrc, /useFleetRemoteActions\(/);
+
+  const schedSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdvancedScheduler.tsx'), 'utf8');
+  assert.match(schedSrc, /duplicateScheduleRule/);
+  assert.match(schedSrc, /getBulkRuleToggleState/);
+  assert.match(schedSrc, /setAllScheduleRulesActive/);
+  assert.match(schedSrc, /SchedulerRuleForm/);
+  assert.match(schedSrc, /SchedulerRuleCard/);
+  assert.match(schedSrc, /export \{ POPULAR_SCHEDULE_TITLES \}/);
+
+  const cardSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/scheduler/SchedulerRuleCard.tsx'), 'utf8');
+  assert.match(cardSrc, /onDuplicate/);
+
+  const bannerSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/GitHubUpdateBanner.tsx'), 'utf8');
+  assert.match(bannerSrc, /useGitHubReleaseCheck/);
+  assert.match(bannerSrc, /UpdateModal/);
+  assert.match(bannerSrc, /export \{[^}]*resolveUpdateAppMeta[^}]*isNewer[^}]*useGitHubReleaseCheck[^}]*UpdateModal/);
+
+  const webSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebSettingsModal.tsx'), 'utf8');
+  assert.match(webSettingsSrc, /WebSettingsGeneralSections/);
+  assert.match(webSettingsSrc, /WebSettingsSystemSections/);
+  assert.match(webSettingsSrc, /BackupRestoreCard/);
+
+  const desktopSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSettingsModal.tsx'), 'utf8');
+  assert.match(desktopSettingsSrc, /DesktopSettingsSoundSection/);
+  assert.match(desktopSettingsSrc, /DesktopSettingsInfoSections/);
+});
+
+test('TS-27-01: App.tsx remaining web layout containers are extracted cleanly', () => {
+  const expectedFiles = [
+    'src/components/WebWorkspaceFrame.tsx',
+    'src/components/WebSimulatorOverlay.tsx',
+    'src/components/WebCompactWidgetStage.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted container: ${rel}`);
+  }
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /<WebWorkspaceFrame/);
+  assert.match(appSrc, /<WebSimulatorOverlay/);
+  assert.match(appSrc, /<WebCompactWidgetStage/);
+  assert.doesNotMatch(appSrc, /from 'motion\/react'/);
+  assert.doesNotMatch(appSrc, /import PowerSimulator from/);
+  assert.doesNotMatch(appSrc, /id="explorer-main-container"/);
+  assert.ok(appSrc.split('\n').length < 615, `Expected slimmer App.tsx (<615 lines), got ${appSrc.split('\n').length}`);
+
+  const frameSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebWorkspaceFrame.tsx'), 'utf8');
+  assert.match(frameSrc, /id="explorer-main-container"/);
+  assert.match(frameSrc, /<AnimatePresence/);
+
+  const simSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebSimulatorOverlay.tsx'), 'utf8');
+  assert.match(simSrc, /<PowerSimulator/);
+
+  const compactStageSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebCompactWidgetStage.tsx'), 'utf8');
+  assert.match(compactStageSrc, /<Suspense/);
+  assert.match(compactStageSrc, /CompactWidgetComponent/);
+});
+
+test('TS-28-01: timer, desktop, compact, and update UI modules are cleanly split with safe UX fixes', () => {
+  const expectedFiles = [
+    'src/components/timer/WebTimerModeSelector.tsx',
+    'src/components/timer/WebTimerTelemetryPanel.tsx',
+    'src/components/timer/WebTimerSubToolsPanel.tsx',
+    'src/components/timer/WebTimerAuthorFooter.tsx',
+    'src/components/timer/DesktopPowerModeSelector.tsx',
+    'src/components/timer/DesktopTimeInputsPanel.tsx',
+    'src/components/desktop/DesktopMainUtilityWindow.tsx',
+    'src/components/desktop/DesktopSettingsSoundCard.tsx',
+    'src/components/desktop/DesktopSettingsConnectionCard.tsx',
+    'src/components/desktop/DesktopSettingsDeveloperCard.tsx',
+    'src/components/compact/CompactWidgetDesigns.tsx',
+    'src/components/update/UpdateModalSections.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted UI module: ${rel}`);
+  }
+
+  const webTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebTimerControlTab.tsx'), 'utf8');
+  assert.match(webTabSrc, /WebTimerModeSelector/);
+  assert.match(webTabSrc, /WebTimerTelemetryPanel/);
+  assert.match(webTabSrc, /WebTimerSubToolsPanel/);
+  assert.match(webTabSrc, /WebTimerAuthorFooter/);
+
+  const desktopTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopControlTab.tsx'), 'utf8');
+  assert.match(desktopTabSrc, /DesktopPowerModeSelector/);
+  assert.match(desktopTabSrc, /DesktopTimeInputsPanel/);
+
+  const desktopViewSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopAppView.tsx'), 'utf8');
+  assert.match(desktopViewSrc, /<DesktopMainUtilityWindow/);
+
+  const desktopSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSettingsTab.tsx'), 'utf8');
+  assert.match(desktopSettingsSrc, /DesktopSettingsSoundCard/);
+  assert.match(desktopSettingsSrc, /DesktopSettingsConnectionCard/);
+  assert.match(desktopSettingsSrc, /DesktopSettingsDeveloperCard/);
+  assert.match(desktopSettingsSrc, /BackupRestoreCard/);
+
+  const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
+  assert.match(compactSrc, /CompactStandardView/);
+  assert.match(compactSrc, /CompactCyberHudView/);
+  assert.match(compactSrc, /CompactRetroLedView/);
+  assert.match(compactSrc, /CompactCleanCardView/);
+  assert.match(compactSrc, /resolveCompactPrimaryAction\(timerState\)/);
+
+  const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
+  assert.match(compactDesignsSrc, /aria-label=/);
+
+  const updateModalSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/update/UpdateModal.tsx'), 'utf8');
+  assert.match(updateModalSrc, /UpdateConfirmPanel/);
+  assert.match(updateModalSrc, /UpdateProgressPanel/);
+  assert.match(updateModalSrc, /UpdateRepoInfoCard/);
+  assert.match(updateModalSrc, /UpdateDeveloperFooterCard/);
+  assert.match(updateModalSrc, /e\.key === 'Escape' && selfUpdateStage !== 'installing'/);
+  assert.match(updateModalSrc, /aria-label=/);
+});
+
+test('TS-28-02: server fleetRoutes handlers are split into focused route modules preserving SSRF guards', () => {
+  const expectedFiles = [
+    'server/fleetRulesRoutes.ts',
+    'server/fleetRosterRoutes.ts',
+    'server/fleetDispatchRoutes.ts',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted route module: ${rel}`);
+  }
+
+  const routerSrc = fs.readFileSync(path.join(process.cwd(), 'server/fleetRoutes.ts'), 'utf8');
+  assert.match(routerSrc, /registerFleetDiscoveryRoutes\(router, ctx\)/);
+  assert.match(routerSrc, /registerFleetSecurityRoutes\(router, ctx\)/);
+  assert.match(routerSrc, /registerFleetRulesRoutes\(router, ctx\)/);
+  assert.match(routerSrc, /registerFleetRosterRoutes\(router, ctx\)/);
+  assert.match(routerSrc, /registerFleetDispatchRoutes\(router, ctx\)/);
+  assert.match(routerSrc, /export interface FleetRoutesContext/);
+  assert.match(routerSrc, /export interface TcpCommandV3Ack/);
+  assert.match(routerSrc, /export function createFleetRouter/);
+
+  for (const rel of expectedFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /isAllowedLanIpv4/, `Expected SSRF LAN IPv4 guard in ${rel}`);
+  }
+});
+
+test('TS-29-01: scriptGenerators and backupHelpers splits preserve exports with timestamped export and conflict summary', () => {
+  const expectedFiles = [
+    'src/utils/scripts/pythonScriptTemplate.ts',
+    'src/utils/scripts/innoSetupTemplate.ts',
+    'src/utils/backup/backupSchema.ts',
+    'src/utils/backup/backupMerge.ts',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const scriptBarrel = fs.readFileSync(path.join(process.cwd(), 'src/utils/scriptGenerators.ts'), 'utf8');
+  assert.match(scriptBarrel, /scripts\/pythonScriptTemplate/);
+  assert.match(scriptBarrel, /scripts\/innoSetupTemplate/);
+  assert.match(generatePythonScript('en', 'PowerController', '3.0.1'), /PowerTimerApp/);
+  assert.match(generateInnoSetupScript('ko', 'PowerController', '3.0.1'), /\[Setup\]/);
+
+  const fixedNow = new Date(2026, 11, 22, 9, 5, 7);
+  assert.equal(buildBackupFilename('3.0.1', fixedNow), 'powercontroller-backup-v3.0.1-20261222.json');
+  assert.equal(
+    buildBackupFilename('3.0.1', fixedNow, { includeTime: true }),
+    'powercontroller-backup-v3.0.1-20261222-090507.json'
+  );
+
+  const backupMergeSrc = fs.readFileSync(path.join(process.cwd(), 'src/utils/backup/backupMerge.ts'), 'utf8');
+  assert.match(backupMergeSrc, /includeTime:\s*true/);
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  store.set(STORAGE_KEYS.webRules, JSON.stringify([{ id: 'w1', label: 'Old' }]));
+  const snap = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    appId: BACKUP_APP_ID,
+    appVersion: '3.0.1',
+    exportedAt: '2026-12-22T09:05:07.000Z',
+    preferences: { theme: 'dark' as const },
+    schedules: [
+      { id: 'w1', label: 'New' },
+      { id: 'w2', label: 'Added' },
+    ],
+    desktopSchedules: [],
+    favorites: [],
+  };
+  const applied = applyBackupSnapshot(snap, mockStorage, { mode: 'merge' });
+  assert.equal(applied.addedWebRules, 1);
+  assert.equal(applied.updatedWebRules, 1);
+
+  const cardSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/BackupRestoreCard.tsx'), 'utf8');
+  assert.match(cardSrc, /totalMergeConflicts/);
+  assert.match(cardSrc, /updatedWebRules/);
+  assert.match(cardSrc, /role="note"/);
+});
+
+test('TS-29-02: server lanListeners and useCommercialSecurity are split into focused modules preserving guards', () => {
+  const lanFiles = [
+    'server/lanPairingListener.ts',
+    'server/lanSessionListener.ts',
+    'server/lanBeaconListener.ts',
+  ];
+  for (const rel of lanFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing LAN listener module: ${rel}`);
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /isAllowedLanIpv4/, `Expected LAN IPv4 guard in ${rel}`);
+  }
+
+  const lanIndex = fs.readFileSync(path.join(process.cwd(), 'server/lanListeners.ts'), 'utf8');
+  assert.match(lanIndex, /startPairingTcpListener/);
+  assert.match(lanIndex, /startSessionServer/);
+  assert.match(lanIndex, /startUdpBeaconReceiver/);
+  assert.match(lanIndex, /export function migrateHostByHwid/);
+  assert.match(lanIndex, /export function createLanListeners/);
+
+  const securityFiles = [
+    'src/hooks/useCommercialLicenseState.ts',
+    'src/hooks/useHostCommandExecutor.ts',
+  ];
+  for (const rel of securityFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing security hook module: ${rel}`);
+  }
+  const securityHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useCommercialSecurity.ts'), 'utf8');
+  assert.match(securityHook, /useCommercialLicenseState\(/);
+  assert.match(securityHook, /createHostCommandHandlers\(/);
+});
+
+test('TS-29-03: useDesktopController and DesktopAppView splits plus remaining modal Escape/ARIA audit', () => {
+  const expectedFiles = [
+    'src/hooks/useDesktopTimerState.ts',
+    'src/hooks/useDesktopRulesAndEco.ts',
+    'src/components/desktop/DesktopSecondaryWindows.tsx',
+    'src/components/desktop/DesktopOverlays.tsx',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
+  }
+
+  const ctrlSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopController.ts'), 'utf8');
+  assert.match(ctrlSrc, /useDesktopTimerState\(/);
+  assert.match(ctrlSrc, /useDesktopRulesAndEco\(/);
+
+  const viewSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopAppView.tsx'), 'utf8');
+  assert.match(viewSrc, /<DesktopMainUtilityWindow/);
+  assert.match(viewSrc, /<DesktopSecondaryWindows/);
+  assert.match(viewSrc, /<DesktopOverlays/);
+
+  for (const modalRel of [
+    'src/components/CommercialLicenseModal.tsx',
+    'src/components/LicenseTermsModal.tsx',
+    'src/components/SmartAdvisorModal.tsx',
+    'src/components/StartupTodayTasksModal.tsx',
+    'src/components/DesktopSettingsModal.tsx',
+    'src/components/WebSettingsModal.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), modalRel), 'utf8');
+    assert.match(src, /role="dialog"/, `Expected role="dialog" in ${modalRel}`);
+    assert.match(src, /aria-modal="(true|false)"/, `Expected aria-modal in ${modalRel}`);
+    assert.match(src, /ev\.key === 'Escape'/, `Expected Escape-close in ${modalRel}`);
+    assert.match(src, /aria-label=/, `Expected aria-label in ${modalRel}`);
+  }
+
+  const lockSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSessionLockOverlay.tsx'), 'utf8');
+  assert.doesNotMatch(lockSrc, /Escape/, 'Lock screen must not dismiss on Escape');
+  assert.match(lockSrc, /role="dialog"/);
+});
+
+test('TS-30-01: scriptGenerators sub-modules separate shared specs, Python builders, and Inno Setup builders', () => {
+  const expectedFiles = [
+    'src/utils/scripts/scriptShared.ts',
+    'src/utils/scripts/pythonRuntimeSections.ts',
+    'src/utils/scripts/pythonAppInit.ts',
+    'src/utils/scripts/pythonWidgetsBuilder.ts',
+    'src/utils/scripts/pythonTimerMethods.ts',
+    'src/utils/scripts/pythonGuiSections.ts',
+    'src/utils/scripts/innoSections.ts',
+    'src/utils/scripts/innoPascalCode.ts',
+    'src/utils/scripts/pythonScriptTemplate.ts',
+    'src/utils/scripts/innoSetupTemplate.ts',
+  ];
+  for (const rel of expectedFiles) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing script helper module: ${rel}`);
+  }
+
+  assert.equal(sanitizeScriptName('My App!@#_v3'), 'MyApp_v3');
+  assert.equal(sanitizeScriptName('!!!'), 'PowerController');
+  const ctx = createScriptTemplateContext('ko', 'PowerController!!', '3.0.1');
+  assert.deepEqual(ctx, { lang: 'ko', isEn: false, safeName: 'PowerController', appVersion: '3.0.1' });
+
+  assert.equal(NATIVE_DLL_FILES.length, 12);
+  assert.ok(NATIVE_DLL_FILES.includes('PowerCoreNative.dll'));
+  assert.ok(NATIVE_DLL_FILES.includes('PowerExecNative.dll'));
+  assert.deepEqual(
+    FIREWALL_PORT_RULES.map((r) => `${r.protocol}:${r.port}`),
+    ['TCP:9988', 'TCP:9989', 'TCP:9990', 'UDP:9986']
+  );
+
+  const pySrc = generatePythonScript('en', 'PowerController', '3.0.1');
+  assert.match(pySrc, /def detect_system_language/);
+  assert.match(pySrc, /def create_widgets/);
+  assert.match(pySrc, /def execute_power_action/);
+
+  const issSrc = generateInnoSetupScript('ko', 'PowerController', '3.0.1');
+  assert.match(issSrc, /\[Setup\]/);
+  assert.match(issSrc, /\[Files\]/);
+  assert.match(issSrc, /\[Code\]/);
+  for (const dll of NATIVE_DLL_FILES) {
+    assert.ok(issSrc.includes(`Source: "${dll}"`), `Missing DLL in Inno Setup output: ${dll}`);
+  }
+  for (const rule of FIREWALL_PORT_RULES) {
+    assert.ok(
+      issSrc.includes(`protocol=${rule.protocol} localport=${rule.port}`),
+      `Missing firewall rule in Inno Setup output: ${rule.protocol} ${rule.port}`
+    );
+  }
+});
+
+test('TS-31-01: comprehensive ARIA roles, live regions, labels, and keyboard semantics across modals and interactive widgets', () => {
+  // 1) UpdateModal, PowerSimulator, and all modal dialogs expose role="dialog", aria-modal, aria-label, and Escape
+  for (const rel of ['src/components/update/UpdateModal.tsx', 'src/components/PowerSimulator.tsx']) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /role="dialog"/, `Expected role="dialog" in ${rel}`);
+    assert.match(src, /aria-modal="true"/, `Expected aria-modal="true" in ${rel}`);
+    assert.match(src, /aria-label=/, `Expected aria-label in ${rel}`);
+    assert.match(src, /Escape/, `Expected Escape handler in ${rel}`);
+  }
+  assert.match(
+    fs.readFileSync(path.join(process.cwd(), 'src/components/PowerSimulator.tsx'), 'utf8'),
+    /role="progressbar"/
+  );
+
+  // 2) Live-region toasts & update banners
+  const lowBat = fs.readFileSync(path.join(process.cwd(), 'src/components/LowBatteryWarningToast.tsx'), 'utf8');
+  assert.match(lowBat, /role="alert"/);
+  assert.match(lowBat, /aria-live="assertive"/);
+  assert.match(lowBat, /aria-label=/);
+
+  const webToast = fs.readFileSync(path.join(process.cwd(), 'src/components/WebNotificationToast.tsx'), 'utf8');
+  assert.match(webToast, /role="status"/);
+  assert.match(webToast, /aria-live="polite"/);
+  assert.match(webToast, /aria-label=/);
+
+  const ghBanner = fs.readFileSync(path.join(process.cwd(), 'src/components/GitHubUpdateBanner.tsx'), 'utf8');
+  assert.match(ghBanner, /role="status"/);
+  assert.match(ghBanner, /aria-label=/);
+
+  // 3) Collapsible drawers expose role="region", aria-label (and Escape when dismissible)
+  for (const rel of [
+    'src/components/FleetAddHostDrawer.tsx',
+    'src/components/FleetDiscoveryDrawer.tsx',
+    'src/components/FleetQueueDrawer.tsx',
+    'src/components/FleetRangeScannerDrawer.tsx',
+    'src/components/FleetRemoteRulesDrawer.tsx',
+    'src/components/compact/CompactConfigDrawer.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /role="region"/, `Expected role="region" in ${rel}`);
+    assert.match(src, /aria-label=/, `Expected aria-label in ${rel}`);
+  }
+  for (const rel of [
+    'src/components/FleetDiscoveryDrawer.tsx',
+    'src/components/FleetQueueDrawer.tsx',
+    'src/components/FleetRemoteRulesDrawer.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /Escape/, `Expected Escape close in ${rel}`);
+  }
+
+  // 4) Interactive widgets, tablists, progressbars, logs, and row checkboxes
+  assert.match(
+    fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8'),
+    /aria-expanded=\{showConfigDrawer\}/
+  );
+  const compactDesigns = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
+  assert.equal((compactDesigns.match(/aria-expanded=\{showConfigDrawer\}/g) || []).length, 4);
+  assert.ok((compactDesigns.match(/aria-pressed=\{active\}/g) || []).length >= 3);
+
+  const webHeader = fs.readFileSync(path.join(process.cwd(), 'src/components/WebExplorerHeader.tsx'), 'utf8');
+  assert.match(webHeader, /role="tablist"/);
+  assert.equal((webHeader.match(/role="tab"/g) || []).length, 4);
+  assert.equal((webHeader.match(/aria-selected=/g) || []).length, 4);
+
+  const hostMatrix = fs.readFileSync(path.join(process.cwd(), 'src/components/FleetHostMatrix.tsx'), 'utf8');
+  assert.match(hostMatrix, /Select \$\{pc\.seatNo\}/);
+  assert.match(hostMatrix, /role="progressbar"/);
+
+  const webLogs = fs.readFileSync(path.join(process.cwd(), 'src/components/WebLogsTab.tsx'), 'utf8');
+  assert.match(webLogs, /role="log"/);
+  assert.match(webLogs, /aria-label=\{lang === 'en' \? 'Search logs'/);
+
+  // 5) Strict JSX-aware check across all TSX components: 0 unlabeled dialogs & 0 unlabeled icon-only buttons
+  const walkTsx = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) return walkTsx(p);
+      return p.endsWith('.tsx') ? [p] : [];
+    });
+  const tsxFiles = [...walkTsx(path.join(process.cwd(), 'src/components')), path.join(process.cwd(), 'src/App.tsx')];
+  const a11yIssues: string[] = [];
+  for (const file of tsxFiles) {
+    const src = fs.readFileSync(file, 'utf8');
+    const tagRe = /<(div|motion\.div|section|button)\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = tagRe.exec(src))) {
+      const tag = m[1];
+      let i = m.index + m[0].length;
+      let brace = 0;
+      let inStr: string | null = null;
+      while (i < src.length) {
+        const c = src[i];
+        if (inStr) {
+          if (c === '\\') { i += 2; continue; }
+          if (c === inStr) inStr = null;
+        } else {
+          if (c === '"' || c === "'" || c === '`') inStr = c;
+          else if (c === '{') brace++;
+          else if (c === '}') brace--;
+          else if (c === '>' && brace === 0) break;
+        }
+        i++;
+      }
+      const attrs = src.slice(m.index, i + 1);
+      const line = src.slice(0, m.index).split('\n').length;
+      if (tag !== 'button' && /role="(dialog|alertdialog)"/.test(attrs)) {
+        if (!/aria-label(ledby)?=/.test(attrs)) a11yIssues.push(`${file}:${line} dialog missing aria-label`);
+        if (!file.endsWith('TopRightAlarmClock.tsx') && !/aria-modal=/.test(attrs)) {
+          a11yIssues.push(`${file}:${line} dialog missing aria-modal`);
+        }
+      }
+      if (tag === 'button' && !attrs.endsWith('/>')) {
+        const endIdx = src.indexOf('</button>', i);
+        if (endIdx === -1) continue;
+        const inner = src.slice(i + 1, endIdx).trim();
+        const stripped = inner.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/<[^>]+>/g, '').trim();
+        const onlyEmptyOrIcons =
+          stripped === '' ||
+          stripped === '✕' ||
+          stripped === '×' ||
+          (/^\{[^}]*\?[^}]*:[^}]*\}$/.test(stripped) && !/["'`][^"'`]*["'`]/.test(stripped));
+        if (onlyEmptyOrIcons && !/aria-label(ledby)?=/.test(attrs)) {
+          a11yIssues.push(`${file}:${line} icon-only button missing aria-label`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(a11yIssues, []);
+});
+
+test('TS-32-01: computeProgressRingGeometry and CountdownProgressRing wiring across desktop timer and compact widget designs', () => {
+  // 1) Full, half, and empty ring geometry
+  const full = computeProgressRingGeometry(1800, 1800, 200, 8);
+  assert.equal(full.radius, 96);
+  assert.ok(Math.abs(full.circumference - 2 * Math.PI * 96) < 1e-9);
+  assert.equal(full.progress, 1);
+  assert.equal(full.percent, 100);
+  assert.equal(full.dashOffset, 0);
+
+  const half = computeProgressRingGeometry(900, 1800, 200, 8);
+  assert.equal(half.progress, 0.5);
+  assert.equal(half.percent, 50);
+  assert.ok(Math.abs(half.dashOffset - half.circumference * 0.5) < 1e-9);
+
+  const empty = computeProgressRingGeometry(0, 1800, 200, 8);
+  assert.equal(empty.progress, 0);
+  assert.equal(empty.percent, 0);
+  assert.ok(Math.abs(empty.dashOffset - empty.circumference) < 1e-9);
+
+  // 2) Edge-case clamping & non-finite safety
+  const zeroTotalWithRem = computeProgressRingGeometry(45, 0, 144, 6);
+  assert.equal(zeroTotalWithRem.progress, 1);
+  assert.equal(zeroTotalWithRem.percent, 100);
+
+  const zeroTotalZeroRem = computeProgressRingGeometry(0, 0, 144, 6);
+  assert.equal(zeroTotalZeroRem.progress, 0);
+  assert.equal(zeroTotalZeroRem.percent, 0);
+
+  const overMax = computeProgressRingGeometry(2500, 1800, 148, 4);
+  assert.equal(overMax.progress, 1);
+  assert.equal(overMax.percent, 100);
+  assert.equal(overMax.dashOffset, 0);
+
+  const negRem = computeProgressRingGeometry(-30, 1800, 148, 4);
+  assert.equal(negRem.progress, 0);
+  assert.equal(negRem.percent, 0);
+
+  const nanSafe = computeProgressRingGeometry(Number.NaN, Number.POSITIVE_INFINITY, Number.NaN, -5);
+  assert.equal(nanSafe.radius, 0);
+  assert.equal(nanSafe.circumference, 0);
+  assert.equal(nanSafe.progress, 0);
+  assert.equal(nanSafe.dashOffset, 0);
+
+  // 3) Component implementation invariants
+  const ringSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/timer/CountdownProgressRing.tsx'), 'utf8');
+  assert.match(ringSrc, /computeProgressRingGeometry\(/);
+  assert.match(ringSrc, /role="progressbar"/);
+  assert.match(ringSrc, /aria-valuemin=\{0\}/);
+  assert.match(ringSrc, /aria-valuemax=\{100\}/);
+  assert.match(ringSrc, /aria-valuenow=\{geometry\.percent\}/);
+  assert.match(ringSrc, /strokeLinecap="round"/);
+  assert.match(ringSrc, /transition-\[stroke-dashoffset,stroke,opacity\] duration-1000 ease-linear/);
+
+  // 4) Desktop & web timer totalSeconds propagation and ring integration
+  const timerStateSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopTimerState.ts'), 'utf8');
+  assert.match(timerStateSrc, /const \[totalSeconds, setTotalSeconds\] = useState\(30 \* 60\);/);
+  assert.match(timerStateSrc, /setTotalSeconds\(targetTotal\);/);
+  assert.match(timerStateSrc, /setTotalSeconds\(nextTotal\);/);
+  assert.match(timerStateSrc, /setTotalSeconds\(sec\);/);
+
+  const controllerSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopController.ts'), 'utf8');
+  assert.match(controllerSrc, /totalSeconds:\s*timerState\.totalSeconds/);
+
+  const appViewSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopAppView.tsx'), 'utf8');
+  assert.match(appViewSrc, /totalSeconds:\s*c\.totalSeconds/);
+
+  const controlTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopControlTab.tsx'), 'utf8');
+  assert.match(controlTabSrc, /<CountdownProgressRing\b/);
+  assert.match(controlTabSrc, /effectiveTotalSeconds/);
+
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /totalSeconds:\s*timer\.totalSeconds/);
+
+  const webControlTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebTimerControlTab.tsx'), 'utf8');
+  assert.match(webControlTabSrc, /<CountdownProgressRing\b/);
+  assert.match(webControlTabSrc, /ringTotalSeconds/);
+
+  // 5) All 4 circular compact widget designs use CountdownProgressRing without hardcoded 112/132 bug
+  const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
+  assert.equal((compactDesignsSrc.match(/<CountdownProgressRing\b/g) || []).length, 4);
+  assert.doesNotMatch(compactDesignsSrc, /112 \/ 132/);
+
+  const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
+  assert.match(compactSrc, /isPaused:\s*timerState === 'paused'/);
+});
+
+test('TS-33-01: categorized quick presets filtering, parsing, persistence, and UI wiring', () => {
+  // 1) Category catalog & filtering
+  assert.deepEqual(
+    QUICK_PRESET_CATEGORIES.map((c) => c.id),
+    ['all', 'breaks', 'shifts', 'maintenance']
+  );
+  assert.equal(isValidQuickPresetCategory('breaks'), true);
+  assert.equal(isValidQuickPresetCategory('shifts'), true);
+  assert.equal(isValidQuickPresetCategory('maintenance'), true);
+  assert.equal(isValidQuickPresetCategory('all'), true);
+  assert.equal(isValidQuickPresetCategory('invalid'), false);
+
+  const breakAdd = filterQuickPresets('breaks', 'add');
+  const breakSet = filterQuickPresets('breaks', 'set');
+  assert.ok(breakAdd.length >= 3 && breakAdd.every((i) => i.category === 'breaks' && i.action === 'add'));
+  assert.ok(breakSet.length >= 3 && breakSet.every((i) => i.category === 'breaks' && i.action === 'set'));
+
+  const shiftGroups = getQuickPresetGroups('shifts');
+  assert.ok(shiftGroups.add.length >= 3);
+  assert.ok(shiftGroups.set.length >= 4);
+  assert.ok(shiftGroups.set.some((i) => i.seconds === 28800));
+
+  const maintGroups = getQuickPresetGroups('maintenance');
+  assert.ok(maintGroups.add.length >= 3);
+  assert.ok(maintGroups.set.length >= 3);
+  assert.ok(maintGroups.set.some((i) => i.seconds === 7200));
+
+  // Deduplication in 'all' groups (e.g., 3600s appears in both shifts and maintenance)
+  const allGroups = getQuickPresetGroups('all');
+  const allAddSecs = allGroups.add.map((i) => i.seconds);
+  const allSetSecs = allGroups.set.map((i) => i.seconds);
+  assert.equal(new Set(allAddSecs).size, allAddSecs.length);
+  assert.equal(new Set(allSetSecs).size, allSetSecs.length);
+
+  // 2) Slot buttons selection
+  assert.deepEqual(
+    getQuickPresetSlotButtons('all', 'add', 3).map((i) => i.seconds),
+    [600, 1800, 3600]
+  );
+  assert.deepEqual(
+    getQuickPresetSlotButtons('all', 'set', 6).map((i) => i.seconds),
+    [180, 600, 900, 1800, 3600, 7200]
+  );
+  assert.equal(getQuickPresetSlotButtons('breaks', 'set', 3).length, 3);
+  assert.equal(getQuickPresetSlotButtons('shifts', 'set', 3).length, 3);
+  assert.equal(getQuickPresetSlotButtons('maintenance', 'add', 3).length, 3);
+
+  // 3) Value parser safety
+  assert.deepEqual(parseQuickPresetValue('add:600'), { action: 'add', seconds: 600 });
+  assert.deepEqual(parseQuickPresetValue('set:14400'), { action: 'set', seconds: 14400 });
+  assert.equal(parseQuickPresetValue(''), null);
+  assert.equal(parseQuickPresetValue('add:0'), null);
+  assert.equal(parseQuickPresetValue('add:-10'), null);
+  assert.equal(parseQuickPresetValue('bad:600'), null);
+  assert.equal(parseQuickPresetValue('set:abc'), null);
+
+  // 4) Persistence fallback & round-trip
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  assert.equal(loadQuickPresetCategory(storage), 'all');
+  assert.equal(saveQuickPresetCategory('maintenance', storage), 'maintenance');
+  assert.equal(mem.get(QUICK_PRESET_CATEGORY_STORAGE_KEY), 'maintenance');
+  assert.equal(loadQuickPresetCategory(storage), 'maintenance');
+  mem.set(QUICK_PRESET_CATEGORY_STORAGE_KEY, 'corrupt');
+  assert.equal(loadQuickPresetCategory(storage), 'all');
+
+  // 5) UI wiring across desktop timer tab, web timer tab, and compact widget
+  for (const rel of [
+    'src/components/timer/DesktopTimeInputsPanel.tsx',
+    'src/components/timer/WebTimerSubToolsPanel.tsx',
+    'src/components/compact/CompactControlSections.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /QuickPresetCategoryFilter/, `Expected QuickPresetCategoryFilter in ${rel}`);
+    assert.match(src, /useQuickPresetCategory/, `Expected useQuickPresetCategory in ${rel}`);
+    assert.match(src, /parseQuickPresetValue/, `Expected parseQuickPresetValue in ${rel}`);
+    assert.match(src, /getQuickPresetGroups/, `Expected getQuickPresetGroups in ${rel}`);
+    assert.match(src, /getQuickPresetSlotButtons/, `Expected getQuickPresetSlotButtons in ${rel}`);
+  }
+});
+
+test('TS-34-01: deep-audit regressions for compact prefs validation, desktop timer idle sync, server port guard, and ARIA polish', () => {
+  // 1) Compact widget preference parsing, bounds clamping, and font/design sanitization
+  const [wMin, wMax, wDef] = COMPACT_PREF_BOUNDS.widgetWidth;
+  assert.equal(parseClampedCompactInt('abc', wDef, wMin, wMax), 340);
+  assert.equal(parseClampedCompactInt('', wDef, wMin, wMax), 340);
+  assert.equal(parseClampedCompactInt(null, wDef, wMin, wMax), 340);
+  assert.equal(parseClampedCompactInt(Number.NaN, wDef, wMin, wMax), 340);
+  assert.equal(parseClampedCompactInt('100', wDef, wMin, wMax), 260);
+  assert.equal(parseClampedCompactInt('999', wDef, wMin, wMax), 440);
+  assert.equal(parseClampedCompactInt(319.6, wDef, wMin, wMax), 320);
+
+  assert.equal(sanitizeCompactFont('font-consolas'), 'font-consolas');
+  assert.equal(sanitizeCompactFont('font-unknown'), 'font-malgun');
+  assert.equal(sanitizeCompactFont(null), 'font-malgun');
+
+  assert.equal(sanitizeCompactDesign('cyber'), 'cyber_hud');
+  assert.equal(sanitizeCompactDesign('slim'), 'minimal_bar');
+  assert.equal(sanitizeCompactDesign('bad-design'), 'standard');
+
+  const compactPrefsSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useCompactWidgetPrefs.ts'), 'utf8');
+  assert.match(compactPrefsSrc, /persistCompactKey\('power_widget_width'/);
+  assert.match(compactPrefsSrc, /persistCompactKey\('power_clock_font_size'/);
+  assert.match(compactPrefsSrc, /persistCompactKey\('power_timer_font_size'/);
+  assert.match(compactPrefsSrc, /persistCompactKey\('power_main_opacity'/);
+  assert.match(compactPrefsSrc, /persistCompactKey\('power_widget_design'/);
+
+  // 2) Desktop timer idle H/M/S synchronization while preserving stopped snapshots
+  const timerStateSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopTimerState.ts'), 'utf8');
+  assert.match(timerStateSrc, /wasTimerRunningRef/);
+  assert.match(timerStateSrc, /const justStopped = wasTimerRunningRef\.current && !isTimerRunning;/);
+  assert.match(timerStateSrc, /setRemainingSeconds\(configured\);\s*setTotalSeconds\(configured\);/);
+
+  // 3) Express server CUSTOM_PORT validation
+  const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(serverSrc, /Number\.isInteger\(parsedCustomPort\) && parsedCustomPort >= 1 && parsedCustomPort <= 65535/);
+
+  // 4) Additional ARIA polish in DesktopMainUtilityWindow, WebTimerModeSelector, and DesktopControlTab
+  const utilWinSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/desktop/DesktopMainUtilityWindow.tsx'), 'utf8');
+  assert.match(utilWinSrc, /role="tablist"/);
+  assert.match(utilWinSrc, /role="tab"/);
+  assert.match(utilWinSrc, /aria-selected=\{isActive\}/);
+  assert.match(utilWinSrc, /role="status"\s+aria-live="polite"/);
+
+  const webModeSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/timer/WebTimerModeSelector.tsx'), 'utf8');
+  assert.match(webModeSrc, /aria-label=\{lang === 'en' \? 'Power action mode' : '전원 동작 모드'\}/);
+  assert.match(webModeSrc, /aria-pressed=\{active\}/);
+  assert.match(webModeSrc, /aria-pressed=\{runType === 'timer'\}/);
+  assert.match(webModeSrc, /aria-pressed=\{runType === 'schedule'\}/);
+
+  const desktopTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopControlTab.tsx'), 'utf8');
+  assert.match(desktopTabSrc, /aria-pressed=\{runType === 'timer'\}/);
+  assert.match(desktopTabSrc, /aria-pressed=\{runType === 'schedule'\}/);
+});
+
+test('TS-34-02: cross-stack SemVer SSOT consistency across TS, C++, Inno Setup, Python, and CI', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+  assert.equal(pkg.version, APP_VERSION);
+  assert.match(APP_RELEASE_DATE, /^\d{4}-\d{2}-\d{2}$/);
+
+  const root = process.cwd();
+  const expectContains = (rel: string, needle: string) => {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(content.includes(needle), `Expected ${rel} to contain ${JSON.stringify(needle)}`);
+  };
+
+  expectContains('index.html', `<title>PowerController v${APP_VERSION}</title>`);
+  expectContains('PowerController.iss', `#define MyAppVersion "${APP_VERSION}"`);
+  expectContains('PowerNetworkScheduler.iss', `#define MyAppVersion "${APP_VERSION}"`);
+  expectContains('cpp/include/pc_v3/self_updater.hpp', `std::string current_version = "${APP_VERSION}";`);
+  expectContains('cpp/include/pc_v3/self_updater.hpp', `fallback_tag = "${APP_VERSION}"`);
+  expectContains('cpp/src/self_updater.cpp', `clean_tag = "v${APP_VERSION}";`);
+  expectContains('cpp/apps/power_controller_main.cpp', APP_VERSION);
+  expectContains('cpp/apps/network_scheduler_main.cpp', APP_VERSION);
+  expectContains('scripts/build_packages.py', APP_VERSION);
+  expectContains('scripts/clean_github_release_assets.py', APP_VERSION);
+  expectContains('scripts/sync_version.py', APP_VERSION);
+  expectContains('build.bat', `APP_VERSION=${APP_VERSION}`);
+  expectContains('build_cpp.bat', `v${APP_VERSION}`);
+  expectContains('.github/workflows/release.yml', `default: 'v${APP_VERSION}'`);
+});
+
+test('TS-35-01: custom quick presets CRUD, sanitization, bounds, merged groups, and UI wiring', () => {
+  assert.equal(formatPresetDurationShort(1500, 'en', 'set'), '25m');
+  assert.equal(formatPresetDurationShort(1500, 'ko', 'set'), '25분');
+  assert.equal(formatPresetDurationShort(3600, 'en', 'add'), '+1h');
+  assert.equal(formatPresetDurationShort(5400, 'ko', 'add'), '+1시간30분');
+
+  assert.equal(createCustomQuickPreset({ label: '   ', category: 'breaks', action: 'set', seconds: 300 }), null);
+  assert.equal(createCustomQuickPreset({ label: 'Invalid', category: 'breaks', action: 'set', seconds: 0 }), null);
+
+  const created = createCustomQuickPreset({
+    id: 'cp-test-1',
+    label: '  Pomodoro\u0007  ',
+    category: 'breaks',
+    action: 'set',
+    seconds: 1500,
+    createdAt: '2026-12-23T00:00:00.000Z',
+  });
+  assert.ok(created);
+  assert.equal(created.label, 'Pomodoro');
+  assert.equal(created.seconds, 1500);
+
+  const addPreset = createCustomQuickPreset({
+    id: 'cp-test-2',
+    label: 'Deploy Buffer',
+    category: 'maintenance',
+    action: 'add',
+    seconds: 900,
+  })!;
+  const overflow = Array.from({ length: MAX_CUSTOM_QUICK_PRESETS + 5 }, (_, i) => ({
+    id: `ov-${i}`,
+    label: `P${i}`,
+    category: 'shifts',
+    action: 'set',
+    seconds: 600,
+  }));
+  assert.equal(sanitizeCustomQuickPresets(overflow).length, MAX_CUSTOM_QUICK_PRESETS);
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  saveCustomQuickPresets([created, addPreset], mockStorage);
+  assert.ok(store.has(CUSTOM_QUICK_PRESETS_STORAGE_KEY));
+  const loaded = loadCustomQuickPresets(mockStorage);
+  assert.equal(loaded.length, 2);
+
+  const mergedAll = getMergedQuickPresetGroups('all', loaded);
+  assert.equal(mergedAll.customSet.length, 1);
+  assert.equal(mergedAll.customAdd.length, 1);
+  const mergedBreaks = getMergedQuickPresetGroups('breaks', loaded);
+  assert.equal(mergedBreaks.customSet.length, 1);
+  assert.equal(mergedBreaks.customAdd.length, 0);
+
+  const afterDel = deleteCustomQuickPreset(loaded, 'cp-test-1');
+  assert.equal(afterDel.length, 1);
+  assert.equal(afterDel[0].id, 'cp-test-2');
+
+  // Verify CustomQuickPresetModal minimum 1-minute validation fix & wiring across surfaces
+  const modalSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/timer/CustomQuickPresetModal.tsx'), 'utf8');
+  assert.match(modalSrc, /totalSeconds < 60/);
+  assert.match(modalSrc, /role="dialog"/);
+  assert.match(modalSrc, /aria-modal="true"/);
+
+  for (const rel of [
+    'src/components/timer/WebTimerSubToolsPanel.tsx',
+    'src/components/timer/DesktopTimeInputsPanel.tsx',
+    'src/components/compact/CompactControlSections.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /useCustomQuickPresets/, `Expected useCustomQuickPresets in ${rel}`);
+    assert.match(src, /getMergedQuickPresetGroups/, `Expected getMergedQuickPresetGroups in ${rel}`);
+  }
+});
+
+test('TS-36-01: weekly schedule timeline parsing, conflict detection, and Web/Desktop toggle wiring', () => {
+  assert.equal(parseTimeToMinutes('00:00'), 0);
+  assert.equal(parseTimeToMinutes('18:30'), 1110);
+  assert.equal(parseTimeToMinutes('25:00'), null);
+
+  assert.deepEqual(parseDaysForTimeline([1, 3, 5], 'weekly'), [1, 3, 5]);
+  assert.deepEqual(parseDaysForTimeline(['평일'], 'weekly'), [1, 2, 3, 4, 5]);
+  assert.deepEqual(parseDaysForTimeline(['Weekend'], 'weekly'), [0, 6]);
+  assert.deepEqual(parseDaysForTimeline(['월', '수', 'Fri'], 'weekly'), [1, 3, 5]);
+  assert.deepEqual(parseDaysForTimeline([], 'daily'), [0, 1, 2, 3, 4, 5, 6]);
+
+  const timeline = buildWeeklyTimeline(
+    [
+      { id: 'r1', label: 'Warning Bell', mode: 'alarm', time: '18:00', days: [1], type: 'weekly', isActive: true },
+      { id: 'r2', label: 'EOD Shutdown', mode: 'shutdown', time: '18:00', days: [1], type: 'weekly', isActive: true },
+      { id: 'r3', label: 'Force Restart', mode: 'restart', time: '18:00', days: [2], type: 'weekly', isActive: true },
+      { id: 'r4', label: 'Night Shutdown', mode: 'shutdown', time: '18:00', days: [2], type: 'weekly', isActive: true },
+      { id: 'r5', label: 'Pre-Alert', mode: 'alarm', time: '22:50', days: [3], type: 'weekly', isActive: true },
+      { id: 'r6', label: 'Late Off', mode: 'shutdown', time: '23:00', days: [3], type: 'weekly', isActive: true },
+      { id: 'r7', label: 'Paused Rule', mode: 'shutdown', time: '18:00', days: [1], type: 'weekly', isActive: false },
+      { id: 'r8', label: 'Interval Rule', mode: 'sleep', type: 'interval', intervalMinutes: 60, isActive: true },
+    ],
+    new Date('2026-12-23T12:00:00')
+  );
+
+  assert.equal(timeline.intervalRulesCount, 1);
+  assert.equal(timeline.totalPausedEvents, 1);
+  assert.equal(timeline.totalActiveEvents, 6);
+  assert.equal(timeline.destructiveOverlapCount, 1);
+  assert.equal(timeline.exactOverlapCount, 2);
+  assert.equal(timeline.proximityWarningCount, 1);
+
+  // Stacked conflict orders non-destructive alarm before destructive shutdown
+  const monCluster = timeline.conflicts.find(c => c.day === 1 && c.severity === 'stacked');
+  assert.ok(monCluster);
+  assert.equal(monCluster.orderedEvents[0].mode, 'alarm');
+  assert.equal(monCluster.orderedEvents[1].mode, 'shutdown');
+  assert.equal(resolveConflictSeverity(monCluster.events), 'stacked');
+
+  const tueCluster = timeline.conflicts.find(c => c.day === 2 && c.severity === 'destructive_overlap');
+  assert.ok(tueCluster);
+  assert.equal(resolveConflictSeverity(tueCluster.events), 'destructive_overlap');
+
+  const advSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdvancedScheduler.tsx'), 'utf8');
+  assert.match(advSrc, /WeeklyScheduleTimeline/);
+  assert.match(advSrc, /aria-pressed=\{viewMode === 'timeline'\}/);
+
+  const deskSchedSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSchedulerHistoryTabs.tsx'), 'utf8');
+  assert.match(deskSchedSrc, /WeeklyScheduleTimeline/);
+  assert.match(deskSchedSrc, /aria-pressed=\{viewMode === 'timeline'\}/);
+
+  // Verify self-reflection fix: stable nowTime & staggered markers for overlapping rules
+  const tlSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/scheduler/WeeklyScheduleTimeline.tsx'), 'utf8');
+  assert.match(tlSrc, /stableNow = useMemo/);
+  assert.match(tlSrc, /staggerPct/);
+});
+
+test('TS-37-01: fleet host tags, CSV tags round-trip, latency badges, group summaries, and CSS micro-interactions', () => {
+  assert.deepEqual(normalizeHostTags(['GPU', ' gpu ', 'Exam\u0000', '2f-lab']), ['gpu', 'exam', '2f-lab']);
+  assert.deepEqual(parseTagsInput('gpu; exam | lab, gpu'), ['gpu', 'exam', 'lab']);
+  assert.equal(normalizeHostTags(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']).length, 8);
+
+  const csv = [
+    'seat_no,ip,mac,hostname,group,tags,row,col,memo',
+    'PC-01,192.168.1.10,AA:BB:CC:DD:EE:01,lab-01,LabA,gpu;exam,1,1,Front',
+    'PC-02,192.168.1.11,AA:BB:CC:DD:EE:02,lab-02,LabB,quiet,1,2,Back',
+  ].join('\n');
+  const parsed = parseCsvRoster(csv);
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0].tags, ['gpu', 'exam']);
+  assert.deepEqual(parsed[1].tags, ['quiet']);
+
+  const mapped = mapBackendHost({ ip: '192.168.1.10', group: 'LabA', tags: 'GPU;Exam', status: 'online', latency_ms: 12 }, 0);
+  assert.deepEqual(mapped.tags, ['gpu', 'exam']);
+
+  assert.equal(formatLatencyBadge(12, 'online', 'en', false).tier, 'fast');
+  assert.equal(formatLatencyBadge(65, 'online', 'en', false).tier, 'good');
+  assert.equal(formatLatencyBadge(180, 'online', 'en', false).tier, 'slow');
+  assert.equal(formatLatencyBadge(undefined, 'offline', 'en', false).tier, 'offline');
+  assert.ok(getTagChipColor('gpu', false).includes('border-'));
+
+  const summaries = computeGroupSummaries([
+    { ...parsed[0], status: 'online', latencyMs: 10 },
+    { ...parsed[0], ip: '192.168.1.12', status: 'online', latencyMs: 30 },
+    { ...parsed[1], status: 'failed' },
+  ]);
+  assert.equal(summaries.length, 2);
+  assert.equal(summaries[0].group, 'LabA');
+  assert.equal(summaries[0].online, 2);
+  assert.equal(summaries[0].avgLatencyMs, 20);
+  assert.equal(summaries[1].group, 'LabB');
+  assert.equal(summaries[1].failed, 1);
+
+  assert.deepEqual(collectFleetTags(parsed), ['exam', 'gpu', 'quiet']);
+
+  // Verify backend bulk meta route, error rollback, stale filter reset, and CSS micro-interactions
+  const rosterRouteSrc = fs.readFileSync(path.join(process.cwd(), 'server/fleetRosterRoutes.ts'), 'utf8');
+  assert.match(rosterRouteSrc, /\/api\/fleet\/host\/meta/);
+  assert.match(rosterRouteSrc, /normalizeTagsServer/);
+
+  const rosterActSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useFleetRosterActions.ts'), 'utf8');
+  assert.match(rosterActSrc, /handleBulkAssignMeta/);
+  assert.match(rosterActSrc, /Failed to update host classification/);
+
+  const fleetHookSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useLabNetworkFleet.ts'), 'utf8');
+  assert.match(fleetHookSrc, /!allTags\.includes\(tagFilter\)/);
+  assert.match(fleetHookSrc, /!groups\.includes\(groupFilter\)/);
+
+  const matrixSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/FleetHostMatrix.tsx'), 'utf8');
+  assert.match(matrixSrc, /formatLatencyBadge/);
+  assert.match(matrixSrc, /pc-card-lift/);
+  assert.match(matrixSrc, /pc-status-ping/);
+  assert.match(matrixSrc, /pc-shimmer-bar/);
+  assert.doesNotMatch(matrixSrc, /import\s*\{[^}]*\bCheck\b[^}]*\}\s*from\s*'lucide-react'/);
+
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /\.pc-surface-enter\b/);
+  assert.match(cssSrc, /\.pc-card-lift\b/);
+  assert.match(cssSrc, /\.pc-status-ping\b/);
+  assert.match(cssSrc, /\.pc-shimmer-bar\b/);
+});
+
+
 

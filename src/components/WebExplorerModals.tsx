@@ -1,0 +1,177 @@
+import React, { Suspense } from 'react';
+import StartupTodayTasksModal from './StartupTodayTasksModal';
+import { WebNotificationToast } from './WebNotificationToast';
+import { LowBatteryWarningToast } from './LowBatteryWarningToast';
+import { DesktopSessionLockOverlay } from './DesktopSessionLockOverlay';
+import { FinalWarningOverlay } from './FinalWarningOverlay';
+import { TopRightAlarmClock } from './TopRightAlarmClock';
+import type { CommercialLicenseModal as CommercialLicenseModalType } from './CommercialLicenseModal';
+import type { LicenseTermsModal as LicenseTermsModalType } from './LicenseTermsModal';
+import type { WebSettingsModal as WebSettingsModalType } from './WebSettingsModal';
+import type { WebNotification } from '../hooks/useWebLogsAndNotifications';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
+import type { PowerMode, ThemeType, TimerState } from '../types';
+import type { AppLang } from '../utils/i18n';
+import { shouldShowFinalWarningOverlay } from '../utils/timerHelpers';
+
+type CommercialProps = React.ComponentProps<typeof CommercialLicenseModalType>;
+type LicenseTermsProps = React.ComponentProps<typeof LicenseTermsModalType>;
+type WebSettingsProps = React.ComponentProps<typeof WebSettingsModalType>;
+type LowBatteryToastProp = React.ComponentProps<typeof LowBatteryWarningToast>['toast'];
+type TodayTasksProp = React.ComponentProps<typeof StartupTodayTasksModal>['tasks'];
+
+interface WebExplorerModalsProps {
+  lang: AppLang;
+  theme: ThemeType;
+  isLight: boolean;
+  windowBgClass: string;
+  textClass: string;
+  subtextClass: string;
+  todayTasksModalOpen: boolean;
+  todayTasks: TodayTasksProp;
+  onCloseTodayTasks: () => void;
+  onNavigateToSchedulerFromTasks: () => void;
+  notification: WebNotification | null;
+  onDismissNotification: () => void;
+  lowBatteryToast: LowBatteryToastProp;
+  onDismissLowBatteryToast: () => void;
+  CommercialLicenseModalComponent: React.LazyExoticComponent<typeof CommercialLicenseModalType>;
+  commercialModalProps: CommercialProps;
+  LicenseTermsModalComponent: React.LazyExoticComponent<typeof LicenseTermsModalType>;
+  licenseModalProps: Omit<LicenseTermsProps, 'variant' | 'themeClasses'> & {
+    themeClasses: LicenseTermsProps['themeClasses'];
+  };
+  WebSettingsModalComponent: React.LazyExoticComponent<typeof WebSettingsModalType>;
+  webSettingsModalProps: WebSettingsProps;
+  isDesktopLocked: boolean;
+  currentTimeText: string;
+  idleLockMinutes: number;
+  onUnlockDesktop: () => void;
+  timerState: TimerState;
+  secondsRemaining: number;
+  finalWarningDismissed: boolean;
+  powerMode: PowerMode;
+  forceCloseEnabled: boolean;
+  onCancelFinalWarning: () => void;
+  onPauseTimer: () => void;
+  onExtendTimer: (deltaSeconds: number) => void;
+  onDismissFinalWarning: () => void;
+  alarmClockSettings: AlarmClockSettings;
+  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
+}
+
+export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
+  lang,
+  theme,
+  isLight,
+  windowBgClass,
+  textClass,
+  subtextClass,
+  todayTasksModalOpen,
+  todayTasks,
+  onCloseTodayTasks,
+  onNavigateToSchedulerFromTasks,
+  notification,
+  onDismissNotification,
+  lowBatteryToast,
+  onDismissLowBatteryToast,
+  CommercialLicenseModalComponent,
+  commercialModalProps,
+  LicenseTermsModalComponent,
+  licenseModalProps,
+  WebSettingsModalComponent,
+  webSettingsModalProps,
+  isDesktopLocked,
+  currentTimeText,
+  idleLockMinutes,
+  onUnlockDesktop,
+  timerState,
+  secondsRemaining,
+  finalWarningDismissed,
+  powerMode,
+  forceCloseEnabled,
+  onCancelFinalWarning,
+  onPauseTimer,
+  onExtendTimer,
+  onDismissFinalWarning,
+  alarmClockSettings,
+  onAlarmClockSettingsChange,
+}) => {
+  return (
+    <>
+      <StartupTodayTasksModal
+        isOpen={todayTasksModalOpen}
+        tasks={todayTasks}
+        lang={lang}
+        theme={theme}
+        onClose={onCloseTodayTasks}
+        onNavigateToScheduler={onNavigateToSchedulerFromTasks}
+      />
+
+      <WebNotificationToast
+        notification={notification}
+        windowBgClass={windowBgClass}
+        textClass={textClass}
+        subtextClass={subtextClass}
+        onDismiss={onDismissNotification}
+      />
+
+      <LowBatteryWarningToast
+        toast={lowBatteryToast}
+        lang={lang}
+        onDismiss={onDismissLowBatteryToast}
+      />
+
+      <Suspense fallback={null}>
+        {commercialModalProps.isOpen && (
+          <CommercialLicenseModalComponent {...commercialModalProps} />
+        )}
+
+        {licenseModalProps.isOpen && (
+          <LicenseTermsModalComponent {...licenseModalProps} variant="web" />
+        )}
+
+        {webSettingsModalProps.open && (
+          <WebSettingsModalComponent {...webSettingsModalProps} />
+        )}
+      </Suspense>
+
+      <DesktopSessionLockOverlay
+        open={isDesktopLocked}
+        clockText={currentTimeText}
+        idleLockMinutes={idleLockMinutes}
+        lang={lang}
+        variant="web"
+        onUnlock={onUnlockDesktop}
+      />
+
+      <FinalWarningOverlay
+        open={shouldShowFinalWarningOverlay(timerState, secondsRemaining, {
+          dismissed: finalWarningDismissed,
+          isLocked: isDesktopLocked,
+        })}
+        secondsRemaining={secondsRemaining}
+        powerMode={powerMode}
+        lang={lang}
+        forceClose={forceCloseEnabled}
+        onCancel={onCancelFinalWarning}
+        onPause={onPauseTimer}
+        onExtend={onExtendTimer}
+        onDismiss={onDismissFinalWarning}
+      />
+
+      <TopRightAlarmClock
+        settings={alarmClockSettings}
+        onChangeSettings={onAlarmClockSettingsChange}
+        lang={lang}
+        isLight={isLight}
+        isTimerRunning={timerState === 'running' || timerState === 'paused'}
+        isTimerPaused={timerState === 'paused'}
+        remainingSeconds={secondsRemaining}
+        powerMode={powerMode}
+        placement="floating"
+        topOffsetClass="top-3"
+      />
+    </>
+  );
+};

@@ -89,3 +89,44 @@ export function computeExtendedRemainingSeconds(
   return Math.min(maxSeconds, safeCurrent + safeDelta);
 }
 
+export interface ProgressRingGeometry {
+  radius: number;
+  circumference: number;
+  progress: number;
+  percent: number;
+  dashOffset: number;
+}
+
+/**
+ * Computes pure SVG circle geometry for a smooth countdown progress ring.
+ * Safely clamps progress to [0, 1] against NaN, Infinity, negative values, or remaining > total.
+ */
+export function computeProgressRingGeometry(
+  remainingSeconds: number,
+  totalSeconds: number,
+  size: number,
+  strokeWidth: number
+): ProgressRingGeometry {
+  const safeSize = Number.isFinite(size) ? Math.max(0, size) : 0;
+  const safeStroke = Number.isFinite(strokeWidth) ? Math.max(0, strokeWidth) : 0;
+  const radius = Math.max(0, (safeSize - safeStroke) / 2);
+  const circumference = 2 * Math.PI * radius;
+
+  const safeRem = Number.isFinite(remainingSeconds) ? Math.max(0, remainingSeconds) : 0;
+  const safeTotal = Number.isFinite(totalSeconds) ? Math.max(0, totalSeconds) : 0;
+
+  let progress: number;
+  if (safeTotal <= 0) {
+    progress = safeRem > 0 ? 1 : 0;
+  } else {
+    progress = Math.max(0, Math.min(1, safeRem / safeTotal));
+  }
+
+  return {
+    radius,
+    circumference,
+    progress,
+    percent: Math.round(progress * 100),
+    dashOffset: circumference * (1 - progress),
+  };
+}

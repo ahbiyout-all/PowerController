@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
 import type { AppLang } from '../utils/i18n';
@@ -99,6 +99,15 @@ export const LicenseTermsModal: React.FC<LicenseTermsModalProps> = ({
     ? 'flex-1 overflow-y-auto my-4 p-3 rounded font-mono text-[12.5px] select-text leading-relaxed whitespace-pre-wrap bg-gray-950 text-gray-300 border border-gray-800 max-h-[60vh]'
     : `flex-1 overflow-y-auto my-4 p-3 rounded font-mono text-[13.5px] select-text leading-relaxed whitespace-pre-wrap ${themeClasses?.logsInnerBg ?? 'bg-gray-950'} ${themeClasses?.text ?? 'text-gray-300'}`;
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -108,6 +117,9 @@ export const LicenseTermsModal: React.FC<LicenseTermsModalProps> = ({
           }`}
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lang === 'en' ? 'License & Terms Agreement Notice' : '사용권 계약 및 오픈소스 라이선스 약관 고지'}
             initial={{ scale: 0.95, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
@@ -157,6 +169,8 @@ export const LicenseTermsModal: React.FC<LicenseTermsModalProps> = ({
                   </button>
                 </div>
                 <button
+                  type="button"
+                  aria-label={lang === 'en' ? 'Close' : '닫기'}
                   onClick={onClose}
                   className={`p-1 hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer ${
                     isDesktop ? 'rounded' : 'rounded-full'

@@ -18,7 +18,7 @@
 | **설치 및 패키징 가이드 (Installation)** | [`installation_guide.md`](./installation_guide.md) | CMake + Inno Setup 6 이중 인스톨러 컴파일, WebView2 SDK 번들링, 방화벽·무인 설치/제거 안내 |
 | **개발자 가이드 (Development)** | [`development.md`](./development.md) | C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어, JSON-RPC·`/ws/fleet` 브리지 및 Vite 개발 환경 |
 | **아키텍처 통합·모듈화 가이드** | [`architecture_consolidation.md`](./architecture_consolidation.md) | 다중 언어 SSOT 정리, 프런트엔드/서버/C++20 모듈 분리 현황 및 레거시 Python 유지 정책 |
-| **테스트 시나리오 & 검증 명세** | [`test_scenarios.md`](./test_scenarios.md) | `TS-01`~`TS-17` 단위/API/C++20/Python 테스트 매트릭스 (`36/36` 단위 테스트, `5/5` API 검증) |
+| **테스트 시나리오 & 검증 명세** | [`test_scenarios.md`](./test_scenarios.md) | `TS-01`~`TS-34` · `SG-01`~`SG-11` · `BK-01`~`BK-07` 단위/API/C++20/Python 테스트 매트릭스 (`92/92` 단위 테스트, `5/5` API 검증) |
 | **순수 창작 DLL 명세서 (DLL Specification)** | [`dll_specification.md`](./dll_specification.md) | 12대 순수 창작 DLL C ABI 인터페이스, `PowerExecNative` 및 C++20/Python 바인딩 명세 |
 | **순수 창작 DLL 아키텍처 (DLL Architecture)** | [`pure_custom_dll_architecture.md`](./pure_custom_dll_architecture.md) | 12대 순수 창작 네이티브 C/C++ DLL 아키텍처, 동작 원리, 전수 감사 수정 및 컴파일 매트릭스 |
 | **보안 가이드라인 (Security Guidelines)** | [`security_guidelines.md`](./security_guidelines.md) | Commercial v3.0 HMAC-SHA256 봉투, P-256 ECDH+SAS 페어링, ReplayGuard, CSWSH/SSRF 방어 및 HWID 라이선스 지침 |

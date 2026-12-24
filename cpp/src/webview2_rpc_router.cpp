@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -352,6 +353,19 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + (ok ? "true" : "false") + "}";
     }
 
+    if (method == "set_auto_update_check") {
+        bool enabled = jsonExtractBool(rpc_json, "enabled").value_or(true);
+        setAutoUpdateCheckEnabled(enabled);
+        return std::string("{\"id\": \"") + jsonEscape(id) + "\", \"ok\": true, \"enabled\": " +
+               (enabled ? "true" : "false") + "}";
+    }
+
+    if (method == "get_auto_update_check") {
+        return std::string("{\"id\": \"") + jsonEscape(id) + "\", \"ok\": true, \"enabled\": " +
+               (isAutoUpdateCheckEnabled() ? "true" : "false") +
+               ", \"update_in_progress\": " + (isSelfUpdateInProgress() ? "true" : "false") + "}";
+    }
+
     if (method == "check_for_updates") {
         auto rel = SelfUpdater::checkLatestRelease(
             "AhBiYout-all", "PowerController", config_.app_version, installerPrefix()
@@ -389,13 +403,108 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         req.show_native_confirm = jsonExtractBool(rpc_json, "show_native_confirm").value_or(false);
         req.skip_launch_for_test = false;
 
-        const std::string updates_dir = writableDataPath("updates", dataDirName());
-
         void* parent_hwnd = nullptr;
 #ifdef _WIN32
         parent_hwnd = active_hwnd_;
 #endif
+
+        // Enforce explicit user confirmation BEFORE spawning background download
+        if (!req.user_confirmed) {
+            if (req.show_native_confirm) {
+                std::string safe_name = SelfUpdater::sanitizeInstallerFilename(
+                    req.installer_filename, req.tag_name, req.asset_prefix
+                );
+                req.user_confirmed = SelfUpdater::promptWin32UserConfirmation(
+                    parent_hwnd, req.current_version, req.tag_name, safe_name
+                );
+                req.show_native_confirm = false;
+            }
+            if (!req.user_confirmed) {
+                return "{\"id\": \"" + jsonEscape(id) + "\", "
+                       "\"ok\": false, "
+                       "\"user_declined\": true, "
+                       "\"restarted_to_installer\": false, "
+                       "\"stage\": \"confirm\", "
+                       "\"message\": \"Self-update cancelled: explicit user confirmation is required.\"}";
+            }
+        }
+
+        if (!SelfUpdater::isTrustedReleaseUrl(req.download_url)) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", "
+                   "\"ok\": false, "
+                   "\"user_declined\": false, "
+                   "\"restarted_to_installer\": false, "
+                   "\"stage\": \"validate\", "
+                   "\"message\": \"Rejected untrusted update download URL (HTTPS GitHub Releases only).\"}";
+        }
+
+        if (self_update_in_progress_.exchange(true)) {
+            return "{\"id\": \"" + jsonEscape(id) + "\", "
+                   "\"ok\": false, "
+                   "\"user_declined\": false, "
+                   "\"restarted_to_installer\": false, "
+                   "\"stage\": \"busy\", "
+                   "\"message\": \"Self-update is already in progress.\"}";
+        }
+
+        const std::string updates_dir = writableDataPath("updates", dataDirName());
+
+#ifdef _WIN32
+        if (parent_hwnd && IsWindow(reinterpret_cast<HWND>(parent_hwnd))) {
+            std::thread([this, req, updates_dir, parent_hwnd]() {
+                struct ResetGuard {
+                    std::atomic<bool>& flag;
+                    ~ResetGuard() { flag.store(false); }
+                } guard{self_update_in_progress_};
+
+                auto res = SelfUpdater::performSelfUpdate(
+                    req,
+                    updates_dir,
+                    parent_hwnd,
+                    [this](const SelfUpdateProgressEvent& ev) {
+                        std::ostringstream ev_json;
+                        ev_json << "{\"event\": \"self_update_progress\", "
+                                << "\"stage\": \"" << jsonEscape(ev.stage) << "\", "
+                                << "\"percent\": " << ev.percent << ", "
+                                << "\"bytes_downloaded\": " << ev.bytes_downloaded << ", "
+                                << "\"total_bytes\": " << ev.total_bytes << ", "
+                                << "\"message\": \"" << jsonEscape(ev.message) << "\"}";
+                        postEventToWebView(ev_json.str());
+                    }
+                );
+
+                std::ostringstream fin;
+                fin << "{\"event\": \"self_update_finished\", "
+                    << "\"ok\": " << (res.ok ? "true" : "false") << ", "
+                    << "\"user_declined\": " << (res.user_declined ? "true" : "false") << ", "
+                    << "\"restarted_to_installer\": " << (res.restarted_to_installer ? "true" : "false") << ", "
+                    << "\"stage\": \"" << jsonEscape(res.stage) << "\", "
+                    << "\"downloaded_path\": \"" << jsonEscape(res.downloaded_path) << "\", "
+                    << "\"sha256_hex\": \"" << jsonEscape(res.sha256_hex) << "\", "
+                    << "\"message\": \"" << jsonEscape(res.message) << "\"}";
+                postEventToWebView(fin.str());
+
+                if (res.restarted_to_installer) {
+                    update_exit_requested_ = true;
+                    HWND hw = reinterpret_cast<HWND>(active_hwnd_);
+                    if (hw && IsWindow(hw)) {
+                        PostMessageW(hw, WM_SELF_UPDATE_EXIT, 0, 0);
+                    }
+                }
+            }).detach();
+
+            return "{\"id\": \"" + jsonEscape(id) + "\", "
+                   "\"ok\": true, "
+                   "\"async_started\": true, "
+                   "\"user_declined\": false, "
+                   "\"restarted_to_installer\": false, "
+                   "\"stage\": \"download\", "
+                   "\"message\": \"Self-update download started after user confirmation.\"}";
+        }
+#endif
+
         auto res = SelfUpdater::performSelfUpdate(req, updates_dir, parent_hwnd);
+        self_update_in_progress_.store(false);
         if (res.restarted_to_installer) {
             update_exit_requested_ = true;
 #ifdef _WIN32

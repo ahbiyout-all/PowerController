@@ -217,6 +217,8 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
           <button
             type="button"
             onClick={() => setPopoverOpen((v) => !v)}
+            aria-label={L('알람 시계 옵션', 'Alarm clock options')}
+            aria-expanded={popoverOpen}
             className={`p-0.5 rounded cursor-pointer transition-opacity hover:opacity-100 opacity-75 ${
               urgency === 'critical' && settings.alarmFlash
                 ? 'hover:bg-white/20 text-white'
@@ -261,6 +263,8 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
               <button
                 type="button"
                 onClick={() => setPopoverOpen((v) => !v)}
+                aria-label={L('알람 시계 옵션', 'Alarm clock options')}
+                aria-expanded={popoverOpen}
                 className={`p-1 rounded cursor-pointer transition-opacity opacity-70 hover:opacity-100 ${
                   urgency === 'critical' && settings.alarmFlash
                     ? 'hover:bg-white/20 text-white'
@@ -275,6 +279,7 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
               <button
                 type="button"
                 onClick={() => update({ enabled: false })}
+                aria-label={L('시계 숨기기 (환경설정에서 다시 켜기)', 'Hide clock (re-enable in Settings)')}
                 className={`p-1 rounded cursor-pointer transition-opacity opacity-70 hover:opacity-100 ${
                   urgency === 'critical' && settings.alarmFlash
                     ? 'hover:bg-white/20 text-white'
@@ -338,6 +343,8 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
       {/* Quick Inline Options Popover */}
       {popoverOpen && (
         <div
+          role="dialog"
+          aria-label={L('알람 시계 빠른 설정', 'Alarm Clock Options')}
           className={`absolute z-50 w-64 rounded-lg border p-3 shadow-xl space-y-2.5 text-[11px] ${popoverAlignClass} ${
             isLight
               ? 'bg-white border-stone-300 text-stone-800'
@@ -358,6 +365,7 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
               onClick={() => setPopoverOpen(false)}
               className="p-0.5 rounded opacity-70 hover:opacity-100 cursor-pointer"
               title={L('닫기', 'Close')}
+              aria-label={L('알람 시계 옵션 닫기', 'Close alarm clock options')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
