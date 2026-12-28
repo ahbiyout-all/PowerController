@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
-import { APP_VERSION } from '../types';
+import { APP_VERSION, GITHUB_RELEASES_URL } from '../types';
 import { NativeAppRole } from '../utils/cppWebViewBridge';
+import { isSafeGitHubHtmlUrl } from '../utils/updateHelpers';
 import {
   ReleaseInfo,
   resolveUpdateAppMeta,
@@ -20,6 +21,7 @@ export const GitHubUpdateBanner: React.FC<{
     hasUpdate,
     isChecking,
     checkError,
+    manifestWarning,
     showModal,
     setShowModal,
     confirmOnOpen,
@@ -71,7 +73,7 @@ export const GitHubUpdateBanner: React.FC<{
               {lang === 'en' ? 'Update & Confirm' : '업데이트 확인 / 설치'}
             </button>
             <a
-              href={latestRelease.htmlUrl}
+              href={isSafeGitHubHtmlUrl(latestRelease.htmlUrl) ? latestRelease.htmlUrl : GITHUB_RELEASES_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="px-2.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white font-medium transition text-[11px] whitespace-nowrap"
@@ -103,6 +105,7 @@ export const GitHubUpdateBanner: React.FC<{
         onRefresh={() => checkUpdate(true)}
         isChecking={isChecking}
         checkError={checkError}
+        manifestWarning={manifestWarning}
         defaultConfirming={confirmOnOpen}
         onSkipVersion={skipVersion}
         skippedVersion={autoUpdatePrefs.skippedVersion}

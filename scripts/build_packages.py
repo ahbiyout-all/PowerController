@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Windows Official Installer Package Builder for PowerController Commercial v3.3.2
+Windows Official Installer Package Builder for PowerController Commercial v3.3.3
 Builds two independent C++20 Win32 + Microsoft Edge WebView2 applications:
   1. PowerController.exe         -> PowerController_Setup_vX.Y.Z.exe
   2. PowerNetworkScheduler.exe   -> PowerNetworkScheduler_Setup_vX.Y.Z.exe
@@ -30,9 +30,9 @@ def get_app_version():
     try:
         with open(os.path.join(ROOT_DIR, "package.json"), "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data.get("version", "3.3.2").strip()
+            return data.get("version", "3.3.3").strip()
     except Exception:
-        return "3.3.2"
+        return "3.3.3"
 
 
 APP_VER = get_app_version()
@@ -81,7 +81,7 @@ def find_iscc():
 
 
 def build_cpp_binaries():
-    """Compile Commercial v3.3.2 C++20 Win32 + WebView2 binaries via CMake or g++."""
+    """Compile Commercial v3.3.3 C++20 Win32 + WebView2 binaries via CMake or g++."""
     cpp_dir = os.path.join(ROOT_DIR, "cpp")
     dist_dir = os.path.join(ROOT_DIR, "dist")
     pc_stage = os.path.join(dist_dir, "PowerController")
@@ -393,7 +393,7 @@ def compile_inno_setup(iscc_path, iss_filename, setup_prefix, output_dir):
 
 
 def build_dual_installers():
-    """Build TWO independent Windows Inno Setup 6 Installers for Commercial C++20 v3.3.2."""
+    """Build TWO independent Windows Inno Setup 6 Installers for Commercial C++20 v3.3.3."""
     print(
         f"\n[*] 2. Building Dual Windows Official Installers:\n"
         f"    (a) PowerController_Setup_v{APP_VER}.exe\n"

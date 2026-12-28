@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import {
   APP_VERSION,
   APP_RELEASE_DATE,
@@ -16,12 +16,18 @@ import {
 import {
   SelfUpdateProgressState,
   SelfUpdateStage,
+  classifyUpdateError,
   isNewerVersion,
+  isSafeGitHubHtmlUrl,
+  isTrustedReleaseDownloadUrl,
   isVersionSkipped,
+  sanitizeExpectedSha256,
+  sanitizeInstallerFilename,
 } from '../../utils/updateHelpers';
 import { ReleaseInfo, resolveUpdateAppMeta } from '../../hooks/useGitHubReleaseCheck';
 import {
   AlertCircle,
+  AlertTriangle,
   Download,
   ExternalLink,
   RefreshCw,
@@ -45,6 +51,7 @@ export interface UpdateModalProps {
   onRefresh?: () => void;
   isChecking?: boolean;
   checkError?: string | null;
+  manifestWarning?: string | null;
   defaultConfirming?: boolean;
   onSkipVersion?: (tag: string) => void;
   skippedVersion?: string;
@@ -59,14 +66,24 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   onRefresh,
   isChecking = false,
   checkError = null,
+  manifestWarning = null,
   defaultConfirming = false,
   onSkipVersion,
   skippedVersion = '',
 }) => {
-  const [copied, setCopied] = useState(false);
-  const [selfUpdateStage, setSelfUpdateStage] = useState<SelfUpdateStage>('idle');
-  const [selfUpdateMsg, setSelfUpdateMsg] = useState('');
-  const [progress, setProgress] = useState<SelfUpdateProgressState | null>(null);
+  const [copied, setCopied] = React.useState(false);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [selfUpdateStage, setSelfUpdateStage] = React.useState<SelfUpdateStage>('idle');
+  const [selfUpdateMsg, setSelfUpdateMsg] = React.useState('');
+  const [progress, setProgress] = React.useState<SelfUpdateProgressState | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const appMeta = resolveUpdateAppMeta(appRole);
   const currentVer = `v${APP_VERSION}`;
@@ -91,11 +108,12 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && selfUpdateStage !== 'installing') {
+        e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [isOpen, selfUpdateStage, onClose]);
 
   useEffect(() => {
@@ -104,9 +122,12 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       const ev = String(payload.event || '');
       if (ev === 'self_update_progress') {
         const stage = String(payload.stage || 'download');
-        const percent = Number(payload.percent || 0);
-        const bytesDownloaded = Number(payload.bytes_downloaded || 0);
-        const totalBytes = Number(payload.total_bytes || 0);
+        const rawPercent = Number(payload.percent);
+        const percent = Number.isFinite(rawPercent) ? Math.max(0, Math.min(100, Math.round(rawPercent))) : 0;
+        const rawBytes = Number(payload.bytes_downloaded);
+        const bytesDownloaded = Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 0;
+        const rawTotal = Number(payload.total_bytes);
+        const totalBytes = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0;
         const message = String(payload.message || '');
         if (stage === 'error') {
           setSelfUpdateStage('error');
@@ -144,7 +165,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           setSelfUpdateStage('idle');
           setProgress(null);
           setSelfUpdateMsg(
-            msg || (lang === 'en' ? 'Self-update cancelled by user.' : '사용자 요청에 의해 셀프 업데이트가 취소되었습니다.')
+            msg ||
+              (lang === 'en'
+                ? 'Self-update cancelled by user.'
+                : '사용자 요청에 의해 셀프 업데이트가 취소되었습니다.')
           );
         } else {
           setSelfUpdateStage('error');
@@ -162,29 +186,113 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const releaseDate = latestRelease?.publishedAt
-    ? new Date(latestRelease.publishedAt).toLocaleDateString(lang === 'en' ? 'en-US' : 'ko-KR', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
-    : APP_RELEASE_DATE;
+  const releaseDate =
+    latestRelease?.publishedAt && !Number.isNaN(Date.parse(latestRelease.publishedAt))
+      ? new Date(latestRelease.publishedAt).toLocaleDateString(lang === 'en' ? 'en-US' : 'ko-KR', {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+        })
+      : APP_RELEASE_DATE;
 
-  const installerFilename = latestRelease?.installerFilename || `${appMeta.assetPrefix}${latestVer}.exe`;
-  const downloadUrl =
-    latestRelease?.downloadUrl ||
-    `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${latestVer}/${installerFilename}`;
+  const installerFilename = sanitizeInstallerFilename(
+    latestRelease?.installerFilename,
+    latestVer,
+    appMeta.assetPrefix
+  );
+  const isAssetMissing = Boolean(latestRelease?.assetMissing);
+  const rawDownloadUrl = isAssetMissing
+    ? ''
+    : latestRelease?.downloadUrl ||
+      `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${latestVer}/${installerFilename}`;
+  const isDownloadUrlTrusted = !isAssetMissing && isTrustedReleaseDownloadUrl(rawDownloadUrl);
+  const downloadUrl = isDownloadUrlTrusted ? rawDownloadUrl : '';
+  const shaCheck = sanitizeExpectedSha256(latestRelease?.expectedSha256);
+  const safeHtmlUrl = isSafeGitHubHtmlUrl(latestRelease?.htmlUrl)
+    ? latestRelease!.htmlUrl
+    : GITHUB_RELEASES_URL;
   const repoFullUrl = GITHUB_REPO_URL;
   const releasesFullUrl = GITHUB_RELEASES_URL;
+  const effectiveWarning =
+    manifestWarning ||
+    latestRelease?.manifestWarning ||
+    (isAssetMissing
+      ? lang === 'en'
+        ? `No ${installerFilename} asset is published in release ${latestVer} yet.`
+        : `릴리스 ${latestVer}에 ${installerFilename} 설치 파일이 아직 등록되지 않았습니다.`
+      : !isDownloadUrlTrusted
+      ? lang === 'en'
+        ? 'The release manifest download URL failed security validation and was blocked.'
+        : '릴리스 매니페스트의 다운로드 주소가 보안 검증을 통과하지 못해 차단되었습니다.'
+      : !shaCheck.valid
+      ? lang === 'en'
+        ? 'The release manifest contains a malformed SHA-256 checksum.'
+        : '릴리스 매니페스트에 잘못된 형식의 SHA-256 체크섬이 포함되어 있습니다.'
+      : null);
+
+  const classifiedCheckError = checkError
+    ? classifyUpdateError(checkError, lang === 'en' ? 'en' : 'ko')
+    : null;
+  const classifiedSelfUpdateError =
+    selfUpdateStage === 'error' && selfUpdateMsg
+      ? classifyUpdateError(selfUpdateMsg, lang === 'en' ? 'en' : 'ko')
+      : null;
 
   const handleCopyRepoUrl = () => {
-    void navigator.clipboard.writeText(repoFullUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (!clipboard?.writeText) return;
+    void clipboard
+      .writeText(repoFullUrl)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 2000);
+      })
+      .catch(() => {
+        // Ignore clipboard permission denials in restricted WebView/iframe contexts
+      });
+  };
+
+  const handleRefreshClick = () => {
+    if (!onRefresh || isChecking || selfUpdateStage === 'installing') return;
+    if (selfUpdateStage === 'error') {
+      setSelfUpdateStage('idle');
+      setSelfUpdateMsg('');
+      setProgress(null);
+    }
+    onRefresh();
   };
 
   const handleConfirmAndSelfUpdate = async () => {
-    if (!inDesktopRuntime) return;
+    if (!inDesktopRuntime || selfUpdateStage === 'installing') return;
+
+    if (!isDownloadUrlTrusted) {
+      setSelfUpdateStage('error');
+      setProgress(null);
+      setSelfUpdateMsg(
+        lang === 'en'
+          ? 'Rejected untrusted update download URL (HTTPS GitHub Releases only).'
+          : '신뢰할 수 없는 업데이트 다운로드 URL입니다 (공식 HTTPS GitHub Releases만 허용).'
+      );
+      return;
+    }
+
+    if (!shaCheck.valid) {
+      setSelfUpdateStage('error');
+      setProgress(null);
+      setSelfUpdateMsg(
+        lang === 'en'
+          ? 'Invalid release manifest: malformed SHA-256 checksum (expected 64 hex characters).'
+          : '릴리스 매니페스트 오류: SHA-256 체크섬 형식이 올바르지 않습니다 (64자리 16진수 필요).'
+      );
+      return;
+    }
+
     setSelfUpdateStage('installing');
     setProgress({
       stage: 'download',
@@ -215,18 +323,29 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         installer_filename: installerFilename,
         asset_prefix: appMeta.assetPrefix,
         relaunch_app: appMeta.relaunchApp,
-        expected_sha256: latestRelease?.expectedSha256 || '',
+        expected_sha256: shaCheck.value || '',
         user_confirmed: true,
         silent_install: true,
       },
       180000
     );
 
-    if (res?.ok && res.async_started) {
+    if (res === null) {
+      setSelfUpdateStage('error');
+      setProgress(null);
+      setSelfUpdateMsg(
+        lang === 'en'
+          ? 'Desktop host RPC timed out or disconnected while starting self-update.'
+          : '셀프 업데이트 요청 중 데스크톱 호스트와의 통신 시간이 초과되었거나 연결이 끊어졌습니다.'
+      );
       return;
     }
 
-    if (res?.ok && res.restarted_to_installer) {
+    if (res.ok && res.async_started) {
+      return;
+    }
+
+    if (res.ok && res.restarted_to_installer) {
       setSelfUpdateStage('launched');
       setProgress({ stage: 'done', percent: 100, bytesDownloaded: 0, totalBytes: 0, message: '' });
       setSelfUpdateMsg(
@@ -234,17 +353,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           ? `Installer started. ${appMeta.appName} will close automatically and relaunch after updating.`
           : `설치 마법사가 시작되었습니다. ${appMeta.appName} 앱이 자동 종료되고 업데이트 완료 후 재시작됩니다.`
       );
-    } else if (res?.user_declined) {
+    } else if (res.user_declined) {
       setSelfUpdateStage('idle');
       setProgress(null);
       setSelfUpdateMsg(
-        lang === 'en' ? 'Self-update cancelled by user.' : '사용자 요청에 의해 셀프 업데이트가 취소되었습니다.'
+        lang === 'en'
+          ? 'Self-update cancelled by user.'
+          : '사용자 요청에 의해 셀프 업데이트가 취소되었습니다.'
       );
     } else {
       setSelfUpdateStage('error');
       setProgress(null);
       setSelfUpdateMsg(
-        res?.message ||
+        res.message ||
           (lang === 'en'
             ? 'Self-update failed. Please download manually from GitHub.'
             : '셀프 업데이트에 실패했습니다. 아래 GitHub 직접 다운로드 버튼을 이용해 주세요.')
@@ -253,7 +374,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      data-modal-layer="update"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
+    >
       <div
         className="relative w-full max-w-xl bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-200"
         role="dialog"
@@ -319,7 +443,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 {lang === 'en' ? 'Latest Release Version' : 'GitHub 최신 릴리스'}
               </span>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-base font-bold font-mono ${hasUpdate ? 'text-emerald-400' : 'text-blue-400'}`}>
+                <span className={`text-base font-bold font-mono ${hasUpdate ? 'text-emerald-400' : checkError ? 'text-rose-400' : 'text-blue-400'}`}>
                   {latestVer}
                 </span>
                 {hasUpdate ? (
@@ -344,22 +468,21 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </div>
           </div>
 
-          {checkError && selfUpdateStage !== 'error' && (
+          {checkError && selfUpdateStage !== 'error' && classifiedCheckError && (
             <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700/80 text-rose-200 text-xs flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <div className="space-y-1 min-w-0">
-                <p className="font-bold text-rose-300">
-                  {lang === 'en'
-                    ? 'Could not reach GitHub Releases'
-                    : 'GitHub 릴리스 확인에 실패했습니다'}
-                </p>
-                <p className="text-[11px] font-mono break-all opacity-90">{checkError}</p>
-                <p className="text-[11px] opacity-80 leading-relaxed">
-                  {lang === 'en'
-                    ? 'If the repository is private, has no published release yet (HTTP 404), or a proxy/TLS firewall is blocking access, auto-update cannot fetch the installer.'
-                    : '저장소가 비공개이거나 아직 배포된 공식 릴리스가 없는 경우(HTTP 404), 또는 프록시/보안 프로그램이 차단 중인 경우 자동 업데이트를 시작할 수 없습니다.'}
-                </p>
+                <p className="font-bold text-rose-300">{classifiedCheckError.title}</p>
+                <p className="text-[11px] font-mono break-all opacity-90">{classifiedCheckError.detail}</p>
+                <p className="text-[11px] opacity-80 leading-relaxed">{classifiedCheckError.hint}</p>
               </div>
+            </div>
+          )}
+
+          {effectiveWarning && !checkError && selfUpdateStage !== 'error' && (
+            <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-600/60 text-amber-200 text-xs flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-[11px] leading-relaxed">{effectiveWarning}</p>
             </div>
           )}
 
@@ -369,7 +492,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               currentVer={currentVer}
               latestVer={latestVer}
               installerFilename={installerFilename}
-              expectedSha256={latestRelease?.expectedSha256}
+              expectedSha256={shaCheck.value}
               relaunchApp={appMeta.relaunchApp}
               onSkipVersion={onSkipVersion}
               onCancel={() => setSelfUpdateStage('idle')}
@@ -381,15 +504,22 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             selfUpdateStage === 'launched' ||
             selfUpdateStage === 'error' ||
             (selfUpdateStage === 'idle' && selfUpdateMsg)) && (
-            <UpdateProgressPanel
-              lang={lang}
-              selfUpdateStage={selfUpdateStage}
-              selfUpdateMsg={selfUpdateMsg}
-              progress={progress}
-              inDesktopRuntime={inDesktopRuntime}
-              hasUpdate={hasUpdate}
-              onRetry={() => setSelfUpdateStage('confirming')}
-            />
+            <div className="space-y-2">
+              <UpdateProgressPanel
+                lang={lang}
+                selfUpdateStage={selfUpdateStage}
+                selfUpdateMsg={selfUpdateMsg}
+                progress={progress}
+                inDesktopRuntime={inDesktopRuntime}
+                hasUpdate={hasUpdate && isDownloadUrlTrusted && shaCheck.valid}
+                onRetry={() => setSelfUpdateStage('confirming')}
+              />
+              {classifiedSelfUpdateError && (
+                <p className="text-[11px] text-rose-200/85 px-1 leading-relaxed">
+                  {classifiedSelfUpdateError.hint}
+                </p>
+              )}
+            </div>
           )}
 
           <UpdateRepoInfoCard
@@ -421,15 +551,23 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <button
               type="button"
               onClick={() => setSelfUpdateStage('confirming')}
-              disabled={selfUpdateStage === 'installing' || selfUpdateStage === 'launched' || selfUpdateStage === 'confirming'}
+              disabled={
+                selfUpdateStage === 'installing' ||
+                selfUpdateStage === 'launched' ||
+                selfUpdateStage === 'confirming' ||
+                !isDownloadUrlTrusted ||
+                !shaCheck.valid
+              }
               className="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-center text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>
-                {lang === 'en' ? `Review & Confirm Update (${latestVer})` : `확인 후 셀프 업데이트 (${latestVer})`}
+                {lang === 'en'
+                  ? `Review & Confirm Update (${latestVer})`
+                  : `확인 후 셀프 업데이트 (${latestVer})`}
               </span>
             </button>
-          ) : (
+          ) : isDownloadUrlTrusted ? (
             <a
               href={downloadUrl}
               target="_blank"
@@ -443,13 +581,30 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   : `Windows 공식 설치 프로그램 다운로드 (${installerFilename})`}
               </span>
             </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              className="flex-1 py-2.5 px-4 rounded-lg bg-slate-800 text-slate-400 font-bold text-center text-xs sm:text-sm flex items-center justify-center gap-2 opacity-70 cursor-not-allowed border border-slate-700"
+            >
+              <AlertCircle className="w-4 h-4" />
+              <span>
+                {isAssetMissing
+                  ? lang === 'en'
+                    ? 'Installer Not Yet Published'
+                    : '설치 파일 미등록 (GitHub 확인 필요)'
+                  : lang === 'en'
+                  ? 'Download Unavailable (Invalid Manifest URL)'
+                  : '다운로드 불가 (유효하지 않은 배포 주소)'}
+              </span>
+            </button>
           )}
 
           <div className="flex gap-2">
             {onRefresh && (
               <button
                 type="button"
-                onClick={onRefresh}
+                onClick={handleRefreshClick}
                 disabled={isChecking || selfUpdateStage === 'installing'}
                 className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-semibold flex items-center gap-1.5 border border-slate-700 disabled:opacity-50 cursor-pointer"
                 title={lang === 'en' ? 'Check for updates again' : '업데이트 다시 확인'}
@@ -461,7 +616,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             )}
 
             <a
-              href={latestRelease?.htmlUrl || releasesFullUrl}
+              href={safeHtmlUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-xs font-semibold flex items-center gap-1.5 border border-slate-700"

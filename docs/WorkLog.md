@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.3.2 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.3.3 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,18 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-28] - v3.3.3 패치 릴리즈: 전수 자아성찰 Deep Audit · 매니페스트 검증 · 모달/C++ 결함 수정 & docs 일원화 (`TS-43`, `TS-44`, `108/108`)
+
+1. **자동 업데이트 매니페스트 검증 & Web/Desktop 통합 (`updateHelpers.ts`, `useGitHubReleaseCheck.ts`, `WebSettingsModal`, `DesktopOverlays`)**:
+   - draft/비정상 SemVer/비신뢰 URL/손상 SHA-256 사전 차단, `PowerNetworkScheduler`/`PowerNetScheduler` 해시 격리, `AbortController`(12초), `UPDATE_STATUS_SYNC_EVENT` 동기화, Desktop `checkError`/`manifestWarning` 전달 및 `Escape` 모달 격리.
+2. **Deep Audit 결함 수정 (`UpdateModal.tsx`, `UpdateModalSections.tsx`, `GitHubUpdateBanner.tsx`, `cppWebViewBridge.ts`, `cpp/src/self_updater.cpp`)**:
+   - `assetMissing` 시 가짜 404 다운로드 URL 합성 차단, 진행률 클램핑, 클립보드 예외·타이머 정리, 오류/완료 메시지 중복 출력 제거, 배너 `htmlUrl` 검증, RPC `{ ...params, id, method }` 라우팅 키 보호.
+   - `self_updater.cpp` `failAndCleanup` 부분 다운로드 삭제 & 플러시 검사, 고유 쓰기 프로브 파일명(동시 실행 충돌 방지), `ShellExecuteExW` 폴백 이중 UAC 프롬프트 제거.
+3. **docs 전수 정비 · SSOT 버전 동기화 · 테스트**:
+   - `docs/` 13개 기술 문서 잔류 `v3.2.1` 표기 `v3.3.3` 일괄 갱신, `TS-43-01`·`TS-44-01` 추가, `package.json` `3.3.3` + `scripts/sync_version.py` 전 스택 멱등 동기화 완료 (`npm test` **108/108**, API **5/5**, C++20 **10/10**).
+
+---
 
 ### 📅 [2026-12-28] - v3.3.2 패치 릴리즈: 자동 업데이트 Win10 TLS·프록시 우회·쓰기 프로브·S3 폴백·오류 노출 (`TS-42-02`, `106/106`)
 

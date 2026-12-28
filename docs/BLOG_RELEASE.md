@@ -6,7 +6,7 @@
 
 ## 1. 제목 (Title)
 
-**[공식 배포] PowerController v3.2.1 Commercial - C++20 Win32 + WebView2 스마트 사전 종료 가드 · 자동 연기 & 50대 원격 관제 타워 (v3.0 암호화/HWID 라이선스)**
+**[공식 배포] PowerController v3.3.3 Commercial - C++20 Win32 + WebView2 스마트 사전 종료 가드 · 자동 연기 & 50대 원격 관제 타워 (v3.0 암호화/HWID 라이선스)**
 
 ---
 
@@ -14,7 +14,7 @@
 
 안녕하세요, **PowerController** 공식 개발자 **AhBiYout**입니다.
 
-기존 Python 기반 클라이언트와 네트워크 스케줄러를 **네이티브 C++20 Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 전면 재구축하고, 상용 전용 v3.0 암호화 통신 규약·HWID 라이선스 인증 및 **실측 CPU·프로세스 기반 스마트 사전 종료 가드(자동 연기)**를 탑재한 **PowerController v3.2.1 Commercial** 정식 버전을 배포합니다.
+기존 Python 기반 클라이언트와 네트워크 스케줄러를 **네이티브 C++20 Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 전면 재구축하고, 상용 전용 v3.0 암호화 통신 규약·HWID 라이선스 인증 및 **실측 CPU·프로세스 기반 스마트 사전 종료 가드(자동 연기)**를 탑재한 **PowerController v3.3.3 Commercial** 정식 버전을 배포합니다.
 
 PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ 네이티브 DLL**, 그리고 **모던 WebView2 대시보드**를 결합하여 설계된 차세대 상용 스마트 전원 관리·관제 솔루션입니다.
 
@@ -32,9 +32,9 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
 
 ---
 
-## 3. 업데이트 (Updates - v3.2.1 Commercial)
+## 3. 업데이트 (Updates - v3.3.3 Commercial)
 
-최신 **v3.2.1 Commercial** 버전의 핵심 도약 사항입니다:
+최신 **v3.3.3 Commercial** 버전의 핵심 도약 사항입니다:
 
 1. **Client & Network Scheduler 양측 C++20 Win32 + WebView2 하이브리드 전면 전환**
    - `PowerController.exe` 및 `PowerNetworkScheduler.exe` 모두 Python 런타임 없는 초경량 C++20 네이티브 바이너리로 재구축하고 `cppWebViewBridge` 양방향 JSON-RPC 및 30초 자동 닫힘 규칙 알림 창 탑재.
@@ -66,19 +66,19 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
 Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저장소에서 안전하게 바로 다운로드하실 수 있습니다.
 
 - 📥 **일반 사용자용 설치 파일 (PowerController)**:  
-  **[PowerController_Setup_v3.2.1.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.2.1/PowerController_Setup_v3.2.1.exe)**
+  **[PowerController_Setup_v3.3.3.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.3.3/PowerController_Setup_v3.3.3.exe)**
 
 - 🏫 **관리자용 50대 관제 설치 파일 (PowerNetworkScheduler)**:  
-  **[PowerNetworkScheduler_Setup_v3.2.1.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.2.1/PowerNetworkScheduler_Setup_v3.2.1.exe)**
+  **[PowerNetworkScheduler_Setup_v3.3.3.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.3.3/PowerNetworkScheduler_Setup_v3.3.3.exe)**
 
 - 🌐 **GitHub 공식 릴리즈 배포 페이지**:  
-  [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.2.1](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.2.1)
+  [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.3.3](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.3.3)
 
 - 📦 **GitHub 공식 소스코드 저장소**:  
   [https://github.com/AhBiYout-all/PowerController](https://github.com/AhBiYout-all/PowerController)
 
 > **💡 무인 자동 설치 (사내 일괄 배포 관리자용 CLI 옵션)**:  
-> `PowerController_Setup_v3.2.1.exe /VERYSILENT /NORESTART`
+> `PowerController_Setup_v3.3.3.exe /VERYSILENT /NORESTART`
 
 ---
 
@@ -87,12 +87,12 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **소프트웨어 명칭** | **PowerController Commercial** |
-| **최신 배포 버전** | **v3.2.1** (Semantic Versioning 2.0 준수) |
+| **최신 배포 버전** | **v3.3.3** (Semantic Versioning 2.0 준수) |
 | **네이티브 아키텍처** | C++20 Win32 COM + Microsoft Edge WebView2 + 12 Pure Custom DLLs |
 | **빌드 패키지** | Inno Setup 6 공식 인스톨러 |
-| **설치 파일명** | `PowerController_Setup_v3.2.1.exe` · `PowerNetworkScheduler_Setup_v3.2.1.exe` |
+| **설치 파일명** | `PowerController_Setup_v3.3.3.exe` · `PowerNetworkScheduler_Setup_v3.3.3.exe` |
 | **라이선스** | Commercial License (`PCR3` HWID-Bound) + MIT Open Source Notice |
-| **단일 버전 원천** | `package.json` (`v3.2.1`) 기준 전 컴포넌트 100% 일치 |
+| **단일 버전 원천** | `package.json` (`v3.3.3`) 기준 전 컴포넌트 100% 일치 |
 
 ---
 

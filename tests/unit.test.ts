@@ -211,7 +211,16 @@ import {
   subscribeCppHostEvents,
 } from '../src/utils/cppWebViewBridge';
 import {
+  UPDATE_STATUS_SYNC_EVENT,
+  isValidSemverTag,
   isNewerVersion,
+  isTrustedReleaseDownloadUrl,
+  isSafeGitHubHtmlUrl,
+  sanitizeExpectedSha256,
+  sanitizeInstallerFilename,
+  validateReleaseManifest,
+  formatHttpUpdateError,
+  classifyUpdateError,
   loadAutoUpdatePrefs,
   saveAutoUpdatePrefs,
   isVersionSkipped,
@@ -3755,3 +3764,199 @@ test('TS-42-02: auto-update Win10 TLS fallback, NO_PROXY retry, write probe, S3 
   const bannerSrc = fs.readFileSync(path.join(root, 'src/components/GitHubUpdateBanner.tsx'), 'utf8');
   assert.match(bannerSrc, /checkError=\{checkError\}/);
 });
+
+test('TS-43-01: manifest validation, trusted URL/SHA-256 guards, error classification, and Web/Desktop wiring', () => {
+  // 1) Semver & filename sanitization
+  assert.equal(isValidSemverTag('v3.3.2'), true);
+  assert.equal(isValidSemverTag('3.4.0'), true);
+  assert.equal(isValidSemverTag('nightly'), false);
+  assert.equal(isValidSemverTag(''), false);
+  assert.equal(isNewerVersion('invalid-tag', '3.3.2'), false);
+  assert.equal(
+    sanitizeInstallerFilename('../evil.exe', 'v3.4.0', 'PowerController'),
+    'PowerController_Setup_v3.4.0.exe'
+  );
+  assert.equal(
+    sanitizeInstallerFilename('PowerController_Setup_v3.4.0.exe', 'v3.4.0', 'PowerController'),
+    'PowerController_Setup_v3.4.0.exe'
+  );
+
+  // 2) Trusted download & html URL validation
+  assert.equal(
+    isTrustedReleaseDownloadUrl('https://github.com/myrepo/app/releases/download/v3.4.0/PowerController_Setup_v3.4.0.exe'),
+    true
+  );
+  assert.equal(
+    isTrustedReleaseDownloadUrl('https://github-production-release-asset-2e65be.s3.amazonaws.com/12345?X-Amz-Signature=abc'),
+    true
+  );
+  assert.equal(isTrustedReleaseDownloadUrl('http://github.com/myrepo/app/releases/download/v3.4.0/app.exe'), false);
+  assert.equal(isTrustedReleaseDownloadUrl('https://evil.example.com/app.exe'), false);
+  assert.equal(isTrustedReleaseDownloadUrl('https://github.com/a/b/app.exe&cmd=calc'), false);
+  assert.equal(isSafeGitHubHtmlUrl('https://github.com/myrepo/app/releases/tag/v3.4.0'), true);
+  assert.equal(isSafeGitHubHtmlUrl('javascript:alert(1)'), false);
+
+  // 3) SHA-256 sanitization
+  const validShaA = 'a'.repeat(64);
+  const validShaB = 'b'.repeat(64);
+  assert.equal(sanitizeExpectedSha256(validShaA.toUpperCase()).value, validShaA);
+  assert.equal(sanitizeExpectedSha256('not-a-hash').valid, false);
+
+  // 4) Dual-installer manifest validation & SHA-256 isolation
+  const opts = {
+    assetPrefix: 'PowerController',
+    repoOwner: 'kimhyeongwoo-dev',
+    repoName: 'PowerController',
+    fallbackReleasesUrl: 'https://github.com/kimhyeongwoo-dev/PowerController/releases',
+  };
+  const validDual = validateReleaseManifest(
+    {
+      tag_name: 'v3.4.0',
+      name: 'Release 3.4.0',
+      published_at: '2026-12-28T00:00:00Z',
+      html_url: 'https://github.com/kimhyeongwoo-dev/PowerController/releases/tag/v3.4.0',
+      body: `PowerController_Setup_v3.4.0.exe SHA256: ${validShaA}\nPowerNetworkScheduler_Setup_v3.4.0.exe SHA256: ${validShaB}`,
+      assets: [
+        {
+          name: 'PowerController_Setup_v3.4.0.exe',
+          browser_download_url:
+            'https://github.com/kimhyeongwoo-dev/PowerController/releases/download/v3.4.0/PowerController_Setup_v3.4.0.exe',
+        },
+        {
+          name: 'PowerNetworkScheduler_Setup_v3.4.0.exe',
+          browser_download_url:
+            'https://github.com/kimhyeongwoo-dev/PowerController/releases/download/v3.4.0/PowerNetworkScheduler_Setup_v3.4.0.exe',
+        },
+      ],
+    },
+    opts
+  );
+  assert.equal(validDual.ok, true);
+  if (validDual.ok) {
+    assert.equal(validDual.manifest.expectedSha256, validShaA);
+    assert.equal(validDual.manifest.installerFilename, 'PowerController_Setup_v3.4.0.exe');
+    assert.equal(validDual.manifest.assetMissing, false);
+  }
+
+  // Reject draft, missing/bad tag, untrusted asset URL, malformed SHA-256
+  assert.equal(validateReleaseManifest(null, opts).ok, false);
+  assert.equal(validateReleaseManifest({ draft: true, tag_name: 'v3.4.0' }, opts).ok, false);
+  assert.equal(validateReleaseManifest({ tag_name: 'bad-tag' }, opts).ok, false);
+  assert.equal(
+    validateReleaseManifest(
+      {
+        tag_name: 'v3.4.0',
+        assets: [{ name: 'PowerController_Setup_v3.4.0.exe', browser_download_url: 'https://evil.example.com/a.exe' }],
+      },
+      opts
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateReleaseManifest(
+      {
+        tag_name: 'v3.4.0',
+        download_url: 'https://github.com/kimhyeongwoo-dev/PowerController/releases/download/v3.4.0/PowerController_Setup_v3.4.0.exe',
+        expected_sha256: 'deadbeef',
+      },
+      opts
+    ).ok,
+    false
+  );
+  const missingAssetRes = validateReleaseManifest(
+    {
+      tag_name: 'v3.4.0',
+      body: `PowerNetworkScheduler_Setup_v3.4.0.exe SHA256: ${validShaB}`,
+      assets: [],
+    },
+    opts
+  );
+  assert.equal(missingAssetRes.ok, true);
+  if (missingAssetRes.ok) {
+    assert.equal(missingAssetRes.manifest.assetMissing, true);
+    assert.equal(missingAssetRes.manifest.expectedSha256, undefined);
+    assert.equal(missingAssetRes.manifest.sawOtherAppSha, true);
+    assert.ok(missingAssetRes.manifest.warning);
+  }
+
+  // 5) HTTP error formatting & failure classification
+  assert.match(formatHttpUpdateError(403, 'en'), /rate limit/i);
+  assert.match(formatHttpUpdateError(404, 'en'), /404/);
+  assert.equal(classifyUpdateError('Invalid release manifest: missing tag_name', 'en').code, 'manifest_invalid');
+  assert.equal(classifyUpdateError('SHA-256 checksum mismatch', 'en').code, 'sha256_mismatch');
+  assert.equal(classifyUpdateError('Request timed out while checking GitHub Releases', 'en').code, 'timeout');
+  assert.equal(classifyUpdateError('Native host RPC disconnected unexpectedly', 'en').code, 'rpc_disconnected');
+
+  // 6) Web & Desktop wiring checks
+  const root = process.cwd();
+  const prefsSrc = fs.readFileSync(path.join(root, 'src/hooks/useWebAppPreferences.ts'), 'utf8');
+  assert.match(prefsSrc, /UPDATE_STATUS_SYNC_EVENT/);
+  assert.match(prefsSrc, /webUpdateStatus/);
+
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /updateStatus:\s*prefs\.webUpdateStatus/);
+
+  const webModalSrc = fs.readFileSync(path.join(root, 'src/components/WebSettingsModal.tsx'), 'utf8');
+  assert.match(webModalSrc, /data-modal-layer="update"/);
+  assert.match(webModalSrc, /handleOpenUpdateModalFromSettings/);
+  assert.match(webModalSrc, /updateStatus=\{updateStatus\}/);
+
+  const webSecSrc = fs.readFileSync(path.join(root, 'src/components/settings/WebSettingsSystemSections.tsx'), 'utf8');
+  assert.match(webSecSrc, /classifyUpdateError/);
+  assert.match(webSecSrc, /manifestWarning/);
+
+  const hookSrc = fs.readFileSync(path.join(root, 'src/hooks/useGitHubReleaseCheck.ts'), 'utf8');
+  assert.match(hookSrc, /validateReleaseManifest/);
+  assert.match(hookSrc, /AbortController/);
+  assert.match(hookSrc, /UPDATE_STATUS_SYNC_EVENT/);
+  assert.ok(UPDATE_STATUS_SYNC_EVENT.length > 0);
+
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/update/UpdateModal.tsx'), 'utf8');
+  assert.match(modalSrc, /data-modal-layer="update"/);
+  assert.match(modalSrc, /stopPropagation/);
+  assert.match(modalSrc, /isTrustedReleaseDownloadUrl/);
+  assert.match(modalSrc, /classifyUpdateError/);
+
+  const deskCtrlSrc = fs.readFileSync(path.join(root, 'src/hooks/useDesktopController.ts'), 'utf8');
+  assert.match(deskCtrlSrc, /updateCheckError/);
+  assert.match(deskCtrlSrc, /updateManifestWarning/);
+
+  const deskViewSrc = fs.readFileSync(path.join(root, 'src/components/DesktopAppView.tsx'), 'utf8');
+  assert.match(deskViewSrc, /checkError=\{c\.updateCheckError\}/);
+  assert.match(deskViewSrc, /manifestWarning=\{c\.updateManifestWarning\}/);
+
+  const deskOverlaysSrc = fs.readFileSync(path.join(root, 'src/components/desktop/DesktopOverlays.tsx'), 'utf8');
+  assert.match(deskOverlaysSrc, /checkError=\{checkError\}/);
+  assert.match(deskOverlaysSrc, /manifestWarning=\{manifestWarning\}/);
+});
+
+test('TS-44-01: v3.3.3 deep audit regressions (assetMissing URL guard, progress clamp, clipboard safety, duplicate msg, banner href, RPC key order, C++ cleanup & UAC retry)', () => {
+  const root = process.cwd();
+
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/update/UpdateModal.tsx'), 'utf8');
+  assert.match(modalSrc, /const isAssetMissing = Boolean\(latestRelease\?\.assetMissing\);/);
+  assert.match(modalSrc, /const isDownloadUrlTrusted = !isAssetMissing && isTrustedReleaseDownloadUrl\(rawDownloadUrl\);/);
+  assert.match(modalSrc, /Math\.max\(0, Math\.min\(100, Math\.round\(rawPercent\)\)\)/);
+  assert.match(modalSrc, /copyTimerRef/);
+  assert.match(modalSrc, /\.catch\(\(\) => \{/);
+  assert.match(modalSrc, /Installer Not Yet Published/);
+
+  const sectionsSrc = fs.readFileSync(path.join(root, 'src/components/update/UpdateModalSections.tsx'), 'utf8');
+  assert.match(sectionsSrc, /selfUpdateStage === 'error'\s*\?\s*getUpdateStageLabel\('error'/);
+  assert.match(sectionsSrc, /selfUpdateStage === 'launched'\s*\?\s*getUpdateStageLabel\('done'/);
+
+  const bannerSrc = fs.readFileSync(path.join(root, 'src/components/GitHubUpdateBanner.tsx'), 'utf8');
+  assert.match(bannerSrc, /isSafeGitHubHtmlUrl\(latestRelease\.htmlUrl\)/);
+
+  const bridgeSrc = fs.readFileSync(path.join(root, 'src/utils/cppWebViewBridge.ts'), 'utf8');
+  assert.match(bridgeSrc, /\{\s*\.\.\.params,\s*id,\s*method\s*\}/);
+  assert.doesNotMatch(bridgeSrc, /\{\s*id,\s*method,\s*\.\.\.params\s*\}/);
+
+  const updaterSrc = fs.readFileSync(path.join(root, 'cpp/src/self_updater.cpp'), 'utf8');
+  assert.match(updaterSrc, /failAndCleanup/);
+  assert.match(updaterSrc, /Disk flush failed while finalizing installer/);
+  assert.match(updaterSrc, /\.pc_update_write_probe_/);
+  assert.match(updaterSrc, /fallback_err == ERROR_INVALID_WINDOW_HANDLE && safe_hwnd != nullptr/);
+});
+
+

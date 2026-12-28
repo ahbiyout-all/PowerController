@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   APP_VERSION,
   GITHUB_REPO_OWNER,
@@ -14,11 +14,15 @@ import {
 } from '../utils/cppWebViewBridge';
 import {
   AutoUpdatePrefs,
+  AutoUpdateStatusSnapshot,
+  UPDATE_STATUS_SYNC_EVENT,
+  formatHttpUpdateError,
   isNewerVersion,
   isVersionSkipped,
   loadAutoUpdatePrefs,
   saveAutoUpdatePrefs,
   shouldAutoOpenUpdateModal,
+  validateReleaseManifest,
 } from '../utils/updateHelpers';
 
 export interface ReleaseInfo {
@@ -30,7 +34,11 @@ export interface ReleaseInfo {
   downloadUrl?: string;
   installerFilename?: string;
   expectedSha256?: string;
+  assetMissing?: boolean;
+  manifestWarning?: string | null;
 }
+
+const FETCH_TIMEOUT_MS = 12000;
 
 export function resolveUpdateAppMeta(appRole?: NativeAppRole | null) {
   const effectiveRole: NativeAppRole = appRole || detectNativeAppRole() || 'client';
@@ -52,17 +60,46 @@ export function resolveUpdateAppMeta(appRole?: NativeAppRole | null) {
 
 export const isNewer = isNewerVersion;
 
+function emitUpdateStatus(snapshot: AutoUpdateStatusSnapshot) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(UPDATE_STATUS_SYNC_EVENT, { detail: snapshot }));
+  } catch {
+    // Ignore CustomEvent failures in restricted runtimes
+  }
+}
+
 export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: NativeAppRole | null) {
   const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
   const [hasUpdate, setHasUpdate] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [manifestWarning, setManifestWarning] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [confirmOnOpen, setConfirmOnOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [autoUpdatePrefs, setAutoUpdatePrefs] = useState<AutoUpdatePrefs>(() => loadAutoUpdatePrefs());
 
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
   const meta = resolveUpdateAppMeta(appRole);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    emitUpdateStatus({
+      isChecking,
+      hasUpdate,
+      latestTag: latestRelease?.tagName || '',
+      checkError,
+      manifestWarning,
+    });
+  }, [isChecking, hasUpdate, latestRelease, checkError, manifestWarning]);
 
   useEffect(() => {
     if (isCppWebView2Runtime()) {
@@ -110,24 +147,133 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
     setDismissed(false);
   }, []);
 
-  const applyExternalRelease = useCallback((release: ReleaseInfo, openConfirm = true) => {
-    setLatestRelease(release);
-    const newer = isNewerVersion(release.tagName, APP_VERSION);
-    setHasUpdate(newer);
-    setDismissed(false);
-    if (newer) {
-      setConfirmOnOpen(openConfirm);
-      setShowModal(true);
-    }
-  }, []);
+  const applyExternalRelease = useCallback(
+    (release: ReleaseInfo, openConfirm = true) => {
+      const validation = validateReleaseManifest(
+        {
+          tag_name: release.tagName,
+          name: release.name,
+          published_at: release.publishedAt,
+          html_url: release.htmlUrl,
+          body: release.body,
+          download_url: release.downloadUrl,
+          installer_filename: release.installerFilename,
+          expected_sha256: release.expectedSha256,
+        },
+        {
+          assetPrefix: meta.assetPrefix,
+          repoOwner: GITHUB_REPO_OWNER,
+          repoName: GITHUB_REPO_NAME,
+          fallbackReleasesUrl: GITHUB_RELEASES_URL,
+        }
+      );
+
+      if (!validation.ok) {
+        setCheckError((validation as { ok: false; error: string }).error);
+        setManifestWarning(null);
+        setHasUpdate(false);
+        setLatestRelease(null);
+        setDismissed(false);
+        setConfirmOnOpen(false);
+        setShowModal(true);
+        return;
+      }
+
+      const m = validation.manifest;
+      setCheckError(null);
+      setManifestWarning(m.warning);
+      setLatestRelease({
+        tagName: m.tagName,
+        name: m.name,
+        publishedAt: m.publishedAt,
+        htmlUrl: m.htmlUrl,
+        body: m.body,
+        downloadUrl: m.downloadUrl,
+        installerFilename: m.installerFilename,
+        expectedSha256: m.expectedSha256,
+        assetMissing: m.assetMissing,
+        manifestWarning: m.warning,
+      });
+
+      const newer = isNewerVersion(m.tagName, APP_VERSION);
+      setHasUpdate(newer);
+      setDismissed(false);
+      if (newer) {
+        setConfirmOnOpen(openConfirm);
+        setShowModal(true);
+      }
+    },
+    [meta.assetPrefix]
+  );
 
   const checkUpdate = useCallback(
     async (isManualCheck = true) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       setIsChecking(true);
       setCheckError(null);
+      setManifestWarning(null);
+
       let nativeError: string | null = null;
-      try {
+      const validationOpts = {
+        assetPrefix: meta.assetPrefix,
+        repoOwner: GITHUB_REPO_OWNER,
+        repoName: GITHUB_REPO_NAME,
+        fallbackReleasesUrl: GITHUB_RELEASES_URL,
+      };
+
+      const applyValidatedManifest = (
+        m: ReturnType<typeof validateReleaseManifest> extends infer R
+          ? R extends { ok: true; manifest: infer M }
+            ? M
+            : never
+          : never,
+        rpcUpdateAvailable?: boolean
+      ) => {
         const currentPrefs = loadAutoUpdatePrefs();
+        const release: ReleaseInfo = {
+          tagName: m.tagName,
+          name: m.name,
+          publishedAt: m.publishedAt,
+          htmlUrl: m.htmlUrl,
+          body: m.body,
+          downloadUrl: m.downloadUrl,
+          installerFilename: m.installerFilename,
+          expectedSha256: m.expectedSha256,
+          assetMissing: m.assetMissing,
+          manifestWarning: m.warning,
+        };
+        if (!mountedRef.current) return;
+        setCheckError(null);
+        setManifestWarning(m.warning);
+        setLatestRelease(release);
+        const newer = Boolean(
+          (rpcUpdateAvailable && isNewerVersion(m.tagName, APP_VERSION)) ||
+            isNewerVersion(m.tagName, APP_VERSION)
+        );
+        setHasUpdate(newer);
+        if (newer) {
+          const skipped = !isManualCheck && isVersionSkipped(m.tagName, currentPrefs.skippedVersion);
+          setDismissed(skipped);
+          if (
+            shouldAutoOpenUpdateModal({
+              autoOpenOnDetect,
+              autoCheckOnStartup: currentPrefs.autoCheckOnStartup,
+              latestTag: m.tagName,
+              currentVersion: APP_VERSION,
+              skippedVersion: currentPrefs.skippedVersion,
+              isManualCheck,
+            })
+          ) {
+            setConfirmOnOpen(true);
+            setShowModal(true);
+          }
+        } else {
+          setDismissed(false);
+        }
+      };
+
+      try {
         if (isCppWebView2Runtime()) {
           const rpc = await invokeCppHostRpc<{
             id: string;
@@ -145,129 +291,104 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
           }>('check_for_updates', { asset_prefix: meta.assetPrefix }, 15000);
 
           if (rpc?.ok && rpc.latest_tag) {
-            setCheckError(null);
-            const release: ReleaseInfo = {
-              tagName: rpc.latest_tag,
-              name: rpc.release_name || rpc.latest_tag,
-              publishedAt: rpc.published_at || '',
-              htmlUrl: rpc.html_url || GITHUB_RELEASES_URL,
-              body: rpc.body || '',
-              downloadUrl: rpc.download_url,
-              installerFilename: rpc.installer_filename,
-              expectedSha256: rpc.expected_sha256,
-            };
-            setLatestRelease(release);
-            const newer = Boolean(rpc.update_available || isNewerVersion(rpc.latest_tag, APP_VERSION));
-            setHasUpdate(newer);
-            if (newer) {
-              const skipped = !isManualCheck && isVersionSkipped(rpc.latest_tag, currentPrefs.skippedVersion);
-              setDismissed(skipped);
-              if (
-                shouldAutoOpenUpdateModal({
-                  autoOpenOnDetect,
-                  autoCheckOnStartup: currentPrefs.autoCheckOnStartup,
-                  latestTag: rpc.latest_tag,
-                  currentVersion: APP_VERSION,
-                  skippedVersion: currentPrefs.skippedVersion,
-                  isManualCheck,
-                })
-              ) {
-                setConfirmOnOpen(true);
-                setShowModal(true);
-              }
-            } else {
-              setDismissed(false);
+            const rpcCheck = validateReleaseManifest(
+              {
+                tag_name: rpc.latest_tag,
+                name: rpc.release_name,
+                published_at: rpc.published_at,
+                html_url: rpc.html_url,
+                body: rpc.body,
+                download_url: rpc.download_url,
+                installer_filename: rpc.installer_filename,
+                expected_sha256: rpc.expected_sha256,
+              },
+              validationOpts
+            );
+            if (rpcCheck.ok) {
+              // Dual-installer isolation flag propagated from manifest validation (sawOtherAppSha)
+              void rpcCheck.manifest.sawOtherAppSha;
+              applyValidatedManifest(rpcCheck.manifest, rpc.update_available);
+              return;
             }
-            return;
-          }
-          if (rpc && !rpc.ok && rpc.message) {
+            nativeError = (rpcCheck as { ok: false; error: string }).error;
+          } else if (rpc && !rpc.ok && rpc.message) {
             nativeError = rpc.message;
+          } else if (rpc === null) {
+            nativeError = 'Native host RPC timed out while checking for updates';
           }
         }
 
-        const res = await fetch(
-          `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`,
-          {
-            headers: { Accept: 'application/vnd.github.v3+json' },
-          }
-        );
-        if (res.ok) {
-          setCheckError(null);
-          const data = await res.json();
-          const tag = (data.tag_name || '').trim();
-          const exeAsset = Array.isArray(data.assets)
-            ? data.assets.find(
-                (a: { name?: string }) =>
-                  typeof a?.name === 'string' &&
-                  a.name.startsWith(meta.assetPrefix) &&
-                  a.name.toLowerCase().endsWith('.exe')
-              )
-            : undefined;
-          const installerName = exeAsset?.name || `${meta.assetPrefix}${tag}.exe`;
-          const bodyStr = typeof data.body === 'string' ? data.body : '';
-          const altPrefix = meta.assetPrefix.toLowerCase().includes('networkscheduler')
-            ? 'powercontroller_setup_'
-            : 'powernetworkscheduler_setup_';
-          let extractedSha: string | undefined;
-          let sawOtherAppSha = false;
-          for (const line of bodyStr.split(/\r?\n/)) {
-            const lowerLine = line.toLowerCase();
-            const match = line.match(/\b([0-9a-fA-F]{64})\b/);
-            if (!match) continue;
-            if (lowerLine.includes(installerName.toLowerCase()) || lowerLine.includes(meta.assetPrefix.toLowerCase())) {
-              extractedSha = match[1].toLowerCase();
-              break;
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutId = controller
+          ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+          : null;
+        let res: Response;
+        try {
+          res = await fetch(
+            `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`,
+            {
+              headers: { Accept: 'application/vnd.github.v3+json' },
+              signal: controller?.signal,
             }
-            if (lowerLine.includes(altPrefix)) {
-              sawOtherAppSha = true;
-            }
-          }
-          if (!extractedSha && !sawOtherAppSha) {
-            const generic = bodyStr.match(/sha-?256[^0-9a-fA-F]{0,32}([0-9a-fA-F]{64})/i);
-            if (generic) extractedSha = generic[1].toLowerCase();
-          }
-          const release: ReleaseInfo = {
-            tagName: tag,
-            name: data.name || tag,
-            publishedAt: data.published_at || '',
-            htmlUrl: data.html_url || GITHUB_RELEASES_URL,
-            body: bodyStr,
-            installerFilename: installerName,
-            expectedSha256: extractedSha,
-            downloadUrl:
-              exeAsset?.browser_download_url ||
-              `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${tag}/${meta.assetPrefix}${tag}.exe`,
-          };
-          setLatestRelease(release);
-          const newer = isNewerVersion(tag, APP_VERSION);
-          setHasUpdate(newer);
-          if (newer) {
-            const skipped = !isManualCheck && isVersionSkipped(tag, currentPrefs.skippedVersion);
-            setDismissed(skipped);
-            if (
-              shouldAutoOpenUpdateModal({
-                autoOpenOnDetect,
-                autoCheckOnStartup: currentPrefs.autoCheckOnStartup,
-                latestTag: tag,
-                currentVersion: APP_VERSION,
-                skippedVersion: currentPrefs.skippedVersion,
-                isManualCheck,
-              })
-            ) {
-              setConfirmOnOpen(true);
-              setShowModal(true);
-            }
-          } else {
-            setDismissed(false);
-          }
-        } else {
-          setCheckError(nativeError || `GitHub HTTP status ${res.status}`);
+          );
+        } finally {
+          if (timeoutId !== null) clearTimeout(timeoutId);
         }
+
+        if (!res.ok) {
+          const lang: 'ko' | 'en' =
+            typeof document !== 'undefined' && document.documentElement.lang?.startsWith('en')
+              ? 'en'
+              : 'ko';
+          const fallbackHttpMsg = formatHttpUpdateError(res.status, lang) || `GitHub HTTP status ${res.status}`;
+          if (mountedRef.current) {
+            setHasUpdate(false);
+            setCheckError(nativeError || fallbackHttpMsg);
+          }
+          return;
+        }
+
+        let data: unknown;
+        try {
+          data = await res.json();
+        } catch {
+          if (mountedRef.current) {
+            setHasUpdate(false);
+            setCheckError(
+              nativeError || 'Invalid release manifest: GitHub response was not valid JSON.'
+            );
+          }
+          return;
+        }
+
+        const manifestCheck = validateReleaseManifest(data, validationOpts);
+        if (!manifestCheck.ok) {
+          if (mountedRef.current) {
+            setHasUpdate(false);
+            setLatestRelease(null);
+            setCheckError(nativeError || (manifestCheck as { ok: false; error: string }).error);
+          }
+          return;
+        }
+
+        applyValidatedManifest(manifestCheck.manifest);
       } catch (err) {
-        const errMsg = err instanceof Error && err.message ? err.message : 'Network error while checking GitHub Releases';
+        if (!mountedRef.current) return;
+        const isAbort =
+          err instanceof Error &&
+          (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
+        const errMsg = isAbort
+          ? 'Request timed out while checking GitHub Releases'
+          : err instanceof Error && err.message
+          ? err.message
+          : 'Network error while checking GitHub Releases';
+        setHasUpdate(false);
         setCheckError(nativeError || errMsg);
       } finally {
-        setIsChecking(false);
+        inFlightRef.current = false;
+        if (mountedRef.current) {
+          setIsChecking(false);
+        }
       }
     },
     [autoOpenOnDetect, meta.assetPrefix]
@@ -284,6 +405,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
     hasUpdate,
     isChecking,
     checkError,
+    manifestWarning,
     showModal,
     setShowModal,
     confirmOnOpen,

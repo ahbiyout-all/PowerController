@@ -1,4 +1,4 @@
-# PowerController v3.3.2 Commercial
+# PowerController v3.3.3 Commercial
 > **Windows 시스템 전원 자동 제어 유틸리티 & C++20 50대 사내망 원격 관제 타워**  
 > **Smart PC Auto Power Utility & 50-PC Network Remote Control Tower (Win32 + WebView2)**
 
@@ -65,8 +65,8 @@ build_cpp.bat
 python scripts/build_packages.py
 ```
 * 빌드 결과물 (`release_assets/`):
-  * `PowerController_Setup_v3.3.2.exe` (일반 사용자용 전원 제어 에이전트)
-  * `PowerNetworkScheduler_Setup_v3.3.2.exe` (관리자용 50대 네트워크 관제 타워)
+  * `PowerController_Setup_v3.3.3.exe` (일반 사용자용 전원 제어 에이전트)
+  * `PowerNetworkScheduler_Setup_v3.3.3.exe` (관리자용 50대 네트워크 관제 타워)
 
 ---
 

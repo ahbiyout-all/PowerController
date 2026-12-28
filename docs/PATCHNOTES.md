@@ -5,6 +5,23 @@
 
 ---
 
+## [v3.3.3] - 2026-12-28 (전수 자아성찰 Deep Audit · 매니페스트 검증·다운로드 오류 처리·모달 스택·C++20 정리/UAC 수정·docs 버전 일원화 & 108/108 테스트)
+
+### 🛡️ 1. 매니페스트 검증 · 자동 업데이트 UI · 모달 스택 안정화 (`TS-43`, `TS-44`)
+- **매니페스트 검증 & 오류 분류 체계 (`src/utils/updateHelpers.ts`, `src/hooks/useGitHubReleaseCheck.ts`)**:
+  - `validateReleaseManifest`로 draft 릴리스·비정상 SemVer 태그·비신뢰 다운로드 URL·손상 SHA-256을 사전 차단하고, `PowerNetworkScheduler_Setup_` 및 `PowerNetScheduler_Setup_` 양측 별칭의 해시 교차 오염을 차단.
+  - `AbortController`(12초 타임아웃)·동시 확인 방지(`inFlightRef`)·`UPDATE_STATUS_SYNC_EVENT` 라이브 상태 브로드캐스트·`formatHttpUpdateError`/`classifyUpdateError` 한/영 원인·힌트 분류 추가.
+- **웹·데스크톱 설정/업데이트 모달 수정 (`WebSettingsModal.tsx`, `WebSettingsSystemSections.tsx`, `useWebAppPreferences.ts`, `useDesktopController.ts`, `DesktopAppView.tsx`, `DesktopOverlays.tsx`, `App.tsx`)**:
+  - `WebSettingsModal` 섹션 9에 실시간 확인 중 스피너·새 버전 배지·`checkError` 오류 카드·`manifestWarning` 안내 배너 추가, `Escape` 캡처 격리(`data-modal-layer="update"`) 및 미저장 변경 없음 시 설정창 자동 닫기 적용.
+  - 데스크톱에서 누락되던 `checkError`/`manifestWarning`을 `UpdateModal`까지 완전 전달.
+- **자아성찰(Deep Audit) 추가 결함 수정 (`UpdateModal.tsx`, `UpdateModalSections.tsx`, `GitHubUpdateBanner.tsx`, `cppWebViewBridge.ts`, `cpp/src/self_updater.cpp`)**:
+  - `assetMissing: true` 시 죽은 404 다운로드 URL을 합성하던 결함 차단, 진행률(`percent`/바이트) 클램핑, 클립보드 복사 `catch` 및 타이머 정리, `UpdateProgressPanel` 오류/완료 메시지 중복 출력 제거.
+  - `GitHubUpdateBanner` `GitHub ➔` 링크 `isSafeGitHubHtmlUrl` 검증, `cppWebViewBridge` `{ ...params, id, method }` 키 보호.
+  - `cpp/src/self_updater.cpp` 다운로드/플러시 실패 시 부분 파일 즉시 삭제(`failAndCleanup`), PID·타임스탬프 고유 쓰기 프로브 파일명, `ShellExecuteExW` 폴백 취소 시 이중 UAC 프롬프트 방지.
+- **문서·버전 관리 & 검증**: `docs/` 하위 13개 기술 가이드의 잔류 `v3.2.1` 표기를 `v3.3.3`으로 일괄 정합화하고 `package.json` `3.3.3` SSOT 기준 전 스택 동기화 완료(`npm test` **108/108**, `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10**).
+
+---
+
 ## [v3.3.2] - 2026-12-28 (자동 업데이트 Win10 TLS 1.3·프록시 우회·쓰기 가능성 검증·S3 폴백 호스트·릴리스 확인 오류 UI 노출 & 106/106 테스트)
 
 ### 🔧 1. 자동 업데이트(Self-Updater) Windows 환경 추가 근본 결함 수정 (`TS-42-02`)

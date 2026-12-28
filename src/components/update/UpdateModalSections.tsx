@@ -143,7 +143,13 @@ export const UpdateProgressPanel: React.FC<UpdateProgressPanelProps> = ({
         {selfUpdateStage === 'launched' && <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />}
         {selfUpdateStage === 'error' && <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />}
         <span className="font-semibold truncate">
-          {progress ? getUpdateStageLabel(progress.stage, lang === 'en' ? 'en' : 'ko') : selfUpdateMsg}
+          {progress
+            ? getUpdateStageLabel(progress.stage, lang === 'en' ? 'en' : 'ko')
+            : selfUpdateStage === 'error'
+            ? getUpdateStageLabel('error', lang === 'en' ? 'en' : 'ko')
+            : selfUpdateStage === 'launched'
+            ? getUpdateStageLabel('done', lang === 'en' ? 'en' : 'ko')
+            : selfUpdateMsg}
         </span>
       </div>
       {progress && (

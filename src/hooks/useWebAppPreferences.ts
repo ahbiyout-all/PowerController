@@ -9,6 +9,8 @@ import {
 } from '../utils/alarmClockHelpers';
 import {
   AutoUpdatePrefs,
+  AutoUpdateStatusSnapshot,
+  UPDATE_STATUS_SYNC_EVENT,
   loadAutoUpdatePrefs,
   saveAutoUpdatePrefs,
 } from '../utils/updateHelpers';
@@ -39,12 +41,35 @@ export function useWebAppPreferences({
   const [langSource, setLangSource] = useState<'auto' | 'manual'>(initialLangSource);
   const [licenseModalLang, setLicenseModalLang] = useState<AppLang>(initialLang);
   const [webAutoUpdatePrefs, setWebAutoUpdatePrefs] = useState<AutoUpdatePrefs>(() => loadAutoUpdatePrefs());
+  const [webUpdateStatus, setWebUpdateStatus] = useState<AutoUpdateStatusSnapshot>({
+    isChecking: false,
+    hasUpdate: false,
+    latestTag: '',
+    checkError: null,
+    manifestWarning: null,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPrefsChanged = () => setWebAutoUpdatePrefs(loadAutoUpdatePrefs());
+    const onStatusSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<AutoUpdateStatusSnapshot>).detail;
+      if (detail && typeof detail === 'object') {
+        setWebUpdateStatus({
+          isChecking: Boolean(detail.isChecking),
+          hasUpdate: Boolean(detail.hasUpdate),
+          latestTag: typeof detail.latestTag === 'string' ? detail.latestTag : '',
+          checkError: typeof detail.checkError === 'string' ? detail.checkError : null,
+          manifestWarning: typeof detail.manifestWarning === 'string' ? detail.manifestWarning : null,
+        });
+      }
+    };
     window.addEventListener('power:auto-update-prefs-changed', onPrefsChanged);
-    return () => window.removeEventListener('power:auto-update-prefs-changed', onPrefsChanged);
+    window.addEventListener(UPDATE_STATUS_SYNC_EVENT, onStatusSync);
+    return () => {
+      window.removeEventListener('power:auto-update-prefs-changed', onPrefsChanged);
+      window.removeEventListener(UPDATE_STATUS_SYNC_EVENT, onStatusSync);
+    };
   }, []);
 
   useEffect(() => {
@@ -394,16 +419,31 @@ export function useWebAppPreferences({
     setWebAutoUpdatePrefs(loadAutoUpdatePrefs());
   }, []);
 
-  const handleAutoCheckUpdatesChange = useCallback((enabled: boolean) => {
-    const next = saveAutoUpdatePrefs({ autoCheckOnStartup: enabled });
-    setWebAutoUpdatePrefs(next);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('power:auto-update-prefs-changed'));
-    }
-    if (isCppWebView2Runtime()) {
-      postCppHostRpc('set_auto_update_check', { enabled });
-    }
-  }, []);
+  const handleAutoCheckUpdatesChange = useCallback(
+    (enabled: boolean) => {
+      const next = saveAutoUpdatePrefs({ autoCheckOnStartup: enabled });
+      setWebAutoUpdatePrefs(next);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('power:auto-update-prefs-changed'));
+      }
+      if (isCppWebView2Runtime()) {
+        const sent = postCppHostRpc('set_auto_update_check', { enabled });
+        if (!sent) {
+          addLog(
+            lang === 'en'
+              ? 'Warning: Could not sync auto-update preference to desktop host.'
+              : '경고: 데스크톱 호스트에 자동 업데이트 설정을 전달하지 못했습니다.'
+          );
+        }
+      }
+      addLog(
+        lang === 'en'
+          ? `Auto-check updates on startup: ${enabled ? 'Enabled' : 'Disabled'}.`
+          : `시작 시 자동 업데이트 확인: ${enabled ? '활성화됨' : '비활성화됨'}.`
+      );
+    },
+    [addLog, lang]
+  );
 
   const handleClearSkippedUpdate = useCallback(() => {
     const next = saveAutoUpdatePrefs({ skippedVersion: '' });
@@ -411,7 +451,12 @@ export function useWebAppPreferences({
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('power:auto-update-prefs-changed'));
     }
-  }, []);
+    addLog(
+      lang === 'en'
+        ? 'Cleared skipped update version.'
+        : '건너뛴 업데이트 버전 설정이 초기화되었습니다.'
+    );
+  }, [addLog, lang]);
 
   const handleOpenUpdateModal = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -444,6 +489,7 @@ export function useWebAppPreferences({
     handleLangChange,
     handleResetLangAuto,
     webAutoUpdatePrefs,
+    webUpdateStatus,
     handleAutoCheckUpdatesChange,
     handleClearSkippedUpdate,
     handleOpenUpdateModal,

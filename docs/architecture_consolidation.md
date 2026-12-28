@@ -1,4 +1,4 @@
-# PowerController v3.2.1 Multi-Language Architecture Consolidation Guide
+# PowerController v3.3.3 Multi-Language Architecture Consolidation Guide
 
 본 문서는 저장소의 다중 언어(TypeScript / Python / C++20 / C / Inno Setup / Batch) 구조를 단순화하고 단일 소스(SSOT)로 유지하기 위해 적용된 정리 내역과 레거시 파일의 유지 정책을 기록합니다.
 

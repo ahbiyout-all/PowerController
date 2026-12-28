@@ -7,6 +7,7 @@ import { AppLang } from '../utils/i18n';
 import { BackupRestoreCard } from './BackupRestoreCard';
 import { WebSettingsGeneralSections } from './settings/WebSettingsGeneralSections';
 import { WebSettingsSystemSections } from './settings/WebSettingsSystemSections';
+import type { AutoUpdateStatusSnapshot } from '../utils/updateHelpers';
 
 export interface DraftSettingsState {
   theme: ThemeType;
@@ -58,6 +59,7 @@ export interface WebSettingsModalProps {
   skippedUpdateVersion?: string;
   onClearSkippedUpdate?: () => void;
   onOpenUpdateModal?: () => void;
+  updateStatus?: AutoUpdateStatusSnapshot;
 }
 
 export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
@@ -78,17 +80,32 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
   skippedUpdateVersion = '',
   onClearSkippedUpdate,
   onOpenUpdateModal,
+  updateStatus,
 }) => {
   const [webSoundTestTrigger, setWebSoundTestTrigger] = useState<SoundTestTrigger>('preview');
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') onCancel();
+      if (ev.key === 'Escape') {
+        if (typeof document !== 'undefined' && document.querySelector('[data-modal-layer="update"]')) {
+          return;
+        }
+        onCancel();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onCancel]);
+
+  const handleOpenUpdateModalFromSettings = onOpenUpdateModal
+    ? () => {
+        if (!hasUnsavedChanges) {
+          onCancel();
+        }
+        onOpenUpdateModal();
+      }
+    : undefined;
 
   const isLightTheme =
     draftSettings?.theme === 'white' || draftSettings?.theme === 'beige';
@@ -167,7 +184,8 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                 onAutoCheckUpdatesChange={onAutoCheckUpdatesChange}
                 skippedUpdateVersion={skippedUpdateVersion}
                 onClearSkippedUpdate={onClearSkippedUpdate}
-                onOpenUpdateModal={onOpenUpdateModal}
+                onOpenUpdateModal={handleOpenUpdateModalFromSettings}
+                updateStatus={updateStatus}
               />
 
               <BackupRestoreCard

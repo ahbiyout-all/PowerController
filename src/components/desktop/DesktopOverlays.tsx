@@ -102,6 +102,8 @@ export interface DesktopOverlaysProps {
   latestRelease: ReleaseInfo | null;
   checkUpdate: (manual?: boolean) => Promise<void>;
   isCheckingUpdates: boolean;
+  checkError?: string | null;
+  manifestWarning?: string | null;
   skipUpdateVersion: (tag: string) => void;
   rules: ScheduleRuleItem[];
   showInAppToast: (msg: string) => void;
@@ -192,6 +194,8 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
   latestRelease,
   checkUpdate,
   isCheckingUpdates,
+  checkError = null,
+  manifestWarning = null,
   skipUpdateVersion,
   rules,
   showInAppToast,
@@ -348,6 +352,8 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       latestRelease={latestRelease}
       onRefresh={() => void checkUpdate(true)}
       isChecking={isCheckingUpdates}
+      checkError={checkError}
+      manifestWarning={manifestWarning}
       defaultConfirming={updateConfirmOnOpen}
       onSkipVersion={(tag) => {
         skipUpdateVersion(tag);

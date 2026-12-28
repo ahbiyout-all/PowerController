@@ -240,7 +240,7 @@
   - `useDesktopTimerState.ts`의 `wasTimerRunningRef` + `useEffect`를 통해 대기 상태에서 `inputH`/`inputM`/`inputS` 변경 시 `remainingSeconds`/`totalSeconds`가 즉시 동기화되고 정지 스냅샷은 보존되는지 검증.
   - `server.ts`의 `CUSTOM_PORT`(`1..65535`) 범위 검증 및 `DesktopMainUtilityWindow`(`role="tablist"`, `role="tab"`, `aria-selected`, `role="status"` `aria-live="polite"`), `WebTimerModeSelector`/`DesktopControlTab`(`aria-pressed`) ARIA 속성 검증.
 - **TS-34-02 (크로스 스택 `v3.0.1`+ 단일 버전 원천 일관성)**:
-  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 동일 버전(`v3.3.1`)으로 일치하는지 검증.
+  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 동일 버전(`v3.3.3`)으로 일치하는지 검증.
 
 ### TS-35 ~ TS-37: 커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연 배지 (`v3.1.0`)
 - **TS-35-01**: `quickPresets.ts` 커스텀 프리셋 CRUD/24개 상한/병합·`CustomQuickPresetModal` 최소 1분 검증(`totalSeconds < 60`) 및 웹·데스크톱·컴팩트 위젯 배선 검증.
@@ -265,12 +265,16 @@
 - **TS-42-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: `isTrustedReleaseUrl` 쿼리 스트링(`?` 이후) `&` 허용 및 경로 `&`/`..`/`#` 거부, `>1024..<=4096` 장문 서명 CDN URL 허용, `parseReleaseApiJson` `"assets"` 배열 전용 스캔 및 쿼리 제거, 듀얼 인스톨러 SHA-256 교차 오염 방지, `ScopedComSta`, `%TEMP%` 폴백, `UpdateModal` `stage === 'error'` 처리, `.github/workflows/release.yml` `sha256sum` 해시 출력 검증.
 - **TS-42-02 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: Win10 TLS 1.3(`0x2000`) 강제 제거 및 TLS 1.2 폴백, `WINHTTP_ACCESS_TYPE_NO_PROXY` 우회 재시도, `isWritableDirectory` 쓰기 가능성 프로브, `github-production-release-asset-<hex>.s3.amazonaws.com` 정밀 허용(임의/비hex S3 차단), `useGitHubReleaseCheck`/`UpdateModal`/`GitHubUpdateBanner` `checkError` 노출 검증.
 
+### TS-43 ~ TS-44: 매니페스트 검증·오류 분류·Web/Desktop 배선 & `v3.3.3` Deep Audit 회귀
+- **TS-43-01 (`tests/unit.test.ts`)**: `isValidSemverTag`, `isTrustedReleaseDownloadUrl`, `isSafeGitHubHtmlUrl`, `sanitizeExpectedSha256`, `sanitizeInstallerFilename`, `validateReleaseManifest`(draft/태그/비신뢰 URL/손상 SHA-256 거부, 듀얼 인스톨러 해시 격리), `formatHttpUpdateError`, `classifyUpdateError`, `UPDATE_STATUS_SYNC_EVENT` 및 Web/Desktop 설정·모달 배선 검증.
+- **TS-44-01 (`tests/unit.test.ts`)**: `UpdateModal` `assetMissing` 404 URL 합성 차단·진행률 클램핑·클립보드 예외/타이머 정리, `UpdateModalSections` 오류/완료 메시지 중복 제거, `GitHubUpdateBanner` `htmlUrl` 검증, `cppWebViewBridge` `{ ...params, id, method }` 키 보호, `self_updater.cpp` `failAndCleanup` 부분 다운로드 삭제·플러시 오류 검사·고유 쓰기 프로브 파일명·단일 폴백 UAC 재시도 검증.
+
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 106/106 = unit 85 + scriptGenerators 11 + backupHelpers 10)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 108/108 = unit 87 + scriptGenerators 11 + backupHelpers 10)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증

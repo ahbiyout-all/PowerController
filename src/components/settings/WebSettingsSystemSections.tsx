@@ -1,9 +1,13 @@
 import React from 'react';
-import { ChevronDown, Download } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Download, RefreshCw } from 'lucide-react';
 import { APP_VERSION } from '../../types';
 import { CompactWidgetDesign } from '../compact/CompactWidgetShared';
 import { COMPACT_PREF_BOUNDS } from '../../hooks/useCompactWidgetPrefs';
 import { AppLang } from '../../utils/i18n';
+import {
+  classifyUpdateError,
+  type AutoUpdateStatusSnapshot,
+} from '../../utils/updateHelpers';
 import type { DraftSettingsState } from '../WebSettingsModal';
 
 export interface WebSettingsSystemSectionsProps {
@@ -16,6 +20,7 @@ export interface WebSettingsSystemSectionsProps {
   skippedUpdateVersion: string;
   onClearSkippedUpdate?: () => void;
   onOpenUpdateModal?: () => void;
+  updateStatus?: AutoUpdateStatusSnapshot;
 }
 
 export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps> = ({
@@ -28,7 +33,11 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
   skippedUpdateVersion,
   onClearSkippedUpdate,
   onOpenUpdateModal,
+  updateStatus,
 }) => {
+  const classifiedCheckError = updateStatus?.checkError
+    ? classifyUpdateError(updateStatus.checkError, lang === 'en' ? 'en' : 'ko')
+    : null;
   return (
     <>
       {/* 3. Compact Floating Widget Designs & Size Controls */}
@@ -363,17 +372,56 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
       {/* 9. GitHub Live Updates & Auto-Check */}
       {(onAutoCheckUpdatesChange || onOpenUpdateModal) && (
         <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[13.5px] font-bold text-blue-400 flex items-center gap-1.5">
               <Download className="w-3.5 h-3.5" />
               <span>
                 {lang === 'en' ? 'GitHub Live Updates & Auto-Check' : 'GitHub 실시간 업데이트 및 자동 확인'}
               </span>
             </span>
-            <span className="text-[11px] font-mono tabular-nums font-bold text-blue-400">
-              v{APP_VERSION}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {updateStatus?.isChecking && (
+                <span className="text-[10.5px] font-semibold text-blue-400 flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>{lang === 'en' ? 'Checking...' : '확인 중...'}</span>
+                </span>
+              )}
+              {!updateStatus?.isChecking && updateStatus?.hasUpdate && updateStatus.latestTag && (
+                <span className="text-[10.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  {updateStatus.latestTag}
+                </span>
+              )}
+              <span className="text-[11px] font-mono tabular-nums font-bold text-blue-400">
+                v{APP_VERSION}
+              </span>
+            </div>
           </div>
+          {classifiedCheckError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] text-rose-300 flex flex-col gap-0.5"
+            >
+              <div className="flex items-center gap-1.5 font-bold text-rose-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{classifiedCheckError.title}</span>
+              </div>
+              <span className="text-rose-200/90 leading-snug break-words">
+                {classifiedCheckError.detail}
+              </span>
+              {classifiedCheckError.hint && (
+                <span className="text-rose-200/75 leading-snug">{classifiedCheckError.hint}</span>
+              )}
+            </div>
+          )}
+          {updateStatus?.manifestWarning && !classifiedCheckError && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-300 flex items-start gap-1.5"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span className="leading-snug break-words">{updateStatus.manifestWarning}</span>
+            </div>
+          )}
           {onAutoCheckUpdatesChange && (
             <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
               <span className="text-[12px] text-gray-400 leading-snug">
@@ -408,12 +456,23 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           {onOpenUpdateModal && (
             <button
               type="button"
+              disabled={Boolean(updateStatus?.isChecking)}
               onClick={onOpenUpdateModal}
-              className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
+              {updateStatus?.isChecking ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
               <span>
-                {lang === 'en' ? 'Check for Updates & Open Release Notes' : '업데이트 확인 및 릴리스 노트 열기'}
+                {updateStatus?.isChecking
+                  ? lang === 'en'
+                    ? 'Checking for Updates...'
+                    : '업데이트 확인 중...'
+                  : lang === 'en'
+                  ? 'Check for Updates & Open Release Notes'
+                  : '업데이트 확인 및 릴리스 노트 열기'}
               </span>
             </button>
           )}

@@ -126,9 +126,9 @@ export function postCppHostRpc(method: string, params: Record<string, unknown> =
   try {
     window.chrome!.webview!.postMessage(
       JSON.stringify({
+        ...params,
         id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
         method,
-        ...params,
       })
     );
     return true;
@@ -160,7 +160,7 @@ export function invokeCppHostRpc<T extends CppRpcBaseResponse = CppRpcBaseRespon
     });
 
     try {
-      window.chrome!.webview!.postMessage(JSON.stringify({ id, method, ...params }));
+      window.chrome!.webview!.postMessage(JSON.stringify({ ...params, id, method }));
     } catch {
       clearTimeout(timer);
       pendingRpcRequests.delete(id);

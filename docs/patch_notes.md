@@ -5,6 +5,16 @@
 
 ---
 
+## [v3.3.3] - 2026-12-28 (전수 자아성찰 Deep Audit · 매니페스트 검증·오류 분류·부분 파일 정리·이중 UAC 차단·docs 일원화 & 108/108 테스트)
+
+### 🛡️ 1. 자동 업데이트 매니페스트 검증 · 모달/브리지/C++ 결함 수정 (`TS-43`, `TS-44`)
+- **TS 매니페스트·오류 분류 (`updateHelpers.ts`, `useGitHubReleaseCheck.ts`)**: `validateReleaseManifest`, `PowerNet(work)Scheduler` 이중 별칭 SHA-256 격리, `AbortController`(12초)·`inFlightRef` 가드, `UPDATE_STATUS_SYNC_EVENT`, `classifyUpdateError`.
+- **Web/Desktop UI & 모달 (`WebSettingsModal`, `WebSettingsSystemSections`, `DesktopOverlays`, `UpdateModal`, `UpdateModalSections`, `GitHubUpdateBanner`)**: 실시간 상태/오류/경고 표시, `Escape` 격리, 데스크톱 `checkError` 전달, `assetMissing` 404 URL 합성 차단, 진행률 클램핑, 클립보드 예외/타이머 정리, 메시지 중복 제거, 배너 URL 검증.
+- **브리지 & C++20 코어 (`cppWebViewBridge.ts`, `cpp/src/self_updater.cpp`)**: `{ ...params, id, method }` 키 보호, `failAndCleanup` 부분 다운로드 삭제 & 플러시 검사, 고유 쓰기 프로브 파일명, `ShellExecuteExW` 폴백 이중 UAC 취소 프롬프트 제거.
+- **문서·버전 SSOT**: `docs/` 기술 문서 `v3.2.1` 잔류 표기 `v3.3.3` 일괄 갱신, `package.json` `3.3.3` 전 스택 멱등 동기화 완료 (`npm test` **108/108**, API **5/5**, C++20 **10/10**).
+
+---
+
 ## [v3.3.2] - 2026-12-28 (자동 업데이트 Win10 TLS·프록시 우회·쓰기 프로브·S3 호스트·오류 UI 노출 & 106/106 테스트)
 
 ### 🔧 1. 자동 업데이트(Self-Updater) Windows 환경 추가 결함 수정 (`TS-42-02`)

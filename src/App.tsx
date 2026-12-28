@@ -581,6 +581,7 @@ export default function App() {
             skippedUpdateVersion: prefs.webAutoUpdatePrefs.skippedVersion,
             onClearSkippedUpdate: prefs.handleClearSkippedUpdate,
             onOpenUpdateModal: prefs.handleOpenUpdateModal,
+            updateStatus: prefs.webUpdateStatus,
           }}
           isDesktopLocked={safety.isDesktopLocked}
           currentTimeText={safety.currentTimeText}
@@ -601,11 +602,7 @@ export default function App() {
           onDismissFinalWarning={() => timer.setFinalWarningDismissed(true)}
           alarmClockSettings={prefs.alarmClockSettings}
           onAlarmClockSettingsChange={prefs.handleAlarmClockSettingsChange}
-          busyGuardReason={
-            timer.guardEvaluation.shouldDefer
-              ? (prefs.lang === 'en' ? timer.guardEvaluation.reasonSummaryEn : timer.guardEvaluation.reasonSummaryKo)
-              : null
-          }
+          busyGuardReason={timer.guardEvaluation.shouldDefer ? (prefs.lang === 'en' ? timer.guardEvaluation.reasonSummaryEn : timer.guardEvaluation.reasonSummaryKo) : null}
         />
       }
     />

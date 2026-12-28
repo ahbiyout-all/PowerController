@@ -465,32 +465,35 @@ bool winHttpFetchAttempt(
         on_progress(0, content_length);
     }
 
+    auto failAndCleanup = [&](const std::string& msg) -> bool {
+        if (out_file_path) {
+            if (file_stream.is_open()) file_stream.close();
+            std::error_code rm_ec;
+            std::filesystem::remove(*out_file_path, rm_ec);
+        }
+        closeReqHandles();
+        WinHttpCloseHandle(hSession);
+        out_error = msg;
+        return false;
+    };
+
     for (;;) {
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
-            out_error = formatWinHttpError("WinHttpQueryDataAvailable error", GetLastError());
-            closeReqHandles();
-            WinHttpCloseHandle(hSession);
-            return false;
+            return failAndCleanup(formatWinHttpError("WinHttpQueryDataAvailable error", GetLastError()));
         }
         if (avail == 0) break;
 
         DWORD to_read = std::min<DWORD>(avail, static_cast<DWORD>(chunk.size()));
         DWORD read_bytes = 0;
         if (!WinHttpReadData(hRequest, chunk.data(), to_read, &read_bytes)) {
-            out_error = formatWinHttpError("WinHttpReadData error", GetLastError());
-            closeReqHandles();
-            WinHttpCloseHandle(hSession);
-            return false;
+            return failAndCleanup(formatWinHttpError("WinHttpReadData error", GetLastError()));
         }
         if (read_bytes == 0) break;
 
         total_bytes += read_bytes;
         if (total_bytes > MAX_DOWNLOAD_BYTES) {
-            out_error = "Download exceeded safety cap";
-            closeReqHandles();
-            WinHttpCloseHandle(hSession);
-            return false;
+            return failAndCleanup("Download exceeded safety cap");
         }
 
         if (out_body) {
@@ -499,10 +502,7 @@ bool winHttpFetchAttempt(
         if (out_file_path) {
             file_stream.write(chunk.data(), static_cast<std::streamsize>(read_bytes));
             if (!file_stream) {
-                out_error = "Disk write failed while saving installer";
-                closeReqHandles();
-                WinHttpCloseHandle(hSession);
-                return false;
+                return failAndCleanup("Disk write failed while saving installer");
             }
         }
 
@@ -512,22 +512,27 @@ bool winHttpFetchAttempt(
         }
     }
 
+    if (out_file_path) {
+        file_stream.flush();
+        if (!file_stream) {
+            return failAndCleanup("Disk flush failed while finalizing installer");
+        }
+        file_stream.close();
+        if (file_stream.fail()) {
+            return failAndCleanup("Failed to close downloaded installer file");
+        }
+    }
+
+    if (total_bytes == 0) {
+        return failAndCleanup("GitHub returned an empty response body");
+    }
+
     if (on_progress && total_bytes != last_reported_bytes) {
         on_progress(total_bytes, content_length);
     }
 
-    if (out_file_path) {
-        file_stream.flush();
-        file_stream.close();
-    }
-
     closeReqHandles();
     WinHttpCloseHandle(hSession);
-
-    if (total_bytes == 0) {
-        out_error = "GitHub returned an empty response body";
-        return false;
-    }
     return true;
 }
 
@@ -589,7 +594,14 @@ bool isWritableDirectory(const std::filesystem::path& dir) {
     if (ec || !std::filesystem::is_directory(dir, ec)) {
         return false;
     }
-    const std::filesystem::path probe = dir / ".pc_update_write_probe.tmp";
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+    const unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+    const unsigned long pid = 0;
+#endif
+    const std::filesystem::path probe =
+        dir / (".pc_update_write_probe_" + std::to_string(pid) + "_" + std::to_string(tick) + ".tmp");
     {
         std::ofstream out(probe, std::ios::binary | std::ios::trunc);
         if (!out) return false;
@@ -727,7 +739,7 @@ std::string SelfUpdater::sanitizeInstallerFilename(
             clean_tag.push_back(static_cast<char>(c));
         }
     }
-    if (clean_tag.empty()) clean_tag = "v3.3.2";
+    if (clean_tag.empty()) clean_tag = "v3.3.3";
     if (clean_tag[0] != 'v' && clean_tag[0] != 'V') {
         clean_tag = "v" + clean_tag;
     }
@@ -1243,8 +1255,11 @@ SelfUpdateResult SelfUpdater::performSelfUpdate(
     DWORD fallback_err = 0;
     if (!launched && err != ERROR_CANCELLED) {
         // Fallback to default verb so the installer's embedded requireAdministrator manifest handles elevation
-        if (tryLaunch(safe_hwnd, nullptr, fallback_err) || tryLaunch(nullptr, nullptr, fallback_err)) {
-            launched = true;
+        launched = tryLaunch(safe_hwnd, nullptr, fallback_err);
+        if (!launched && fallback_err == ERROR_INVALID_WINDOW_HANDLE && safe_hwnd != nullptr) {
+            launched = tryLaunch(nullptr, nullptr, fallback_err);
+        }
+        if (launched) {
             err = 0;
         } else if (fallback_err == ERROR_CANCELLED) {
             err = ERROR_CANCELLED;
