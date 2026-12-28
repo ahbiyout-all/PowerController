@@ -72,6 +72,15 @@ test('TS-08: Express REST API integration suite (isolated temp data dir)', async
       const data = (await res.json()) as Record<string, unknown>;
       assert.equal(typeof data.platform, 'string');
       assert.equal(typeof data.uptime, 'number');
+      assert.ok(Array.isArray(data.activeProcesses), 'activeProcesses should be an array');
+      if (data.netIoKBps !== undefined) {
+        assert.equal(typeof data.netIoKBps, 'number');
+        assert.ok(Number.isFinite(data.netIoKBps) && (data.netIoKBps as number) >= 0);
+      }
+      if (data.diskIoKBps !== undefined) {
+        assert.equal(typeof data.diskIoKBps, 'number');
+        assert.ok(Number.isFinite(data.diskIoKBps) && (data.diskIoKBps as number) >= 0);
+      }
     });
 
     await t.test('TS-08-02: GET/POST /api/fleet/security hides plaintext secrets and validates length', async () => {

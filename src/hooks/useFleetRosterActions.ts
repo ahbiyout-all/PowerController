@@ -253,6 +253,7 @@ export function useFleetRosterActions({
           hostname: payload.hostname || '',
           mac: cleanMac,
           group: payload.group || 'LAN',
+          ...(payload.tags !== undefined ? { tags: normalizeHostTags(payload.tags).join(',') } : {}),
           is_self: Boolean(payload.isSelf),
         });
         if (!resp?.ok) {
@@ -301,19 +302,29 @@ export function useFleetRosterActions({
 
   const handleRemoveSelectedHosts = async () => {
     if (selectedIps.length === 0) return;
+    const removedIps = [...selectedIps];
     try {
       if (isCppWebView2Runtime()) {
-        await invokeCppHostRpc('remove_fleet_host', { ips_csv: selectedIps.join(',') });
+        const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('remove_fleet_host', {
+          ips_csv: removedIps.join(','),
+        });
+        if (!resp?.ok) {
+          throw new Error(resp?.message || L('호스트 제거에 실패했습니다.', 'Failed to remove selected host(s).'));
+        }
       } else {
-        await fetch('/api/fleet/host', {
+        const res = await fetch('/api/fleet/host', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ips: selectedIps }),
+          body: JSON.stringify({ ips: removedIps }),
         });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+        if (!res.ok || data?.ok === false) {
+          throw new Error(data?.message || L('호스트 제거에 실패했습니다.', 'Failed to remove selected host(s).'));
+        }
       }
-      const removedCount = selectedIps.length;
+      const removedCount = removedIps.length;
       setSelectedIps([]);
-      setFailedIps(prev => prev.filter(ip => !selectedIps.includes(ip)));
+      setFailedIps(prev => prev.filter(ip => !removedIps.includes(ip)));
       await hydrateRosterRef.current(false);
       appendLog(L(`선택된 PC ${removedCount}대 목록에서 제거`, `Removed ${removedCount} selected host(s)`));
     } catch (err) {
@@ -325,13 +336,20 @@ export function useFleetRosterActions({
     if (devices.length === 0) return;
     try {
       if (isCppWebView2Runtime()) {
-        await invokeCppHostRpc('clear_fleet_roster', {});
+        const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('clear_fleet_roster', {});
+        if (!resp?.ok) {
+          throw new Error(resp?.message || L('관제 목록 초기화에 실패했습니다.', 'Failed to clear fleet roster.'));
+        }
       } else {
-        await fetch('/api/fleet/host', {
+        const res = await fetch('/api/fleet/host', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clearAll: true }),
         });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+        if (!res.ok || data?.ok === false) {
+          throw new Error(data?.message || L('관제 목록 초기화에 실패했습니다.', 'Failed to clear fleet roster.'));
+        }
       }
       setDevices([]);
       setSelectedIps([]);
@@ -376,19 +394,51 @@ export function useFleetRosterActions({
 
       try {
         if (isCppWebView2Runtime()) {
-          await invokeCppHostRpc('clear_fleet_roster', {});
-          for (const d of parsed) {
-            await invokeCppHostRpc('upsert_fleet_host', {
-              ip: d.ip,
-              port: 9988,
-              seat_no: d.seatNo,
-              hostname: d.hostname,
-              mac: d.mac,
-              group: d.group,
-              row: d.row,
-              col: d.col,
-              memo: d.memo || '',
-            });
+          const previousDevices = devices.slice();
+          const prevSelfByIp = new Map(previousDevices.map(d => [d.ip, Boolean(d.isSelf)]));
+          const clr = await invokeCppHostRpc<{ ok: boolean; message?: string }>('clear_fleet_roster', {});
+          if (!clr?.ok) {
+            throw new Error(clr?.message || L('기존 관제 목록 초기화 실패', 'Failed to clear roster before import'));
+          }
+          try {
+            for (const d of parsed) {
+              const up = await invokeCppHostRpc<{ ok: boolean; message?: string }>('upsert_fleet_host', {
+                ip: d.ip,
+                port: d.port && d.port > 0 ? d.port : 9988,
+                seat_no: d.seatNo,
+                hostname: d.hostname,
+                mac: d.mac,
+                group: d.group,
+                tags: normalizeHostTags(d.tags || []).join(','),
+                row: d.row,
+                col: d.col,
+                memo: d.memo || '',
+                is_self: Boolean(d.isSelf ?? prevSelfByIp.get(d.ip)),
+              });
+              if (!up?.ok) {
+                throw new Error(up?.message || L(`${d.ip} 등록 실패`, `Failed to import ${d.ip}`));
+              }
+            }
+          } catch (importErr) {
+            // Roll back to previous roster so partial CSV import never wipes existing hosts
+            await invokeCppHostRpc('clear_fleet_roster', {}).catch(() => {});
+            for (const prev of previousDevices) {
+              await invokeCppHostRpc('upsert_fleet_host', {
+                ip: prev.ip,
+                port: prev.port && prev.port > 0 ? prev.port : 9988,
+                seat_no: prev.seatNo,
+                hostname: prev.hostname,
+                mac: prev.mac,
+                group: prev.group,
+                tags: normalizeHostTags(prev.tags || []).join(','),
+                row: prev.row,
+                col: prev.col,
+                memo: prev.memo || '',
+                is_self: Boolean(prev.isSelf),
+              }).catch(() => {});
+            }
+            await hydrateRosterRef.current(false).catch(() => {});
+            throw importErr;
           }
           await hydrateRosterRef.current(true);
         } else {
@@ -397,9 +447,11 @@ export function useFleetRosterActions({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ hosts: parsed, replace: true }),
           });
-          if (res.ok) {
-            await hydrateRosterRef.current(true);
+          const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+          if (!res.ok || data?.ok === false) {
+            throw new Error(data?.message || L('CSV 가져오기 요청 실패', 'Failed to import CSV roster'));
           }
+          await hydrateRosterRef.current(true);
         }
         const importedIps = parsed.map(p => p.ip);
         setSelectedIps(importedIps);
@@ -464,17 +516,23 @@ export function useFleetRosterActions({
           for (const ip of ips) {
             const dev = devices.find(d => d.ip === ip);
             if (!dev) continue;
-            await invokeCppHostRpc('upsert_fleet_host', {
+            let nextTags = (dev.tags || []).filter(t => !removeSet.has(t));
+            if (addList.length > 0) nextTags = normalizeHostTags([...nextTags, ...addList]);
+            const resp = await invokeCppHostRpc<{ ok: boolean; message?: string }>('upsert_fleet_host', {
               ip: dev.ip,
               port: dev.port || 9988,
               seat_no: dev.seatNo,
               hostname: dev.hostname,
               mac: dev.mac,
               group: nextGroup || dev.group,
+              tags: nextTags.join(','),
               row: dev.row,
               col: dev.col,
               memo: dev.memo || '',
             });
+            if (!resp?.ok) {
+              throw new Error(resp?.message || L('호스트 분류 업데이트 실패', 'Failed to update host classification'));
+            }
           }
         }
         onPlaySound?.('actionSuccess');
@@ -486,9 +544,7 @@ export function useFleetRosterActions({
         appendLog(L(`일괄 분류 적용 (${ips.length}대): ${summary}`, `Bulk classified ${ips.length} host(s): ${summary}`));
         onToast?.(L(`${ips.length}대 분류 적용: ${summary}`, `Updated ${ips.length} host(s): ${summary}`), 'success');
       } catch (err) {
-        if (!isCppWebView2Runtime()) {
-          await hydrateRosterRef.current(false);
-        }
+        await hydrateRosterRef.current(false);
         onToast?.(String(err instanceof Error ? err.message : err), 'error');
       }
     },

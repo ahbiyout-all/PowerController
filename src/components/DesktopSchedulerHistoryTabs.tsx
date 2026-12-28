@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Copy, LayoutList, Plus, Search, Trash2 } from 'lucide-react';
 import type { DesktopSharedScheduleRuleItem } from './DesktopSharedScheduleWindow';
 import { WeeklyScheduleTimeline } from './scheduler/WeeklyScheduleTimeline';
+import type { ThemeType } from '../types';
 import {
   countOverlappingRuleTimes,
   filterActivityLogs,
@@ -11,6 +12,7 @@ import {
 } from '../utils/uxHelpers';
 
 export interface DesktopSchedulerTabProps {
+  theme?: ThemeType;
   isLight: boolean;
   isEn: boolean;
   L: (ko: string, en: string) => string;
@@ -32,6 +34,7 @@ export interface DesktopSchedulerTabProps {
  * TAB 2: PowerController Scheduler Tab — Recurring power rule management & quick rule creator.
  */
 export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
+  theme,
   isLight,
   isEn,
   L,
@@ -221,13 +224,21 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
         <WeeklyScheduleTimeline
           rules={rules}
           lang={isEn ? 'en' : 'ko'}
-          theme={isLight ? 'beige' : 'dark'}
+          theme={theme ?? (isLight ? 'beige' : 'dark')}
           onSelectRule={(ruleId) => {
             const target = rules.find((r) => r.id === ruleId);
             if (target) {
               setRuleQuery(target.name);
               setRuleFilter('all');
             }
+          }}
+          onOpenRuleInList={(ruleId) => {
+            const target = rules.find((r) => r.id === ruleId);
+            if (target) {
+              setRuleQuery(target.name);
+              setRuleFilter('all');
+            }
+            setViewMode('list');
           }}
         />
       ) : (

@@ -1,11 +1,37 @@
 /**
- * Pure countdown timer & final-10-second urgency state helpers.
+ * Pure countdown timer, final-60-second & final-10-second pulse state helpers.
  * Shared across DesktopAppView, App, CompactWidget, and automated unit tests.
  */
 
 export type CountdownLifecycleState = 'idle' | 'running' | 'paused' | 'complete';
 
+export const FINAL_MINUTE_PULSE_WINDOW_SECONDS = 60;
 export const FINAL_COUNTDOWN_PULSE_WINDOW_SECONDS = 10;
+
+/**
+ * Returns true only when the countdown is actively running (not idle/paused/complete)
+ * and remaining seconds are strictly within 1..60 seconds.
+ */
+export function isFinalMinutePulseActive(
+  stateOrRunning: CountdownLifecycleState | boolean,
+  remainingSeconds: number,
+  isPaused = false
+): boolean {
+  if (!Number.isFinite(remainingSeconds)) return false;
+  if (typeof stateOrRunning === 'boolean') {
+    return (
+      stateOrRunning &&
+      !isPaused &&
+      remainingSeconds > 0 &&
+      remainingSeconds <= FINAL_MINUTE_PULSE_WINDOW_SECONDS
+    );
+  }
+  return (
+    stateOrRunning === 'running' &&
+    remainingSeconds > 0 &&
+    remainingSeconds <= FINAL_MINUTE_PULSE_WINDOW_SECONDS
+  );
+}
 
 /**
  * Returns true only when the countdown is actively running (not idle/paused/complete)

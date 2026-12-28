@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version tag (e.g. v3.1.0)'
+        description: 'Release version tag (e.g. v3.3.2)'
         required: false
-        default: 'v3.1.0'
+        default: 'v3.3.2'
 
 permissions:
   contents: write
@@ -102,7 +102,7 @@ jobs:
           elif [[ -n "${{ github.event.inputs.release_version }}" ]]; then
             TAG="${{ github.event.inputs.release_version }}"
           else
-            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v3.1.0' }")
+            TAG=$(node -p "try { 'v' + require('./package.json').version } catch(e) { 'v3.3.2' }")
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Target Version Tag: $TAG"
@@ -124,31 +124,42 @@ jobs:
           echo "Deploying Dual Official Windows Installers for: $TAG_NAME"
           echo "================================================================"
 
-          cat << 'EOF' > release_notes.md
-          ## 🚀 PowerController & PowerNetworkScheduler ${{ steps.vars.outputs.tag }} 분리 배포 릴리스
+          PC_FILE=$(ls release_assets/PowerController_Setup_*.exe | head -n 1)
+          PNS_FILE=$(ls release_assets/PowerNetworkScheduler_Setup_*.exe | head -n 1)
+          PC_NAME=$(basename "$PC_FILE")
+          PNS_NAME=$(basename "$PNS_FILE")
+          PC_SHA=$(sha256sum "$PC_FILE" | awk '{print $1}')
+          PNS_SHA=$(sha256sum "$PNS_FILE" | awk '{print $1}')
 
-          ### 📦 독립 설치 패키지 2종 (완전 분리 아키텍처)
-          1. **`PowerController_Setup_${{ steps.vars.outputs.tag }}.exe`** — 메인 PC 전원 제어 에이전트
-             * 설치 경로: `%ProgramFiles%\PowerController\` · 데이터/캐시: `%LOCALAPPDATA%\PowerController\`
-             * 전용 자동 업데이트(`PowerController_Setup_*.exe`만 추적/검증/재시작)
-          2. **`PowerNetworkScheduler_Setup_${{ steps.vars.outputs.tag }}.exe`** — 50대 네트워크 통합 관제 타워 전용 앱
-             * 설치 경로: `%ProgramFiles%\PowerNetworkScheduler\` · 데이터/캐시: `%LOCALAPPDATA%\PowerNetworkScheduler\`
-             * 실행 시 관제 전용 UI 직결 진입 & 독립 자동 업데이트(`PowerNetworkScheduler_Setup_*.exe`만 추적/검증/재시작)
+          sed 's/^  //' << EOF > release_notes.md
+            ## 🚀 PowerController & PowerNetworkScheduler $TAG_NAME 분리 배포 릴리스
 
-          ### ⚡ C++20 Win32 + Microsoft Edge WebView2 상용 보안 엔진
-          - **상용 전용 v3.0 암호화 프로토콜**: HMAC-SHA256 필수 서명, `[16B Salt][32B HMAC][Ciphertext]` 무결성 봉인, UTC `±60s` 및 `8,192`-슬롯 Nonce `ReplayGuard`
-          - **이원화 스마트 연동 (Same-PC 자동 연동 & LAN ECDH P-256 + SAS 페어링)**: 동일 PC 무설정 자동 연동 및 LAN 4자리 확인 코드(SAS) 사용자 승인
-          - **TCP 9989 상시 양방향 세션 허브 & 오프라인 대기열**: 오프라인 PC 부팅 시 대기 명령 자동 전달, 클라이언트 스케줄 원격 조회/동기화, 타이머 원격 일시정지/재개/취소 동기화
-          - **HWID 바인딩 상용 라이선스 엔진 (`PCR3`)**: Trial(5대) / Pro(50대) / Enterprise(무제한)
-          - **Windows Defender 방화벽 규칙 개별 자동 등록** (TCP 9988/9989/9990, UDP 9985/9986)
+            ### 📦 독립 설치 패키지 2종 (완전 분리 아키텍처)
+            1. **\`$PC_NAME\`** — 메인 PC 전원 제어 에이전트
+               * 설치 경로: \`%ProgramFiles%\\PowerController\\\` · 데이터/캐시: \`%LOCALAPPDATA%\\PowerController\\\`
+               * 전용 자동 업데이트(\`PowerController_Setup_*.exe\`만 추적/검증/재시작)
+            2. **\`$PNS_NAME\`** — 50대 네트워크 통합 관제 타워 전용 앱
+               * 설치 경로: \`%ProgramFiles%\\PowerNetworkScheduler\\\` · 데이터/캐시: \`%LOCALAPPDATA%\\PowerNetworkScheduler\\\`
+               * 실행 시 관제 전용 UI 직결 진입 & 독립 자동 업데이트(\`PowerNetworkScheduler_Setup_*.exe\`만 추적/검증/재시작)
 
-          ---
-          ### 📌 제작자 및 공식 채널 안내
-          - **개발자**: `AhBiYout`
-          - **GitHub 계정**: `AhBiYout-all` (https://github.com/AhBiYout-all)
-          - **저장소**: `PowerController` (https://github.com/AhBiYout-all/PowerController)
-          - **공식 구글 블로그**: https://ahbiyoutvibe.blogspot.com/
-          - **소속회사**: (주)청운정보시스템 (https://www.cisnet.co.kr)
+            ### 🔐 설치 파일 SHA-256 무결성 검증 해시
+            - \`$PC_NAME\` SHA256: $PC_SHA
+            - \`$PNS_NAME\` SHA256: $PNS_SHA
+
+            ### ⚡ C++20 Win32 + Microsoft Edge WebView2 상용 보안 엔진
+            - **상용 전용 v3.0 암호화 프로토콜**: HMAC-SHA256 필수 서명, \`[16B Salt][32B HMAC][Ciphertext]\` 무결성 봉인, UTC \`±60s\` 및 \`8,192\`-슬롯 Nonce \`ReplayGuard\`
+            - **이원화 스마트 연동 (Same-PC 자동 연동 & LAN ECDH P-256 + SAS 페어링)**: 동일 PC 무설정 자동 연동 및 LAN 4자리 확인 코드(SAS) 사용자 승인
+            - **TCP 9989 상시 양방향 세션 허브 & 오프라인 대기열**: 오프라인 PC 부팅 시 대기 명령 자동 전달, 클라이언트 스케줄 원격 조회/동기화, 타이머 원격 일시정지/재개/취소 동기화
+            - **HWID 바인딩 상용 라이선스 엔진 (\`PCR3\`)**: Trial(5대) / Pro(50대) / Enterprise(무제한)
+            - **Windows Defender 방화벽 규칙 개별 자동 등록** (TCP 9988/9989/9990, UDP 9985/9986)
+
+            ---
+            ### 📌 제작자 및 공식 채널 안내
+            - **개발자**: \`AhBiYout\`
+            - **GitHub 계정**: \`AhBiYout-all\` (https://github.com/AhBiYout-all)
+            - **저장소**: \`PowerController\` (https://github.com/AhBiYout-all/PowerController)
+            - **공식 구글 블로그**: https://ahbiyoutvibe.blogspot.com/
+            - **소속회사**: (주)청운정보시스템 (https://www.cisnet.co.kr)
           EOF
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then

@@ -22,6 +22,7 @@ import { useDesktopHostSync } from './useDesktopHostSync';
 import { useDesktopTimerState } from './useDesktopTimerState';
 import { useDesktopRulesAndEco } from './useDesktopRulesAndEco';
 import { loadAutoUpdatePrefs } from '../utils/updateHelpers';
+import type { SystemTelemetrySnapshot } from './useSystemTelemetry';
 import {
   ScheduleRuleItem,
   serializeRulesForCpp,
@@ -43,6 +44,7 @@ export interface UseDesktopControllerParams {
     charging: boolean;
     statusText?: string;
   };
+  systemStatus?: SystemTelemetrySnapshot | null;
   isPowerSavingActive?: boolean;
   propSoundTheme?: SoundTheme;
   onSoundThemeChange?: (theme: SoundTheme) => void;
@@ -73,6 +75,11 @@ export interface UseDesktopControllerParams {
   hostControl?: HostControlBridge;
   requestedTab?: { tab: 'control' | 'scheduler' | 'history' | 'settings'; nonce: number } | null;
   onTimerActiveChange?: (active: boolean) => void;
+  remoteHandlersRef?: React.MutableRefObject<{
+    lockDesktop: () => void;
+    setPowerMode: (mode: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm') => void;
+    setTimerIdle: () => void;
+  } | null>;
 }
 
 export function useDesktopController({
@@ -82,6 +89,7 @@ export function useDesktopController({
   propLangSource,
   onResetLangAuto,
   battery,
+  systemStatus = null,
   isPowerSavingActive = false,
   propSoundTheme,
   onSoundThemeChange,
@@ -110,6 +118,7 @@ export function useDesktopController({
   onMasterRecoveryKeyChange,
   requestedTab = null,
   onTimerActiveChange,
+  remoteHandlersRef,
 }: UseDesktopControllerParams) {
   const [currentLang, setCurrentLang] = useState<AppLang>(() => propLang || getInitialLanguage().lang);
   const [internalLangSource, setInternalLangSource] = useState<'auto' | 'manual'>(
@@ -289,6 +298,7 @@ export function useDesktopController({
     L,
     currentSoundTheme: sound.currentSoundTheme,
     soundFeedbackEnabled: sound.soundFeedbackEnabled,
+    systemStatus,
     playSoundEffect: sound.playSoundEffect,
     setLogs: (action) => rulesAndEcoRef.current?.(action),
     showInAppToast,
@@ -303,6 +313,22 @@ export function useDesktopController({
     showInAppToast,
   });
 
+  useEffect(() => {
+    if (!remoteHandlersRef) return;
+    remoteHandlersRef.current = {
+      lockDesktop: () => idleLock.setIsDesktopLocked(true),
+      setPowerMode: (mode) => timerState.setPowerMode(mode),
+      setTimerIdle: () => {
+        timerState.targetEndMsRef.current = 0;
+        timerState.setIsTimerRunning(false);
+        timerState.setIsTimerPaused(false);
+      },
+    };
+    return () => {
+      remoteHandlersRef.current = null;
+    };
+  });
+
   const rulesAndEco = useDesktopRulesAndEco({
     lockedRole,
     currentLang,
@@ -314,6 +340,7 @@ export function useDesktopController({
     isPowerSavingActive,
     battery,
     showInAppToast,
+    onRuleBeforeTrigger: (rule) => timerState.checkAndDeferRule(rule.mode, rule.name),
   });
   rulesAndEcoRef.current = rulesAndEco.setLogs;
 
@@ -428,6 +455,7 @@ export function useDesktopController({
     setIsTimerRunning: timerState.setIsTimerRunning,
     setIsTimerPaused: timerState.setIsTimerPaused,
     setRemainingSeconds: timerState.setRemainingSeconds,
+    setTotalSeconds: timerState.setTotalSeconds,
     setPowerMode: timerState.setPowerMode,
     playSoundEffect: sound.playSoundEffect,
     L,
@@ -583,5 +611,11 @@ export function useDesktopController({
     handleDisconnectPairing: hostSync.handleDisconnectPairing,
     addPresetTime: timerState.addPresetTime,
     applyPresetSeconds: timerState.applyPresetSeconds,
+    guardConfig: timerState.guardConfig,
+    updateGuardConfig: timerState.updateGuardConfig,
+    guardEvaluation: timerState.guardEvaluation,
+    deferNotice: timerState.deferNotice,
+    dismissDeferralBanner: timerState.dismissDeferralBanner,
+    overrideExecuteNow: timerState.overrideExecuteNow,
   };
 }

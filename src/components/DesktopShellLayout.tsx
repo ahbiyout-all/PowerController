@@ -22,6 +22,7 @@ interface DesktopShellLayoutProps {
   onSwitchToWeb: () => void;
   onOpenLicense: () => void;
   battery: DesktopViewProps['battery'];
+  systemStatus?: DesktopViewProps['systemStatus'];
   isPowerSavingActive: boolean;
   soundTheme: SoundTheme;
   onSoundThemeChange: (v: SoundTheme) => void;
@@ -59,6 +60,7 @@ interface DesktopShellLayoutProps {
   onOpenCommercialLicense: () => void;
   requestedTab: DesktopViewProps['requestedTab'];
   onTimerActiveChange: (active: boolean) => void;
+  remoteHandlersRef?: DesktopViewProps['remoteHandlersRef'];
   CommercialLicenseModalComponent: React.LazyExoticComponent<typeof CommercialLicenseModalType>;
   commercialModalProps: CommercialProps;
   LicenseTermsModalComponent: React.LazyExoticComponent<typeof LicenseTermsModalType>;
@@ -79,6 +81,7 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
   onSwitchToWeb,
   onOpenLicense,
   battery,
+  systemStatus = null,
   isPowerSavingActive,
   soundTheme,
   onSoundThemeChange,
@@ -116,6 +119,7 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
   onOpenCommercialLicense,
   requestedTab,
   onTimerActiveChange,
+  remoteHandlersRef,
   CommercialLicenseModalComponent,
   commercialModalProps,
   LicenseTermsModalComponent,
@@ -136,6 +140,7 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
         lockedRole={lockedNativeRole}
         isNativeRuntime={nativeRuntime}
         battery={battery}
+        systemStatus={systemStatus}
         isPowerSavingActive={isPowerSavingActive}
         soundTheme={soundTheme}
         onSoundThemeChange={onSoundThemeChange}
@@ -174,6 +179,7 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
         onOpenCommercialLicense={onOpenCommercialLicense}
         requestedTab={requestedTab}
         onTimerActiveChange={onTimerActiveChange}
+        remoteHandlersRef={remoteHandlersRef}
       />
 
       <Suspense fallback={null}>

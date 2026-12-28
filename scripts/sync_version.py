@@ -42,7 +42,7 @@ def sync_versions():
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
-    version = pkg_data.get("version", "3.1.0").strip()
+    version = pkg_data.get("version", "3.3.2").strip()
     major_minor = ".".join(version.split(".")[:2])
     print(f"[*] Base Version (package.json SSOT): v{version}")
 

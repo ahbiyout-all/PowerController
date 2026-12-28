@@ -20,6 +20,7 @@ export interface CompactDesignSharedProps {
   secondsRemaining: number;
   totalSeconds: number;
   isWarningActive: boolean;
+  isFinalMinute?: boolean;
   isFinalTenSeconds: boolean;
   isPaused?: boolean;
   isLightTheme: boolean;
@@ -55,6 +56,7 @@ export const CompactStandardView: React.FC<CompactDesignSharedProps> = ({
   secondsRemaining,
   totalSeconds,
   isWarningActive,
+  isFinalMinute = false,
   isFinalTenSeconds,
   isPaused = false,
   isLightTheme,
@@ -195,6 +197,7 @@ export const CompactStandardView: React.FC<CompactDesignSharedProps> = ({
               : 'stroke-blue-400'
           }
           isPaused={isPaused}
+          isFinalMinute={isFinalMinute}
           isFinalTenSeconds={isFinalTenSeconds}
           ariaLabel={lang === 'en' ? 'Timer progress' : '타이머 진행률'}
         >
@@ -254,6 +257,7 @@ export const CompactCyberHudView: React.FC<CompactDesignSharedProps> = ({
   handleModeChange,
   secondsRemaining,
   totalSeconds,
+  isFinalMinute = false,
   isFinalTenSeconds,
   isPaused = false,
   isPowerSavingActive,
@@ -329,6 +333,7 @@ export const CompactCyberHudView: React.FC<CompactDesignSharedProps> = ({
           progressClassName={isFinalTenSeconds ? 'stroke-rose-500' : 'stroke-cyan-400'}
           glowClassName={isFinalTenSeconds ? 'stroke-rose-500' : 'stroke-cyan-400'}
           isPaused={isPaused}
+          isFinalMinute={isFinalMinute}
           isFinalTenSeconds={isFinalTenSeconds}
           ariaLabel={lang === 'en' ? 'HUD timer progress' : 'HUD 타이머 진행률'}
           className="my-1"
@@ -406,6 +411,7 @@ export const CompactRetroLedView: React.FC<CompactDesignSharedProps> = ({
   handleModeChange,
   secondsRemaining,
   totalSeconds,
+  isFinalMinute = false,
   isFinalTenSeconds,
   isPaused = false,
   isPowerSavingActive,
@@ -474,6 +480,7 @@ export const CompactRetroLedView: React.FC<CompactDesignSharedProps> = ({
           progressClassName={isFinalTenSeconds ? 'stroke-rose-500' : 'stroke-[#f59e0b]'}
           glowClassName={isFinalTenSeconds ? 'stroke-rose-500' : 'stroke-[#f59e0b]'}
           isPaused={isPaused}
+          isFinalMinute={isFinalMinute}
           isFinalTenSeconds={isFinalTenSeconds}
           ariaLabel={lang === 'en' ? 'LED timer progress' : 'LED 타이머 진행률'}
           className="my-1"
@@ -547,8 +554,10 @@ export const CompactCleanCardView: React.FC<CompactDesignSharedProps> = ({
   currentTimeFormatted,
   selectedFont,
   powerMode,
+  handleModeChange,
   secondsRemaining,
   totalSeconds,
+  isFinalMinute = false,
   isFinalTenSeconds,
   isPaused = false,
   isLightTheme,
@@ -635,6 +644,38 @@ export const CompactCleanCardView: React.FC<CompactDesignSharedProps> = ({
         )}
       </div>
 
+      <div
+        className={`shrink-0 grid grid-cols-6 gap-1 p-1 rounded-xl border transition-all duration-300 ease-in-out ${
+          isLightTheme ? 'bg-black/5 border-black/10' : 'bg-black/25 border-white/10'
+        }`}
+      >
+        {COMPACT_ACTION_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = powerMode === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => handleModeChange(item.id)}
+              className={`py-1.5 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer ${
+                active
+                  ? powerMode === 'shutdown'
+                    ? 'bg-rose-500 text-white shadow-sm'
+                    : 'bg-blue-600 text-white shadow-sm'
+                  : isLightTheme
+                  ? 'text-slate-600 hover:text-slate-900 hover:bg-black/5'
+                  : 'text-gray-400 hover:text-white hover:bg-white/10'
+              }`}
+              aria-label={lang === 'en' ? item.labelEn : item.labelKo}
+              title={lang === 'en' ? item.labelEn : item.labelKo}
+            >
+              <Icon className="w-3.5 h-3.5 stroke-[2.2]" />
+            </button>
+          );
+        })}
+      </div>
+
       <div className="flex-1 min-h-0 text-center py-2 flex flex-col items-center justify-center transition-all duration-300 ease-in-out">
         <CountdownProgressRing
           remainingSeconds={secondsRemaining}
@@ -657,6 +698,7 @@ export const CompactCleanCardView: React.FC<CompactDesignSharedProps> = ({
               : 'stroke-blue-400'
           }
           isPaused={isPaused}
+          isFinalMinute={isFinalMinute}
           isFinalTenSeconds={isFinalTenSeconds}
           ariaLabel={lang === 'en' ? 'Timer progress' : '타이머 진행률'}
           className="my-1"

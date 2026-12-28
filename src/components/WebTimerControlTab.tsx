@@ -14,7 +14,7 @@ import {
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { soundEngine } from '../utils/soundEngine';
-import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { isFinalMinutePulseActive, isFinalTenSecondsActive } from '../utils/timerHelpers';
 import {
   formatEstimatedCompletionTime,
   getScheduleTargetHint,
@@ -27,6 +27,14 @@ import { WebTimerTelemetryPanel } from './timer/WebTimerTelemetryPanel';
 import { WebTimerSubToolsPanel } from './timer/WebTimerSubToolsPanel';
 import { WebTimerAuthorFooter } from './timer/WebTimerAuthorFooter';
 import { CountdownProgressRing } from './timer/CountdownProgressRing';
+import { PreShutdownGuardCard } from './timer/PreShutdownGuardCard';
+import { AutoDeferAlertBanner } from './timer/AutoDeferAlertBanner';
+import type {
+  AutoDeferNoticeState,
+  PreShutdownGuardConfig,
+  PreShutdownGuardEvaluation,
+} from '../utils/preShutdownGuards';
+import type { SystemTelemetrySnapshot } from '../hooks/useSystemTelemetry';
 
 export interface WebTimerControlThemeConfig {
   text: string;
@@ -78,7 +86,7 @@ export interface WebTimerControlTabProps {
   inputS: number;
   setInputS: React.Dispatch<React.SetStateAction<number>>;
   formatTimeStr: (secs: number) => string;
-  systemStatus: WebTimerSystemStatus | null;
+  systemStatus: SystemTelemetrySnapshot | WebTimerSystemStatus | null;
   forceCloseEnabled: boolean;
   onToggleForceClose: () => void;
   onStartTimer: () => void;
@@ -92,6 +100,12 @@ export interface WebTimerControlTabProps {
   onFavoriteSelect: (selectedMode: PowerMode, durationSec: number) => void;
   onNotify: (message: string, type?: 'info' | 'error' | 'success') => void;
   onOpenLicense: () => void;
+  guardConfig?: PreShutdownGuardConfig;
+  onGuardConfigChange?: (next: PreShutdownGuardConfig) => void;
+  guardEvaluation?: PreShutdownGuardEvaluation | null;
+  deferNotice?: AutoDeferNoticeState | null;
+  onExtendMinutes?: (minutes: number) => void;
+  onDismissDeferNotice?: () => void;
 }
 
 export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
@@ -133,6 +147,12 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
   onFavoriteSelect,
   onNotify,
   onOpenLicense,
+  guardConfig,
+  onGuardConfigChange,
+  guardEvaluation,
+  deferNotice,
+  onExtendMinutes,
+  onDismissDeferNotice,
 }) => {
   const [powerModeDisplayMode, setPowerModeDisplayMode] = useState<'dropdown' | 'grid'>(() => {
     try {
@@ -144,8 +164,21 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
   });
 
   const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
+  const isFinalMinute = isFinalMinutePulseActive(timerState, secondsRemaining);
   const idleConfiguredSeconds =
-    runType === 'timer' ? Math.max(0, inputH * 3600 + inputM * 60 + inputS) : Math.max(0, secondsRemaining);
+    runType === 'timer'
+      ? Math.max(0, inputH * 3600 + inputM * 60 + inputS)
+      : (() => {
+          const now = new Date();
+          const target = new Date(now);
+          const h = Math.max(0, Math.min(23, inputH));
+          const m = Math.max(0, Math.min(59, inputM));
+          target.setHours(h, m, 0, 0);
+          if (target.getTime() <= now.getTime()) {
+            target.setDate(target.getDate() + 1);
+          }
+          return Math.max(1, Math.ceil((target.getTime() - now.getTime()) / 1000));
+        })();
   const ringRemainingSeconds = timerState === 'idle' ? idleConfiguredSeconds : secondsRemaining;
   const ringTotalSeconds =
     timerState === 'idle'
@@ -232,6 +265,7 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
           progressClassName={ringProgressClassName}
           glowClassName={ringGlowClassName}
           isPaused={timerState === 'paused'}
+          isFinalMinute={isFinalMinute}
           isFinalTenSeconds={isFinalTenSeconds}
           ariaLabel={lang === 'en' ? 'Timer progress' : '타이머 진행률'}
         >
@@ -297,6 +331,30 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
         lang={lang}
         theme={theme}
       />
+
+      {deferNotice && onDismissDeferNotice && (
+        <AutoDeferAlertBanner
+          theme={theme}
+          lang={lang}
+          notice={deferNotice}
+          onExtendMinutes={(mins) => onExtendMinutes?.(mins)}
+          onRunNow={onTimerComplete}
+          onCancelTimer={onResetTimer}
+          onDismiss={onDismissDeferNotice}
+        />
+      )}
+
+      {guardConfig && onGuardConfigChange && (
+        <PreShutdownGuardCard
+          theme={theme}
+          lang={lang}
+          config={guardConfig}
+          onChange={onGuardConfigChange}
+          systemStatus={systemStatus as SystemTelemetrySnapshot | null}
+          evaluation={guardEvaluation}
+          compact
+        />
+      )}
 
       {/* Input Fields */}
       <div className={`p-2.5 rounded border transition-colors duration-300 ${themeConfig.inputContainerBg}`}>

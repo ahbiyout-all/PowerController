@@ -12,7 +12,7 @@ import {
 import { createRuntimeSecurityManager } from './server/systemSecurity';
 import {
   DEFAULT_NETWORK_TCP_PORT,
-  isValidIpv4,
+  isAllowedLanIpv4,
   normalizeMac,
   parsePort,
   sanitizeText,
@@ -303,14 +303,31 @@ function loadRosterFromDisk() {
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return;
     for (const item of arr) {
-      if (item && isValidIpv4(item.ip)) {
-        fleetRoster.set(item.ip, {
-          ip: item.ip,
+      if (item && isAllowedLanIpv4(item.ip)) {
+        const cleanIp = item.ip.trim();
+        const rawTags = Array.isArray(item.tags)
+          ? item.tags
+          : typeof item.tags === 'string'
+          ? item.tags.split(/[;,|]+/)
+          : [];
+        const tagSeen = new Set<string>();
+        const tags: string[] = [];
+        for (const t of rawTags) {
+          if (typeof t !== 'string') continue;
+          const cleanTag = sanitizeText(t, 20, '').toLowerCase();
+          if (!cleanTag || tagSeen.has(cleanTag)) continue;
+          tagSeen.add(cleanTag);
+          tags.push(cleanTag);
+          if (tags.length >= 8) break;
+        }
+        fleetRoster.set(cleanIp, {
+          ip: cleanIp,
           port: parsePort(item.port, DEFAULT_TCP_PORT),
           seatNo: sanitizeText(item.seatNo, 24, String(fleetRoster.size + 1).padStart(2, '0')),
-          hostname: sanitizeText(item.hostname, 64, item.ip),
+          hostname: sanitizeText(item.hostname, 64, cleanIp),
           mac: normalizeMac(item.mac),
           group: sanitizeText(item.group, 48, 'Default'),
+          tags,
           row: Number.isInteger(item.row) && item.row > 0 ? item.row : 1,
           col: Number.isInteger(item.col) && item.col > 0 ? item.col : 1,
           memo: sanitizeText(item.memo, 120, ''),

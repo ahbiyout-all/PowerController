@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.1.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX 개선 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.3.2 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,74 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-28] - v3.3.2 패치 릴리즈: 자동 업데이트 Win10 TLS·프록시 우회·쓰기 프로브·S3 폴백·오류 노출 (`TS-42-02`, `106/106`)
+
+1. **Windows 10/프록시/권한 환경 추가 결함 수정 (`cpp/src/self_updater.cpp`)**:
+   - `WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | 0x00002000` 강제 설정을 제거해 OS 기본 Schannel 협상 우선 + `ERROR_WINHTTP_SECURE_FAILURE` 시 TLS 1.2 재시도 적용.
+   - `isProxyOrConnectError` 발생 시 `WINHTTP_ACCESS_TYPE_NO_PROXY` 우회 재시도 및 `AUTO_PROXY_SERVICE_ERROR`/`AUTODETECTION_FAILED` 라벨 추가.
+   - `isTrustedReleaseUrl`에서 `github-production-release-asset-<hex>.s3.amazonaws.com` 정밀 허용(임의 S3 버킷 차단 유지), `isWritableDirectory` 실제 쓰기 프로브로 읽기 전용 `updates_dir` `%TEMP%` 폴백 보장, `ShellExecuteExW` 오류 원인 라벨 추가.
+2. **업데이트 확인 오류 UI 노출 (`useGitHubReleaseCheck.ts`, `UpdateModal.tsx`, `GitHubUpdateBanner.tsx`)**:
+   - RPC/브라우저 `fetch()` 실패 시 `"최신 상태"`로 오표시되던 결함을 수정해 `checkError` 상태와 상세 배너(`확인 실패`) 표시.
+3. **테스트·버전 SSOT 동기화**:
+   - `cpp_v3_test` S3 허용/차단 벡터 추가, `tests/unit.test.ts` `TS-42-02` 추가, `package.json` `3.3.2` + `scripts/sync_version.py` 전 스택 멱등 동기화 완료.
+
+---
+
+### 📅 [2026-12-27] - v3.3.1 패치 릴리즈: 자동 업데이트(Self-Updater) 근본 결함 수정 & 자아성찰 Deep Audit (`TS-42`, `105/105`)
+
+1. **자동 업데이트 다운로드 차단 근본 원인 수정 (`cpp/src/self_updater.cpp`)**:
+   - `isTrustedReleaseUrl`이 URL 전체에서 `&`를 거부하여 실제 GitHub 서명 CDN 리다이렉트(`?sp=r&sv=...&sig=...`)가 매번 차단되던 치명적 결함 수정(쿼리 스트링 내 `&`만 허용, 경로의 `&`·`..`·`#` 차단 유지).
+   - 최대 URL 길이 `4096`자로 확대, `parseReleaseApiJson` `"assets"` 배열 전용 스캔 및 쿼리/프래그먼트 제거 후 파일명 판별, `extractSha256FromBody` 듀얼 인스톨러 해시 교차 오염 방지.
+2. **WinHTTP · COM STA · 파일 락 · 오류 UI 보강 (`self_updater.cpp`, `win32_webview2_host.cpp`, `UpdateModal.tsx`, `useGitHubReleaseCheck.ts`, `release.yml`)**:
+   - `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`, TLS 1.2/1.3, 6홉 수동 리다이렉트(`Accept` 헤더 홉 0 `ADD | REPLACE`), WinHTTP 오류 코드/라벨 반환, 트레이 알림 오류 상세 노출.
+   - `ScopedComSta` RAII 초기화, `ShellExecuteExW` 기본 동사 폴백 및 원본·폴백 오류 코드 동시 기록, `%TEMP%\PowerController_Updates` 폴백, `rename` 5회 재시도, 실패 시 `.part`/손상 파일 삭제, `UpdateModal` `stage === 'error'` 즉시 반영.
+   - `.github/workflows/release.yml` 릴리스 노트 들여쓰기 깨짐 수정 및 양쪽 설치 파일 `sha256sum` 해시 자동 삽입.
+3. **테스트·버전 SSOT 동기화**:
+   - `cpp_v3_test`에 장문 서명 CDN URL(`&` 포함)·S3 서명 URL·경로 `..`/`#` 거부·쿼리 포함 `browser_download_url`·듀얼 인스톨러 SHA-256 격리 테스트 추가, `tests/unit.test.ts`에 `TS-42-01` 추가.
+   - `package.json` `3.3.1` + `scripts/sync_version.py` 전 스택 멱등 동기화 완료, `npm test` **105/105**, API **5/5**, C++20 **10/10** 통과. *(Windows 실기기 CDN 다운로드/UAC 실행은 Windows 빌드에서 최종 확인 권장.)*
+
+---
+
+### 📅 [2026-12-27] - v3.3.0 마이너 릴리즈: 네트워크·디스크 유휴 가드 & 실시간 OS I/O 텔레메트리 (`TS-41`, `BK-10`, `104/104`)
+
+1. **OS 네트워크·디스크 I/O 텔레메트리 확장 (`systemStatus.ts`, `system_telemetry.*`, `webview2_rpc_router.cpp`, `useSystemTelemetry.ts`)**:
+   - Linux(`/proc/net/dev`, `/proc/diskstats`) 및 Windows(`GetIfTable`, `IOCTL_DISK_PERFORMANCE`) 실측 처리량(KB/s)을 Express `/api/system-status`(`netIoKBps?`, `diskIoKBps?`)와 C++20 WebView2 RPC(`net_io_kbps`, `disk_io_kbps`)에 통합 (가짜 데이터 0%, 계측 불가 시 생략/`-1.0`).
+2. **가드 엔진·웹/데스크톱 UI·타이머/스케줄 연동 (`preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `useWebTimerController.ts`, `useDesktopTimerState.ts`, `PreShutdownGuardCard.tsx`)**:
+   - 선택 필드 `networkGuardEnabled`(`false`)/`networkThresholdKBps`(`500`, `50..100000`), `diskGuardEnabled`(`false`)/`diskThresholdKBps`(`1024`, `100..500000`), `formatIoRate`, Fail-Open 안전 동작, 한/영 요약 및 웹·데스크톱 타이머 완료/규칙 트리거 전 경로 연동.
+   - `PreShutdownGuardCard.tsx`에 실시간 처리량 표시, 슬라이더, 프리셋(`NET`/`DISK`) 추가(Web & Desktop 동시 반영).
+3. **테스트·버전 SSOT 동기화**:
+   - `TS-41-01`, `BK-08` 갱신 및 `BK-10`(Schema v1 구버전 백업 하위 호환/클램핑), `TS-08-01` I/O 필드 타입 검증, `cpp_v3_test` RPC 키 검증 추가.
+   - `package.json` `3.3.0` + `scripts/sync_version.py` 전 스택 멱등 동기화 완료, `npm test` **104/104**(`unit 83 + scriptGenerators 11 + backupHelpers 10`), API **5/5**, C++20 **10/10** 통과.
+
+---
+
+### 📅 [2026-12-27] - v3.2.1 패치 릴리즈: 전수 자아성찰(Deep Audit) 1·2차 결함 수정 & 문서/SSOT 정비 (`TS-40`, `102/102`)
+
+1. **C++20 관제·스케줄러·유니코드·취소 모달 수정 (`network_scheduler_main.cpp`, `power_controller_main.cpp`, `win32_webview2_host.*`, `crypto_v3.cpp`)**:
+   - `upsert_fleet_host` 커스텀 포트 보존 및 `dispatch_fleet_batch` `clear` 시 `ack_has_rules_count` 추적/`cached_rules_by_ip = "[]"` 강제 갱신.
+   - `rkey` 인덱스 제거 + 패스별 중복 순번(`seen_in_pass`/`dup_ord`) 적용, `showRuleNotificationModal30s` `allow_cancel_shutdown`(`Cancel Action` → `shutdown /a`) 및 `headless_timer_action` 15초 취소 모달 연동.
+   - `jsonExtractString` `\uXXXX` / UTF-16 서로게이트 페어 변환 및 단독 서로게이트 `U+FFFD` 정규화, `cpp_v3_test.cpp` 벡터 추가.
+2. **Express WebSocket · 프런트엔드 상태/롤백 · `App.tsx` 슬림화 (`wsUpgrade.ts`, `useWebSettingsDraft.ts`, `useFleetRosterActions.ts`, `useWebRuntimeSync.ts`, `App.tsx`)**:
+   - `server/wsUpgrade.ts` TCP 분할 청크 버퍼링·연속 프레임 루프·16/64비트 길이·`MAX_PENDING_BYTES`(1 MB) 상한·초대형 제어 프레임 차단(`opcode >= 0x08 && len >= 126`).
+   - `hostAuthToken` 초안 기준값 `''` 정정, CSV 임포트 커스텀 포트/`is_self` 보존 및 부분 실패 롤백, `useWebRuntimeSync.ts` 분리(`App.tsx` `614`라인), `TS-19-03`·`TS-23-02`·`TS-40-01` 갱신.
+3. **버전 SSOT 동기화 & 전 스택 검증**:
+   - `package.json` `3.2.1`, `scripts/sync_version.py` 폴백 `3.2.1` 정합화 및 2회 멱등성 통과, `APP_RELEASE_DATE = '2026-12-27'`, `npm test` **102/102**(`unit 82 + scriptGenerators 11 + backupHelpers 9`), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10**, `python3 -m py_compile` 통과.
+
+---
+
+### 📅 [2026-12-24] - v3.2.0 마이너 릴리즈: 스마트 사전 종료 가드 · 실측 OS 프로세스/CPU 자동 연기 & 연장 배너 (`TS-38`, `BK-08`)
+
+1. **실측 OS 활성 프로세스 텔레메트리 구축 (`TS-08-01`, `cpp_v3_test`)**:
+   - `server/systemStatus.ts`(Win32 `tasklist` / POSIX `ps`, 5초 TTL 캐시) 및 `cpp/src/system_telemetry.cpp`(Win32 `CreateToolhelp32Snapshot` / POSIX `/proc/<pid>/comm`), `cpp/src/webview2_rpc_router.cpp`(`active_processes`)에 실측 활성 프로세스 목록 추가 및 `useSystemTelemetry.ts` 매핑 연동.
+2. **사전 종료 가드 엔진 & Schema v1 백업 확장 (`preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `backupSchema.ts`, `TS-38`, `BK-08`)**:
+   - CPU 점유율 임계치(`10..95%`), 보호 앱 토큰 매칭(최대 24개, `.exe` 무시 및 3자 이상 부분 매칭), 자동 연기 시간(`1..60분`), 최대 연기 횟수(`0..10회`), `alarm`/`screenoff` 예외 및 `power_pre_shutdown_guards_v1` 백업/복원(`preShutdownGuards`) 구현.
+3. **웹·데스크톱 UI 및 카운트다운/스케줄 실행 가드 통합 (`PreShutdownGuardCard.tsx`, `AutoDeferAlertBanner.tsx`, `FinalWarningOverlay.tsx`, `useWebTimerController.ts`, `useDesktopTimerState.ts`, `useDesktopRulesAndEco.ts`)**:
+   - 웹·데스크톱 제어 탭에 가드 설정 카드(실시간 실행 앱 피커 포함), 최종 10초 오버레이 가드 무장 배너, 카운트다운 0초 및 스케줄 트리거 자동 연기(웹 인터벌 연속 유지 및 데스크톱 `sync_timer_state` RPC 동기화), 자동 연기 알림 배너(`+5m`/`+10m`/`+15m` 연장 · `지금 실행` · `취소`) 적용.
+4. **버전 SSOT 동기화 & 전 스택 검증**:
+   - `package.json` `3.2.0` + `scripts/sync_version.py` 동기화, `APP_RELEASE_DATE = '2026-12-24'`, `npm test` **98/98**(`unit 79 + scriptGenerators 11 + backupHelpers 8`), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과.
+
+---
 
 ### 📅 [2026-12-23] - v3.1.0 마이너 릴리즈: 커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연시간 배지 · 14차 자아성찰 감사 (`TS-35`~`TS-37`)
 

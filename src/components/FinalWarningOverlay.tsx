@@ -26,6 +26,7 @@ export interface FinalWarningOverlayProps {
   onPause?: () => void;
   onExtend: (deltaSeconds: number) => void;
   onDismiss: () => void;
+  busyGuardReason?: string | null;
 }
 
 const MODE_META: Record<
@@ -54,6 +55,7 @@ export const FinalWarningOverlay: React.FC<FinalWarningOverlayProps> = ({
   onPause,
   onExtend,
   onDismiss,
+  busyGuardReason = null,
 }) => {
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const isEn = lang === 'en';
@@ -146,7 +148,7 @@ export const FinalWarningOverlay: React.FC<FinalWarningOverlayProps> = ({
             : `${clampedSec}초 후 ${meta.ko} 실행 예정`}
         </h2>
 
-        <p id="final-warning-desc" className="text-xs sm:text-sm text-slate-300 mb-6">
+        <p id="final-warning-desc" className="text-xs sm:text-sm text-slate-300 mb-4">
           {forceClose
             ? isEn
               ? 'Force close (/f) is enabled. Unsaved work may be lost.'
@@ -155,6 +157,14 @@ export const FinalWarningOverlay: React.FC<FinalWarningOverlayProps> = ({
             ? 'Save any open work now, extend the timer, or cancel immediately.'
             : '진행 중인 작업을 저장하거나, 타이머를 연장 또는 즉시 취소할 수 있습니다.'}
         </p>
+
+        {busyGuardReason && (
+          <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200">
+            {isEn
+              ? `Safety Guard Armed · Will auto-defer on 0s (${busyGuardReason})`
+              : `안전 가드 활성 · 만료 시 자동 연기 예정 (${busyGuardReason})`}
+          </div>
+        )}
 
         {/* Pulsing giant digital countdown */}
         <div className="mb-5">

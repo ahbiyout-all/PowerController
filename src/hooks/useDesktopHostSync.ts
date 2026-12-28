@@ -46,6 +46,7 @@ export interface UseDesktopHostSyncParams {
   setIsTimerRunning: (val: boolean) => void;
   setIsTimerPaused: (val: boolean) => void;
   setRemainingSeconds: (val: number) => void;
+  setTotalSeconds: React.Dispatch<React.SetStateAction<number>>;
   setPowerMode: (mode: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm') => void;
   playSoundEffect: (trigger: DesktopSoundTrigger) => void;
   L: (ko: string, en: string) => string;
@@ -74,6 +75,7 @@ export function useDesktopHostSync({
   setIsTimerRunning,
   setIsTimerPaused,
   setRemainingSeconds,
+  setTotalSeconds,
   setPowerMode,
   playSoundEffect,
   L,
@@ -81,6 +83,8 @@ export function useDesktopHostSync({
 }: UseDesktopHostSyncParams) {
   const [pairingState, setPairingState] = useState<PairingState | null>(null);
   const [secretStatus, setSecretStatus] = useState<DesktopSecretStatus | null>(null);
+  const isTimerRunningRef = React.useRef<boolean>(isTimerRunning);
+  isTimerRunningRef.current = isTimerRunning;
 
   const refreshClientPairingState = async () => {
     if (lockedRole === 'scheduler') return;
@@ -269,7 +273,12 @@ export function useDesktopHostSync({
             typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0
               ? payload.remaining_seconds
               : 600;
+          const nextTotal =
+            typeof payload.total_seconds === 'number' && payload.total_seconds > 0
+              ? payload.total_seconds
+              : nextRem;
           targetEndMsRef.current = Date.now() + nextRem * 1000;
+          setTotalSeconds(nextTotal);
           setRemainingSeconds(nextRem);
           if (typeof payload.active_mode === 'string' && payload.active_mode) {
             setPowerMode(mapCmdToRuleMode(payload.active_mode));
@@ -400,8 +409,80 @@ export function useDesktopHostSync({
     }
   }, [activeApp, showSettingsModal, lockedRole]);
 
+  const hostTimerHydratedRef = React.useRef(!isCppWebView2Runtime() || lockedRole === 'scheduler');
+
   useEffect(() => {
-    if (!isCppWebView2Runtime() || lockedRole === 'scheduler') return;
+    if (!isCppWebView2Runtime() || lockedRole === 'scheduler') {
+      hostTimerHydratedRef.current = true;
+      return;
+    }
+    let cancelled = false;
+    const hydrateHostTimer = () => {
+      invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        timer_running?: boolean;
+        timer_paused?: boolean;
+        remaining_seconds?: number;
+        total_seconds?: number;
+        active_mode?: string;
+      }>('query_host_status', {})
+        .then(resp => {
+          if (cancelled) return;
+          if (resp && resp.ok) {
+            const running = Boolean(resp.timer_running);
+            const paused = Boolean(resp.timer_paused);
+            const wasRunningLocally = isTimerRunningRef.current;
+            setIsTimerRunning(running);
+            setIsTimerPaused(paused);
+            if (typeof resp.remaining_seconds === 'number') {
+              const nextRem = resp.remaining_seconds;
+              if (typeof resp.total_seconds === 'number' && resp.total_seconds > 0) {
+                setTotalSeconds(resp.total_seconds);
+              } else if (running && nextRem > 0) {
+                if (!wasRunningLocally) {
+                  setTotalSeconds(nextRem);
+                } else {
+                  setTotalSeconds(prev => Math.max(prev, nextRem));
+                }
+              }
+              setRemainingSeconds(nextRem);
+              targetEndMsRef.current =
+                running && !paused && nextRem > 0
+                  ? Date.now() + nextRem * 1000
+                  : 0;
+            } else if (!running || paused) {
+              targetEndMsRef.current = 0;
+            }
+            if (typeof resp.active_mode === 'string' && resp.active_mode) {
+              setPowerMode(mapCmdToRuleMode(resp.active_mode));
+            }
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!cancelled) {
+            hostTimerHydratedRef.current = true;
+          }
+        });
+    };
+
+    hydrateHostTimer();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        hydrateHostTimer();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [lockedRole]);
+
+  useEffect(() => {
+    if (!isCppWebView2Runtime() || lockedRole === 'scheduler' || !hostTimerHydratedRef.current) return;
     postCppHostRpc('sync_timer_state', {
       timer_running: isTimerRunning,
       timer_paused: isTimerPaused,
@@ -413,6 +494,7 @@ export function useDesktopHostSync({
   useEffect(() => {
     if (!isCppWebView2Runtime() || lockedRole === 'scheduler' || !isTimerRunning) return;
     const syncId = setInterval(() => {
+      if (!hostTimerHydratedRef.current) return;
       postCppHostRpc('sync_timer_state', {
         timer_running: true,
         timer_paused: isTimerPaused,
@@ -422,45 +504,6 @@ export function useDesktopHostSync({
     }, 5000);
     return () => clearInterval(syncId);
   }, [isTimerRunning, isTimerPaused, powerMode, lockedRole]);
-
-  useEffect(() => {
-    if (lockedRole === 'scheduler') return;
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && isCppWebView2Runtime()) {
-        invokeCppHostRpc<{
-          id: string;
-          ok: boolean;
-          timer_running?: boolean;
-          timer_paused?: boolean;
-          remaining_seconds?: number;
-          active_mode?: string;
-        }>('query_host_status', {})
-          .then(resp => {
-            if (resp && resp.ok) {
-              const running = Boolean(resp.timer_running);
-              const paused = Boolean(resp.timer_paused);
-              setIsTimerRunning(running);
-              setIsTimerPaused(paused);
-              if (typeof resp.remaining_seconds === 'number') {
-                setRemainingSeconds(resp.remaining_seconds);
-                targetEndMsRef.current =
-                  running && !paused && resp.remaining_seconds > 0
-                    ? Date.now() + resp.remaining_seconds * 1000
-                    : 0;
-              } else if (!running || paused) {
-                targetEndMsRef.current = 0;
-              }
-              if (typeof resp.active_mode === 'string' && resp.active_mode) {
-                setPowerMode(mapCmdToRuleMode(resp.active_mode));
-              }
-            }
-          })
-          .catch(() => undefined);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [lockedRole]);
 
   const handleApprovePairing = async (reqId: string) => {
     if (!isCppWebView2Runtime()) return;

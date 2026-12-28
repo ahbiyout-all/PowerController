@@ -6,6 +6,17 @@ import {
 import { type AppLang, LANG_STORAGE_KEY } from './i18n';
 import { AUTO_CHECK_UPDATES_KEY } from './updateHelpers';
 import {
+  PRE_SHUTDOWN_GUARDS_STORAGE_KEY,
+  sanitizePreShutdownGuardConfig,
+} from './preShutdownGuards';
+import {
+  CUSTOM_QUICK_PRESETS_EVENT,
+  CUSTOM_QUICK_PRESETS_STORAGE_KEY,
+  MAX_CUSTOM_QUICK_PRESETS,
+  loadCustomQuickPresets,
+  sanitizeCustomQuickPresets,
+} from './quickPresets';
+import {
   BACKUP_APP_ID,
   BACKUP_RESTORED_EVENT,
   BACKUP_SCHEMA_VERSION,
@@ -100,8 +111,20 @@ export function createBackupSnapshot(
         preferences.soundTheme = soundTheme as SoundTheme;
       }
 
-      const vol = readClampedInt(STORAGE_KEYS.soundVolume, 0, 100);
-      if (vol !== undefined) preferences.soundVolume = vol;
+      const rawVol = target.getItem(STORAGE_KEYS.soundVolume);
+      if (rawVol !== null) {
+        const trimmedVol = rawVol.trim();
+        if (trimmedVol.includes('.')) {
+          const parsedFloat = Number(trimmedVol);
+          if (Number.isFinite(parsedFloat)) {
+            const pct = parsedFloat >= 0 && parsedFloat <= 1 ? parsedFloat * 100 : parsedFloat;
+            preferences.soundVolume = clampInt(pct, 0, 100);
+          }
+        } else {
+          const vol = readClampedInt(STORAGE_KEYS.soundVolume, 0, 100);
+          if (vol !== undefined) preferences.soundVolume = vol;
+        }
+      }
 
       const hourly = readBool(STORAGE_KEYS.hourlyChime);
       if (hourly !== undefined) preferences.hourlyChime = hourly;
@@ -161,6 +184,20 @@ export function createBackupSnapshot(
 
       const forceClose = readBool(STORAGE_KEYS.forceCloseEnabled);
       if (forceClose !== undefined) preferences.forceCloseEnabled = forceClose;
+
+      const guardRaw = target.getItem(PRE_SHUTDOWN_GUARDS_STORAGE_KEY);
+      if (guardRaw) {
+        try {
+          preferences.preShutdownGuards = sanitizePreShutdownGuardConfig(JSON.parse(guardRaw));
+        } catch {
+          // Ignore malformed preShutdownGuards JSON without dropping subsequent sections
+        }
+      }
+
+      const customPresets = loadCustomQuickPresets(target);
+      if (customPresets.length > 0) {
+        preferences.customPresets = customPresets;
+      }
     } catch {
       // Skip malformed individual keys while preserving valid backup sections
     }
@@ -266,6 +303,16 @@ export function parseAndValidateBackup(
   if (typeof rawPrefs.forceCloseEnabled === 'boolean') {
     preferences.forceCloseEnabled = rawPrefs.forceCloseEnabled;
   }
+  if (
+    rawPrefs.preShutdownGuards &&
+    typeof rawPrefs.preShutdownGuards === 'object' &&
+    !Array.isArray(rawPrefs.preShutdownGuards)
+  ) {
+    preferences.preShutdownGuards = sanitizePreShutdownGuardConfig(rawPrefs.preShutdownGuards);
+  }
+  if (Array.isArray(rawPrefs.customPresets)) {
+    preferences.customPresets = sanitizeCustomQuickPresets(rawPrefs.customPresets);
+  }
 
   return {
     ok: true,
@@ -361,6 +408,24 @@ export function applyBackupSnapshot(
       if (typeof p.forceCloseEnabled === 'boolean') {
         write(STORAGE_KEYS.forceCloseEnabled, p.forceCloseEnabled ? 'true' : 'false');
       }
+      if (p.preShutdownGuards) {
+        write(
+          PRE_SHUTDOWN_GUARDS_STORAGE_KEY,
+          JSON.stringify(sanitizePreShutdownGuardConfig(p.preShutdownGuards))
+        );
+      }
+      let nextCustomPresetsForEvent = Array.isArray(p.customPresets) ? sanitizeCustomQuickPresets(p.customPresets) : null;
+      if (nextCustomPresetsForEvent) {
+        if (mode === 'merge') {
+          const existingPresets = loadCustomQuickPresets(target);
+          const mergedRes = mergeBackupObjectLists(
+            existingPresets as unknown as Record<string, unknown>[],
+            nextCustomPresetsForEvent as unknown as Record<string, unknown>[]
+          );
+          nextCustomPresetsForEvent = sanitizeCustomQuickPresets(mergedRes.merged).slice(0, MAX_CUSTOM_QUICK_PRESETS);
+        }
+        write(CUSTOM_QUICK_PRESETS_STORAGE_KEY, JSON.stringify(nextCustomPresetsForEvent));
+      }
 
       if (mode === 'merge') {
         const webRes = mergeBackupObjectLists(safeReadJsonArray(target, STORAGE_KEYS.webRules), snapshot.schedules);
@@ -398,6 +463,10 @@ export function applyBackupSnapshot(
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(BACKUP_RESTORED_EVENT, { detail: effectiveSnapshot }));
     window.dispatchEvent(new CustomEvent('power:auto-update-prefs-changed'));
+    if (Array.isArray(snapshot.preferences?.customPresets)) {
+      const eventPresets = target ? loadCustomQuickPresets(target) : sanitizeCustomQuickPresets(snapshot.preferences.customPresets);
+      window.dispatchEvent(new CustomEvent(CUSTOM_QUICK_PRESETS_EVENT, { detail: eventPresets }));
+    }
   }
 
   return {

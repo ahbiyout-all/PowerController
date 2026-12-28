@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronDown, Download } from 'lucide-react';
 import { APP_VERSION } from '../../types';
 import { CompactWidgetDesign } from '../compact/CompactWidgetShared';
+import { COMPACT_PREF_BOUNDS } from '../../hooks/useCompactWidgetPrefs';
 import { AppLang } from '../../utils/i18n';
 import type { DraftSettingsState } from '../WebSettingsModal';
 
@@ -76,8 +77,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
             <input
               type="range"
-              min={260}
-              max={460}
+              min={COMPACT_PREF_BOUNDS.widgetWidth[0]}
+              max={COMPACT_PREF_BOUNDS.widgetWidth[1]}
               step={10}
               value={draftSettings.widgetWidth}
               onChange={(e) =>
@@ -96,8 +97,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
             <input
               type="range"
-              min={8}
-              max={28}
+              min={COMPACT_PREF_BOUNDS.clockFontSize[0]}
+              max={COMPACT_PREF_BOUNDS.clockFontSize[1]}
               step={1}
               value={draftSettings.clockFontSize}
               onChange={(e) =>
@@ -116,8 +117,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
             <input
               type="range"
-              min={16}
-              max={36}
+              min={COMPACT_PREF_BOUNDS.timerFontSize[0]}
+              max={COMPACT_PREF_BOUNDS.timerFontSize[1]}
               step={2}
               value={draftSettings.timerFontSize}
               onChange={(e) =>
@@ -153,8 +154,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
             <input
               type="range"
-              min={30}
-              max={100}
+              min={COMPACT_PREF_BOUNDS.widgetOpacity[0]}
+              max={COMPACT_PREF_BOUNDS.widgetOpacity[1]}
               step={5}
               value={draftSettings.widgetOpacity}
               onChange={(e) =>
@@ -179,8 +180,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           <div className="flex items-center gap-1.5 flex-1 max-w-[140px]">
             <input
               type="range"
-              min={20}
-              max={100}
+              min={COMPACT_PREF_BOUNDS.mainOpacity[0]}
+              max={COMPACT_PREF_BOUNDS.mainOpacity[1]}
               step={5}
               value={draftSettings.mainOpacity}
               onChange={(e) =>
@@ -232,6 +233,7 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
             }
             className="bg-gray-800 text-gray-300 text-[13.5px] rounded px-1.5 py-1 border border-gray-700 focus:outline-none focus:border-blue-500 cursor-pointer"
           >
+            <option value="0">0{lang === 'en' ? ' seconds (Immediate)' : '초 (즉시)'}</option>
             <option value="5">5{lang === 'en' ? ' seconds' : '초'}</option>
             <option value="10">10{lang === 'en' ? ' seconds' : '초'}</option>
             <option value="20">20{lang === 'en' ? ' seconds' : '초'}</option>

@@ -86,7 +86,11 @@ export function useDesktopSoundPrefs({
   const [prevSoundVolume, setPrevSoundVolume] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_sound_prev_volume');
-      return saved !== null ? Math.max(10, parseInt(saved, 10)) : currentSoundVolume > 0 ? currentSoundVolume : 80;
+      const parsed = saved !== null ? parseInt(saved, 10) : NaN;
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.min(100, Math.max(10, parsed));
+      }
+      return currentSoundVolume > 0 ? currentSoundVolume : 80;
     } catch {
       return 80;
     }
@@ -129,11 +133,14 @@ export function useDesktopSoundPrefs({
     };
   }, []);
 
+  const lastChimedHourRef = useRef<string>('');
   useEffect(() => {
     if (!currentHourlyChime) return;
     const interval = setInterval(() => {
       const now = new Date();
-      if (now.getMinutes() === 0 && now.getSeconds() === 0) {
+      const hourKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}`;
+      if (now.getMinutes() === 0 && now.getSeconds() <= 2 && lastChimedHourRef.current !== hourKey) {
+        lastChimedHourRef.current = hourKey;
         soundEngine.play(currentSoundTheme, 'hourlyChime');
         showInAppToast(L(`정각 알림 (${now.getHours()}시 정각)`, `Hourly Chime (${now.getHours()}:00)`));
       }

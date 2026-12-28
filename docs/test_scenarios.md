@@ -1,6 +1,6 @@
 # PowerController v3.0 테스트 시나리오 및 단위 테스트 명세
 
-본 문서는 **PowerController v3.1.0** 및 **PowerNetworkScheduler v3.1.0**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `95/95` — `unit.test.ts` `77/77` · `scriptGenerators.test.ts` `11/11` · `backupHelpers.test.ts` `7/7`, API 통합 검증 `5/5`, C++20 스위트 `10/10` 전 항목 통과)
+본 문서는 **PowerController v3.3.0** 및 **PowerNetworkScheduler v3.3.0**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, Python 런타임 스크립트를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `104/104` — `unit.test.ts` `83/83` · `scriptGenerators.test.ts` `11/11` · `backupHelpers.test.ts` `10/10`, API 통합 검증 `5/5`, C++20 스위트 `10/10` 전 항목 통과)
 
 ---
 
@@ -38,6 +38,10 @@
 | **TS-35** | 사용자 정의 커스텀 빠른 프리셋 & 라벨 | `tests/unit.test.ts` | `quickPresets.ts` 커스텀 CRUD·정제·24개 상한·병합 그룹, `CustomQuickPresetModal` 최소 1분 검증 및 웹·데스크톱·컴팩트 위젯 연동 |
 | **TS-36** | 주간 스케줄 타임라인 & 충돌 감지 뷰 | `tests/unit.test.ts` | `scheduleTimeline.ts` 요일 파싱(숫자/한/영), `stacked`/`destructive_overlap`/`proximity` 충돌 탐지, 웹·데스크톱 토글 및 마커 수평 분산 |
 | **TS-37** | 관제 그룹·태그·지연시간 배지 & 마이크로 인터랙션 | `tests/unit.test.ts` | `normalizeHostTags`, CSV `;` 왕복, 지연시간 등급(`fast`/`good`/`slow`), 그룹 평균 지연, `/api/fleet/host/meta` 롤백, 필터 초기화, CSS 모션 클래스 |
+| **TS-38 / BK-08** | 스마트 사전 종료 가드 & 자동 연기·백업 호환 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts` | CPU/보호 앱/연기 횟수 클램핑, 실측 OS 프로세스 연동, `alarm`/`screenoff` 예외, Schema v1 `preShutdownGuards` 복원 |
+| **TS-39 / BK-09** | `SoundEngine`/스케줄 가드, Pass 3 캐시/포트 & 볼륨/프리셋 백업 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts` | `SoundEngine` NaN 가드, 만료 `once` 규칙 처리, `rules_sync` 캐시 보존, 페어링 만료, `soundVolume`/`customPresets` 백업 왕복 |
+| **TS-40** | `v3.2.1` 전수 자아성찰(Deep Audit) 회귀 방지 | `tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `clear` 규칙 캐시, 커스텀 포트 보존, `\uXXXX`/서로게이트 페어/`U+FFFD`, 취소 가능 모달, 빈 시크릿 기준값, CSV 롤백, WS 1 MB/제어 프레임 가드 |
+| **TS-41 / BK-10** | `v3.3.0` 네트워크·디스크 유휴 가드 & Schema v1 하위 호환 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `tests/api.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `formatIoRate`, 임계치 클램핑, busy/idle/fail-open 판정, 연기 상한/비파괴 예외, Schema v1 구버전 백업 기본값 보충, Express·C++20·Web/Desktop 연동 |
 
 ---
 
@@ -235,15 +239,38 @@
   - `useCompactWidgetPrefs.ts`의 `COMPACT_PREF_BOUNDS`, `parseClampedCompactInt`, `sanitizeCompactFont`, `sanitizeCompactDesign` 경계 클램핑·화이트리스트 정제·`localStorage` 동기 저장 및 `CompactConfigDrawer.tsx` `Number.isFinite` 가드 검증.
   - `useDesktopTimerState.ts`의 `wasTimerRunningRef` + `useEffect`를 통해 대기 상태에서 `inputH`/`inputM`/`inputS` 변경 시 `remainingSeconds`/`totalSeconds`가 즉시 동기화되고 정지 스냅샷은 보존되는지 검증.
   - `server.ts`의 `CUSTOM_PORT`(`1..65535`) 범위 검증 및 `DesktopMainUtilityWindow`(`role="tablist"`, `role="tab"`, `aria-selected`, `role="status"` `aria-live="polite"`), `WebTimerModeSelector`/`DesktopControlTab`(`aria-pressed`) ARIA 속성 검증.
-- **TS-34-02 (크로스 스택 `v3.0.1` 단일 버전 원천 일관성)**:
-  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 `v3.0.1`로 일치하는지 검증.
+- **TS-34-02 (크로스 스택 `v3.0.1`+ 단일 버전 원천 일관성)**:
+  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build.bat`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 동일 버전(`v3.3.1`)으로 일치하는지 검증.
+
+### TS-35 ~ TS-37: 커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연 배지 (`v3.1.0`)
+- **TS-35-01**: `quickPresets.ts` 커스텀 프리셋 CRUD/24개 상한/병합·`CustomQuickPresetModal` 최소 1분 검증(`totalSeconds < 60`) 및 웹·데스크톱·컴팩트 위젯 배선 검증.
+- **TS-36-01**: `scheduleTimeline.ts` 파싱/7일×24시간 배치/`stacked`·`destructive_overlap`·`proximity` 충돌 판정 및 `WeeklyScheduleTimeline` `stableNow`·`staggerPct` 배선 검증.
+- **TS-37-01**: `fleetRosterUtils.ts` 태그 정규화/CSV 왕복/지연 배지/그룹 요약 및 `fleetRosterRoutes.ts` `/api/fleet/host/meta`·롤백/필터 초기화·`index.css` 마이크로 인터랙션 검증.
+
+### TS-38 & BK-08: 스마트 사전 종료 가드 · 실측 프로세스 텔레메트리 · 자동 연기 & 백업 호환 (`v3.2.0`)
+- **TS-38-01 (`tests/unit.test.ts`)**: `preShutdownGuards.ts`의 프로세스 토큰 정제·24개 상한·CPU(`10..95%`)/연기 시간(`1..60분`)/최대 연기(`0..10회`) 클램핑, `.exe`/부분 토큰 매칭, CPU+앱 동시 평가, `alarm`/`screenoff` 예외, `maxAutoDefers` 소진 시 정상 실행 및 `systemStatus.ts`·`system_telemetry.cpp`·`webview2_rpc_router.cpp`·`useWebTimerController.ts`·`useDesktopTimerState.ts`·`useDesktopRulesAndEco.ts`·`PreShutdownGuardCard`·`AutoDeferAlertBanner`·`FinalWarningOverlay` 배선 검증.
+- **BK-08 (`tests/backupHelpers.test.ts`)**: Backup Schema v1 `preShutdownGuards` 내보내기·정제/클램핑·`applyBackupSnapshot` 복원 검증.
+- **TS-08-01 확장 (`tests/api.test.ts`)**: `GET /api/system-status` 응답의 `activeProcesses` 실측 OS 프로세스 배열 및 선택 `netIoKBps`/`diskIoKBps` 검증.
+
+### TS-39 ~ TS-40 & BK-09: 런타임 복원력 & `v3.2.1` 전수 자아성찰(Deep Audit) 회귀 방지
+- **TS-39-01 / TS-39-02 (`tests/unit.test.ts`)**: `SoundEngine` NaN 가드, 만료 `once` 규칙·간격 가드, `collectStartupTodayTasks` 복원력, 서버 `rules_sync` 캐시 보존, 커스텀 포트 스캔, 페어링 만료 및 클라이언트 훅 정합성 검증.
+- **BK-09 (`tests/backupHelpers.test.ts`)**: 실수 `soundVolume`(`0.00-1.00`) 및 `customPresets` replace/merge/이벤트 동기화 왕복 검증.
+- **TS-40-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: `network_scheduler_main.cpp` `clear` 규칙 캐시(`ack_has_rules_count`)·커스텀 포트 보존, `power_controller_main.cpp` 재정렬·중복 안전 `rkey`(`seen_in_pass`/`dup_ord`) 및 `headless_timer_action` 15초 취소 모달, `win32_webview2_host` `Cancel Action` 버튼/안내, `crypto_v3.cpp` `\uXXXX`/서로게이트 페어/`U+FFFD` 정규화, `useWebSettingsDraft` 빈 시크릿 기준값, `useFleetRosterActions` CSV 포트/`is_self`/롤백, `server/wsUpgrade.ts` TCP 분할 청크 버퍼링·1 MB 상한·초대형 제어 프레임 차단 검증.
+
+### TS-41 & BK-10: 네트워크·디스크 유휴 가드 & 실측 OS I/O 텔레메트리 (`v3.3.0`)
+- **TS-41-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: `networkGuardEnabled`/`networkThresholdKBps`/`diskGuardEnabled`/`diskThresholdKBps` 평가·클램핑·`formatIoRate`·Fail-Open 동작 및 Express/C++20/Web/Desktop 전 경로 배선 검증.
+- **BK-10 (`tests/backupHelpers.test.ts`)**: 구버전 Schema v1 `preShutdownGuards` 하위 호환 및 네트워크/디스크 임계치 클램핑 검증.
+
+### TS-42: 자동 업데이트(Self-Updater) 근본 결함 수정 & Deep Audit (`v3.3.1` ~ `v3.3.2`)
+- **TS-42-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: `isTrustedReleaseUrl` 쿼리 스트링(`?` 이후) `&` 허용 및 경로 `&`/`..`/`#` 거부, `>1024..<=4096` 장문 서명 CDN URL 허용, `parseReleaseApiJson` `"assets"` 배열 전용 스캔 및 쿼리 제거, 듀얼 인스톨러 SHA-256 교차 오염 방지, `ScopedComSta`, `%TEMP%` 폴백, `UpdateModal` `stage === 'error'` 처리, `.github/workflows/release.yml` `sha256sum` 해시 출력 검증.
+- **TS-42-02 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)**: Win10 TLS 1.3(`0x2000`) 강제 제거 및 TLS 1.2 폴백, `WINHTTP_ACCESS_TYPE_NO_PROXY` 우회 재시도, `isWritableDirectory` 쓰기 가능성 프로브, `github-production-release-asset-<hex>.s3.amazonaws.com` 정밀 허용(임의/비hex S3 차단), `useGitHubReleaseCheck`/`UpdateModal`/`GitHubUpdateBanner` `checkError` 노출 검증.
 
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 92/92 = unit 74 + scriptGenerators 11 + backupHelpers 7)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 106/106 = unit 85 + scriptGenerators 11 + backupHelpers 10)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증

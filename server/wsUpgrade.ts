@@ -57,30 +57,65 @@ export function attachFleetWsUpgrade(httpServer: http.Server, wsSubscribers: Set
     if (head && head.length > 0) netSocket.unshift(head);
     wsSubscribers.add(netSocket);
 
-    // Handle control frames per RFC 6455 (close -> echo close & destroy, ping -> unmask & echo pong payload)
-    netSocket.on('data', buf => {
-      if (buf.length < 2) return;
-      const opcode = buf[0] & 0x0f;
-      const masked = (buf[1] & 0x80) !== 0;
-      const len = buf[1] & 0x7f;
-      if (opcode === 0x08) {
+    // Handle control frames per RFC 6455 across fragmented/concatenated TCP chunks
+    const MAX_PENDING_BYTES = 1024 * 1024;
+    let pendingBuf: Buffer = Buffer.alloc(0);
+    netSocket.on('data', chunk => {
+      pendingBuf = pendingBuf.length > 0 ? Buffer.concat([pendingBuf, chunk]) : chunk;
+      if (pendingBuf.length > MAX_PENDING_BYTES) {
         wsSubscribers.delete(netSocket);
-        try { netSocket.write(Buffer.from([0x88, 0x00])); } catch {}
         netSocket.destroy();
-      } else if (opcode === 0x09 && len < 126) {
-        const maskOffset = 2;
+        return;
+      }
+      let offset = 0;
+      while (pendingBuf.length - offset >= 2) {
+        const opcode = pendingBuf[offset] & 0x0f;
+        const masked = (pendingBuf[offset + 1] & 0x80) !== 0;
+        let len = pendingBuf[offset + 1] & 0x7f;
+        if (opcode >= 0x08 && len >= 126) {
+          wsSubscribers.delete(netSocket);
+          netSocket.destroy();
+          return;
+        }
+        let headerLen = 2;
+        if (len === 126) {
+          if (pendingBuf.length - offset < 4) break;
+          len = pendingBuf.readUInt16BE(offset + 2);
+          headerLen = 4;
+        } else if (len === 127) {
+          if (pendingBuf.length - offset < 10) break;
+          const bigLen = pendingBuf.readBigUInt64BE(offset + 2);
+          if (bigLen > BigInt(MAX_PENDING_BYTES)) {
+            wsSubscribers.delete(netSocket);
+            netSocket.destroy();
+            return;
+          }
+          len = Number(bigLen);
+          headerLen = 10;
+        }
+        const maskOffset = offset + headerLen;
         const dataOffset = masked ? maskOffset + 4 : maskOffset;
-        if (buf.length >= dataOffset + len) {
+        const frameEnd = dataOffset + len;
+        if (pendingBuf.length < frameEnd) break;
+
+        if (opcode === 0x08) {
+          wsSubscribers.delete(netSocket);
+          try { netSocket.write(Buffer.from([0x88, 0x00])); } catch {}
+          netSocket.destroy();
+          return;
+        } else if (opcode === 0x09) {
           const pong = Buffer.allocUnsafe(2 + len);
           pong[0] = 0x8a;
           pong[1] = len;
           for (let i = 0; i < len; i++) {
-            const b = buf[dataOffset + i];
-            pong[2 + i] = masked ? b ^ buf[maskOffset + (i % 4)] : b;
+            const b = pendingBuf[dataOffset + i];
+            pong[2 + i] = masked ? b ^ pendingBuf[maskOffset + (i % 4)] : b;
           }
           try { netSocket.write(pong); } catch {}
         }
+        offset = frameEnd;
       }
+      pendingBuf = offset > 0 ? pendingBuf.subarray(offset) : pendingBuf;
     });
 
     const removeWs = () => wsSubscribers.delete(netSocket);

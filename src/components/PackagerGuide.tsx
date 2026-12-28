@@ -13,12 +13,39 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
   const [desktopName, setDesktopName] = useState('PowerController');
   const [activeScriptTab, setActiveScriptTab] = useState<'python' | 'inno'>('python');
 
+  const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
+
   const safeName = desktopName.replace(/[^a-zA-Z0-9_-]/g, '') || 'PowerController';
 
-  const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyErrorId(null);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) {
+          setCopyErrorId(null);
+          setCopiedId(id);
+          setTimeout(() => setCopiedId(null), 2000);
+          return;
+        }
+      } catch {
+        // Fallback copy unavailable
+      }
+      setCopiedId(null);
+      setCopyErrorId(id);
+      setTimeout(() => setCopyErrorId(null), 2500);
+    }
   };
 
   const pythonScriptCode = generatePythonScript(lang, safeName, APP_VERSION);
@@ -67,7 +94,10 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
               type="text"
               id="input-desktop-name"
               value={desktopName}
-              onChange={(e) => setDesktopName(e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') || 'PowerController')}
+              onChange={(e) => setDesktopName(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+              onBlur={() => {
+                if (!desktopName.trim()) setDesktopName('PowerController');
+              }}
               className="text-xs bg-white dark:bg-gray-950 border border-gray-200 dark:border-gray-800 rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-blue-500 text-gray-800 dark:text-gray-200 font-mono"
               placeholder="PowerController"
             />
@@ -175,11 +205,13 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
             </span>
             <button
               id="btn-copy-generated-script"
-              onClick={() => handleCopy('generatedScript', currentScriptText)}
+              onClick={() => { void handleCopy('generatedScript', currentScriptText); }}
               className="text-[11px] text-blue-600 dark:text-blue-400 flex items-center gap-1 hover:underline cursor-pointer font-bold whitespace-nowrap shrink-0"
             >
               {copiedId === 'generatedScript' ? (
                 <Check className="w-3.5 h-3.5 text-green-500" />
+              ) : copyErrorId === 'generatedScript' ? (
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
@@ -187,6 +219,10 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
                 ? lang === 'en'
                   ? 'Copied!'
                   : '복사됨!'
+                : copyErrorId === 'generatedScript'
+                ? lang === 'en'
+                  ? 'Copy failed'
+                  : '복사 실패'
                 : lang === 'en'
                 ? 'Copy Entire Script'
                 : '스크립트 전체 복사'}
@@ -220,11 +256,13 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
             </span>
             <button
               id="btn-copy-compile-cmd"
-              onClick={() => handleCopy('compileCmd', currentCompileCommand)}
+              onClick={() => { void handleCopy('compileCmd', currentCompileCommand); }}
               className="text-[11px] text-teal-600 dark:text-teal-400 flex items-center gap-1 hover:underline cursor-pointer font-bold whitespace-nowrap shrink-0"
             >
               {copiedId === 'compileCmd' ? (
                 <Check className="w-3.5 h-3.5 text-green-500" />
+              ) : copyErrorId === 'compileCmd' ? (
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
@@ -232,6 +270,10 @@ export default function PackagerGuide({ lang = 'ko' }: PackagerGuideProps) {
                 ? lang === 'en'
                   ? 'Copied!'
                   : '복사됨!'
+                : copyErrorId === 'compileCmd'
+                ? lang === 'en'
+                  ? 'Copy failed'
+                  : '복사 실패'
                 : lang === 'en'
                 ? 'Copy Command'
                 : '명령어 복사'}

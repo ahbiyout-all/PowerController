@@ -92,6 +92,96 @@ html {
   will-change: transform, opacity;
 }
 
+@keyframes ring-halo-60s {
+  0%, 100% {
+    transform: scale(0.992);
+    opacity: 0.22;
+  }
+  50% {
+    transform: scale(1.036);
+    opacity: 0.62;
+  }
+}
+
+@keyframes ring-halo-10s {
+  0%, 100% {
+    transform: scale(0.99);
+    opacity: 0.34;
+  }
+  50% {
+    transform: scale(1.052);
+    opacity: 0.88;
+  }
+}
+
+@keyframes ring-glow-60s {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.88;
+  }
+}
+
+@keyframes ring-glow-10s {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ring-stroke-60s {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+
+@keyframes ring-stroke-10s {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.66;
+  }
+}
+
+.animate-ring-halo-60s {
+  animation: ring-halo-60s 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-ring-halo-10s {
+  animation: ring-halo-10s 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.animate-ring-glow-60s {
+  animation: ring-glow-60s 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: opacity;
+}
+
+.animate-ring-glow-10s {
+  animation: ring-glow-10s 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: opacity;
+}
+
+.animate-ring-stroke-60s {
+  animation: ring-stroke-60s 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: opacity;
+}
+
+.animate-ring-stroke-10s {
+  animation: ring-stroke-10s 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: opacity;
+}
+
 @keyframes pc-surface-enter {
   0% {
     opacity: 0;

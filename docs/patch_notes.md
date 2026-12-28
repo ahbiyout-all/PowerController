@@ -5,6 +5,58 @@
 
 ---
 
+## [v3.3.2] - 2026-12-28 (자동 업데이트 Win10 TLS·프록시 우회·쓰기 프로브·S3 호스트·오류 UI 노출 & 106/106 테스트)
+
+### 🔧 1. 자동 업데이트(Self-Updater) Windows 환경 추가 결함 수정 (`TS-42-02`)
+- **`winHttpFetch` 안정화 (`cpp/src/self_updater.cpp`)**: Win10 TLS 1.3(`0x2000`) 강제 제거(OS 기본 협상 + 실패 시 TLS 1.2 재시도), 프록시/연결 오류 시 `WINHTTP_ACCESS_TYPE_NO_PROXY` 자동 재시도, `AUTO_PROXY_SERVICE_ERROR`/`AUTODETECTION_FAILED` 라벨 추가.
+- **S3 리다이렉트·쓰기 프로브·실행 힌트 (`cpp/src/self_updater.cpp`)**: `github-production-release-asset-<hex>.s3.amazonaws.com` 정밀 허용, `isWritableDirectory`로 읽기 전용 `updates_dir` 즉시 `%TEMP%` 폴백, `ShellExecuteExW` 권한/파일 없음/손상 힌트 추가.
+- **업데이트 확인 오류 UI (`useGitHubReleaseCheck.ts`, `UpdateModal.tsx`, `GitHubUpdateBanner.tsx`)**: 실패 시 `"최신 상태"` 대신 `checkError`(`확인 실패`) 배지 및 HTTP/WinHTTP 원인 안내 표시.
+- `package.json` `3.3.2` SSOT 전 스택 동기화 완료, `npm test` **106/106**(`unit 85 + scriptGenerators 11 + backupHelpers 10`), API **5/5**, C++20 **10/10** 통과. *(Windows 빌드 재컴파일 및 GitHub Release 공개 자산 업로드 필요.)*
+
+---
+
+## [v3.3.1] - 2026-12-27 (자동 업데이트 실패 근본 원인 수정 · Deep Audit · 릴리스 SHA-256 자동 삽입 & 105/105 테스트)
+
+### 🔧 1. 자동 업데이트(Self-Updater) 근본 결함 수정 (`TS-42`)
+- **`isTrustedReleaseUrl` 서명 URL 차단 수정 (`cpp/src/self_updater.cpp`)**: 쿼리 스트링(`?` 이후)의 `&`만 허용하고 경로의 `&`·`..`·`#`는 차단, 최대 URL 길이 `4096`자로 확장, `parseReleaseApiJson` `"assets"` 배열 한정 스캔 및 쿼리/프래그먼트 제거.
+- **WinHTTP · COM STA · 파일 처리 · UI 수정 (`self_updater.cpp`, `win32_webview2_host.cpp`, `UpdateModal.tsx`, `useGitHubReleaseCheck.ts`)**: `AUTOMATIC_PROXY`·TLS 1.2/1.3·수동 리다이렉트(6홉)·오류 코드 진단, `ScopedComSta` 및 `ShellExecuteExW` 폴백(양쪽 오류 코드 보고), `%TEMP%` 폴백·`rename` 5회 재시도·실패 `.part`/손상 파일 삭제, `stage === 'error'` UI 즉시 반영, 듀얼 인스톨러 SHA-256 분리 매칭.
+- **GitHub Actions 릴리스 노트 수정 (`.github/workflows/release.yml`)**: 마크다운 들여쓰기 수정 및 두 설치 파일의 실제 `sha256sum` 해시 자동 삽입.
+- `package.json` `3.3.1` SSOT 전 스택 동기화 완료, `npm test` **105/105**(`unit 84 + scriptGenerators 11 + backupHelpers 10`), API **5/5**, C++20 **10/10** 통과. *(Windows 실기기 CDN 다운로드/UAC 최종 확인 권장.)*
+
+---
+
+## [v3.3.0] - 2026-12-27 (네트워크·디스크 유휴 가드 추가 · OS 실시간 I/O 텔레메트리 · Schema v1/프로토콜 v3.0 호환 & 104/104 테스트)
+
+### 🛡️ 1. 네트워크·디스크 유휴 가드 (Web & Desktop 통합)
+- **실측 OS I/O 텔레메트리 (`systemStatus.ts`, `system_telemetry.*`, `webview2_rpc_router.cpp`, `useSystemTelemetry.ts`)**: Linux(`/proc/net/dev`, `/proc/diskstats`) 및 Windows(`GetIfTable`, `IOCTL_DISK_PERFORMANCE`) 실측 네트워크·디스크 처리량 수집(미지원/불가 시 생략/`-1.0`, 목업 없음).
+- **가드 엔진·타이머·스케줄 연동 (`preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `useWebTimerController.ts`, `useDesktopTimerState.ts`)**: `networkGuardEnabled`(`false`)/`networkThresholdKBps`(`500`, `50..100000`), `diskGuardEnabled`(`false`)/`diskThresholdKBps`(`1024`, `100..500000`) 선택 필드 추가, `formatIoRate`, 한/영 요약, Fail-Open 처리 및 Schema v1/프로토콜 v3.0 하위 호환(`BK-10`).
+- **웹·데스크톱 가드 UI (`PreShutdownGuardCard.tsx`)**: 실시간 처리량, 범위 슬라이더, 프리셋(`NET`/`DISK`) 컨트롤을 웹과 데스크톱에 동시 반영.
+- `package.json` `3.3.0` SSOT 전 스택 동기화 완료, `npm test` **104/104**(`unit 83 + scriptGenerators 11 + backupHelpers 10`), API **5/5**, C++20 **10/10** 통과.
+
+---
+
+## [v3.2.1] - 2026-12-27 (전수 자아성찰 Deep Audit · 결함 수정 · WebSocket/UTF-16/스케줄러 보안·안정성 보강 & 102/102 테스트)
+
+### 🛡️ 1. 1차·2차 자아성찰(Deep Audit) 결함 수정 & 검증 (`TS-40`)
+- **`cpp/apps/network_scheduler_main.cpp`**: `upsert_fleet_host` 커스텀 포트 보존(`rec.port > 0 ? rec.port : 9988`), `dispatch_fleet_batch` `ack_has_rules_count` 추적 및 `kind == "clear"` 시 `rules_count = 0`/`cached_rules_by_ip = "[]"` 항상 갱신.
+- **`cpp/apps/power_controller_main.cpp` & `cpp/src/win32_webview2_host.cpp`**: `rkey` 인덱스 의존 제거 + 패스별 중복 순번(`seen_in_pass`/`dup_ord`) 안전 처리, `showRuleNotificationModal30s` `allow_cancel_shutdown` 취소 버튼(`Cancel Action` → `shutdown /a`)·안내 문구 보강 및 `headless_timer_action` 15초 취소 모달 연동.
+- **`cpp/src/crypto_v3.cpp` & `cpp/tests/cpp_v3_test.cpp`**: `jsonExtractString` `\uXXXX`/서로게이트 페어 UTF-8 디코딩 및 단독 서로게이트 `U+FFFD` 정규화 + 벡터 테스트 추가.
+- **`server/wsUpgrade.ts`**: 분할/연속 RFC 6455 프레임 버퍼링·루프 파싱, 16/64비트 길이 헤더, `MAX_PENDING_BYTES`(1 MB) 상한, 초대형 제어 프레임(`opcode >= 0x08 && len >= 126`) 종료 가드.
+- **`useWebSettingsDraft.ts` · `useFleetRosterActions.ts` · `useWebRuntimeSync.ts` · `App.tsx`**: `hostAuthToken` 초안 기준값 `''`, CSV 임포트 커스텀 포트·`is_self`·롤백, `useWebRuntimeSync` 분리(`App.tsx` `614`라인), `TS-19-03`·`TS-23-02`·`TS-40-01` 갱신 및 `scripts/sync_version.py` 기본값 `3.2.1` 정합성 확보.
+- `package.json` `3.2.1` SSOT 전 스택 동기화 완료, `APP_RELEASE_DATE = '2026-12-27'`, `npm test` **102/102**(`unit 82 + scriptGenerators 11 + backupHelpers 9`), API **5/5**, C++20 **10/10** 통과.
+
+---
+
+## [v3.2.0] - 2026-12-24 (스마트 사전 종료 가드 · 실측 CPU/프로세스 자동 연기 & 연장 액션 · Backup Schema v1 확장 · 98/98 테스트)
+
+### 🛡️ 1. 스마트 사전 종료 가드 & 자동 연기 안전 자동화 (Web & Desktop 통합)
+- **실측 OS 활성 프로세스 텔레메트리 (`systemStatus.ts`, `system_telemetry.cpp`, `webview2_rpc_router.cpp`, `useSystemTelemetry.ts`)**: Windows `CreateToolhelp32Snapshot`/`tasklist`·POSIX `/proc`/`ps` 실측 `activeProcesses` 실시간 수집 및 JSON-RPC/API 연동.
+- **사전 종료 가드 엔진 & 설정 (`preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `PreShutdownGuardCard.tsx`, `backupSchema.ts`)**: CPU 임계치(`10..95%`), 보호 앱 칩/실행 목록 선택(최대 24개), 자동 연기(`1..60분`, 최대 `0..10회`), `alarm`/`screenoff` 예외 및 Backup Schema v1 `preShutdownGuards` 호환 확장(`BK-08`).
+- **자동 연기 배너 & 실행 가드 (`AutoDeferAlertBanner.tsx`, `FinalWarningOverlay.tsx`, `useWebTimerController.ts`, `useDesktopTimerState.ts`, `useDesktopRulesAndEco.ts`)**: 0초 만료 및 스케줄 규칙 트리거 시 작업 감지 시 자동 연기, 최종 10초 오버레이 가드 안내, `+5m`/`+10m`/`+15m` 연장 · `지금 실행(Run Now)` · `취소` 배너 연동 (`TS-38`).
+- `package.json` `3.2.0` SSOT 전 스택 동기화 완료, `npm test` **98/98**(`unit 79 + scriptGenerators 11 + backupHelpers 8`), API **5/5**, C++20 **10/10** 통과.
+
+---
+
 ## [v3.1.0] - 2026-12-23 (커스텀 빠른 프리셋 · 주간 스케줄 타임라인/충돌 뷰 · 관제 그룹/태그/지연시간 배지 · 마이크로 인터랙션 · 14차 자아성찰 감사 & 95/95 테스트)
 
 ### ✨ 1. 3대 핵심 신규 기능 (Backup Schema v1 & Commercial Protocol v3.0 100% 호환)

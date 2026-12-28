@@ -66,6 +66,7 @@ export default function AdvancedScheduler({
 
   const [nowTime, setNowTime] = useState<Date>(new Date());
   const schedulerTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastFiredRuleMinuteRef = useRef<Record<string, string>>({});
   const formContainerRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
@@ -135,17 +136,16 @@ export default function AdvancedScheduler({
   const checkAndExecuteRules = (currentDate: Date) => {
     const curH = currentDate.getHours();
     const curM = currentDate.getMinutes();
-    const curS = currentDate.getSeconds();
     const curDay = currentDate.getDay();
     const todayIso = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
-
-    if (curS !== 0) return;
+    const minuteStamp = `${todayIso} ${String(curH).padStart(2, '0')}:${String(curM).padStart(2, '0')}`;
 
     let listChanged = false;
     const matchedRules: PowerSchedule[] = [];
 
     const updatedList = rules.map((rule) => {
       if (!rule.isActive) return rule;
+      if (lastFiredRuleMinuteRef.current[rule.id] === minuteStamp) return rule;
 
       let shouldTrigger = false;
       const targetTimeStr = rule.time || '';
@@ -176,6 +176,7 @@ export default function AdvancedScheduler({
       }
 
       if (shouldTrigger) {
+        lastFiredRuleMinuteRef.current[rule.id] = minuteStamp;
         listChanged = true;
         matchedRules.push(rule);
         return {
@@ -579,6 +580,14 @@ export default function AdvancedScheduler({
                 setRuleQuery(target.label);
                 setRuleFilter('all');
               }
+            }}
+            onOpenRuleInList={(ruleId) => {
+              const target = rules.find((r) => r.id === ruleId);
+              if (target) {
+                setRuleQuery(target.label);
+                setRuleFilter('all');
+              }
+              setViewMode('list');
             }}
           />
         </div>

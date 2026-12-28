@@ -106,6 +106,7 @@ constexpr UINT ID_RULE_MODAL_TIMER = 5001;
 constexpr UINT ID_SELF_UPDATE_EXIT_TIMER = 5003;
 constexpr UINT ID_AUTO_UPDATE_TIMER = 5004;
 constexpr int IDC_RULE_CLOSE_BTN = 5002;
+constexpr int IDC_RULE_CANCEL_BTN = 5005;
 
 constexpr int kQuickTimerPresetsSec[6] = {60, 300, 600, 900, 1800, 3600};
 
@@ -130,8 +131,10 @@ struct RuleModalState {
     int remaining = 30;
     std::wstring rule_name;
     std::wstring mode_name;
+    bool allow_cancel_shutdown = false;
     HWND label_hwnd = nullptr;
     HWND btn_hwnd = nullptr;
+    HWND cancel_btn_hwnd = nullptr;
 };
 
 #if PC_HAS_WEBVIEW2_HEADER
@@ -403,20 +406,37 @@ LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             st = reinterpret_cast<RuleModalState*>(cs->lpCreateParams);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
 
+            std::wstring hint = st->allow_cancel_shutdown
+                ? L"\n\nClick 'Cancel Action' to abort, or closing in " + std::to_wstring(st->remaining) + L"s..."
+                : L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
             std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
-                                L"\nAction: " + st->mode_name +
-                                L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
+                                L"\nAction: " + st->mode_name + hint;
             st->label_hwnd = CreateWindowExW(
                 0, L"STATIC", text.c_str(),
                 WS_CHILD | WS_VISIBLE | SS_LEFT,
                 20, 18, 360, 110, hwnd, nullptr, cs->hInstance, nullptr
             );
-            st->btn_hwnd = CreateWindowExW(
-                0, L"BUTTON", L"Confirm (Close)",
-                WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                130, 140, 140, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RULE_CLOSE_BTN)),
-                cs->hInstance, nullptr
-            );
+            if (st->allow_cancel_shutdown) {
+                st->cancel_btn_hwnd = CreateWindowExW(
+                    0, L"BUTTON", L"Cancel Action",
+                    WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                    50, 140, 140, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RULE_CANCEL_BTN)),
+                    cs->hInstance, nullptr
+                );
+                st->btn_hwnd = CreateWindowExW(
+                    0, L"BUTTON", L"Confirm (Close)",
+                    WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                    210, 140, 140, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RULE_CLOSE_BTN)),
+                    cs->hInstance, nullptr
+                );
+            } else {
+                st->btn_hwnd = CreateWindowExW(
+                    0, L"BUTTON", L"Confirm (Close)",
+                    WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                    130, 140, 140, 32, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_RULE_CLOSE_BTN)),
+                    cs->hInstance, nullptr
+                );
+            }
             SetTimer(hwnd, ID_RULE_MODAL_TIMER, 1000, nullptr);
             return 0;
         }
@@ -428,14 +448,31 @@ LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     DestroyWindow(hwnd);
                     return 0;
                 }
+                std::wstring hint = st->allow_cancel_shutdown
+                    ? L"\n\nClick 'Cancel Action' to abort, or closing in " + std::to_wstring(st->remaining) + L"s..."
+                    : L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
                 std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
-                                    L"\nAction: " + st->mode_name +
-                                    L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
+                                    L"\nAction: " + st->mode_name + hint;
                 SetWindowTextW(st->label_hwnd, text.c_str());
             }
             return 0;
         case WM_COMMAND:
-            if (LOWORD(wp) == IDC_RULE_CLOSE_BTN) {
+            if (LOWORD(wp) == IDC_RULE_CANCEL_BTN && st && st->allow_cancel_shutdown) {
+                STARTUPINFOA si{};
+                PROCESS_INFORMATION pi{};
+                si.cb = sizeof(si);
+                si.dwFlags = STARTF_USESHOWWINDOW;
+                si.wShowWindow = SW_HIDE;
+                char abort_cmd[] = "shutdown /a";
+                if (CreateProcessA(nullptr, abort_cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                    CloseHandle(pi.hProcess);
+                    CloseHandle(pi.hThread);
+                } else {
+                    WinExec("shutdown /a", SW_HIDE);
+                }
+                KillTimer(hwnd, ID_RULE_MODAL_TIMER);
+                DestroyWindow(hwnd);
+            } else if (LOWORD(wp) == IDC_RULE_CLOSE_BTN) {
                 KillTimer(hwnd, ID_RULE_MODAL_TIMER);
                 DestroyWindow(hwnd);
             }
@@ -823,10 +860,11 @@ std::string Win32WebView2Host::resolveUiTargetUri(
 void Win32WebView2Host::showRuleNotificationModal30s(
     const std::string& rule_name,
     const std::string& action_mode,
-    int countdown_seconds
+    int countdown_seconds,
+    bool allow_cancel_shutdown
 ) {
 #ifdef _WIN32
-    std::thread([rule_name, action_mode, countdown_seconds]() {
+    std::thread([rule_name, action_mode, countdown_seconds, allow_cancel_shutdown]() {
         HINSTANCE hInst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
         wc.lpfnWndProc = RuleModalWndProc;
@@ -838,7 +876,8 @@ void Win32WebView2Host::showRuleNotificationModal30s(
         auto* st = new RuleModalState{
             countdown_seconds > 0 ? countdown_seconds : 30,
             toWide(rule_name),
-            toWide(action_mode)
+            toWide(action_mode),
+            allow_cancel_shutdown
         };
         int sw = GetSystemMetrics(SM_CXSCREEN);
         int sh = GetSystemMetrics(SM_CYSCREEN);
@@ -866,6 +905,7 @@ void Win32WebView2Host::showRuleNotificationModal30s(
     (void)rule_name;
     (void)action_mode;
     (void)countdown_seconds;
+    (void)allow_cancel_shutdown;
 #endif
 }
 
@@ -1078,8 +1118,8 @@ void Win32WebView2Host::triggerUpdateCheck(bool manual_from_tray) {
             if (manual_from_tray) {
                 showTrayNotification(
                     title,
-                    ko ? "업데이트 확인 실패: 네트워크 또는 GitHub 연결 상태를 확인하세요."
-                       : "Update check failed: please check network or GitHub access.",
+                    ko ? ("업데이트 확인 실패: " + (rel.error_message.empty() ? std::string("네트워크 또는 GitHub 연결 상태를 확인하세요.") : rel.error_message))
+                       : ("Update check failed: " + (rel.error_message.empty() ? std::string("please check network or GitHub access.") : rel.error_message)),
                     true
                 );
             }

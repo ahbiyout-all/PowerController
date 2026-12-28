@@ -31,26 +31,28 @@ export function startSessionServer(
       let peerTcpPort = ctx.defaultTcpPort;
 
       const cleanup = () => {
-        if (authed) {
-          const cur = ctx.activeSessions.get(peerIp);
-          if (cur && cur.socket === socket) {
-            ctx.activeSessions.delete(peerIp);
-          }
-          let rec = ctx.fleetRoster.get(peerIp);
-          if (!rec && peerHwid) {
-            for (const candidate of ctx.fleetRoster.values()) {
-              if (candidate.hwid === peerHwid) {
-                rec = candidate;
-                break;
-              }
+        if (!authed) return;
+        const cur = ctx.activeSessions.get(peerIp);
+        if (cur && cur.socket !== socket) {
+          return;
+        }
+        if (cur && cur.socket === socket) {
+          ctx.activeSessions.delete(peerIp);
+        }
+        let rec = ctx.fleetRoster.get(peerIp);
+        if (!rec && peerHwid) {
+          for (const candidate of ctx.fleetRoster.values()) {
+            if (candidate.hwid === peerHwid) {
+              rec = candidate;
+              break;
             }
           }
-          if (rec) {
-            rec.sessionConnected = false;
-            if (rec.lastAck?.startsWith('Session')) rec.lastAck = 'Session Closed';
-          }
-          ctx.broadcastWsEvent({ event: 'fleet_update' });
         }
+        if (rec) {
+          rec.sessionConnected = false;
+          if (rec.lastAck?.startsWith('Session')) rec.lastAck = 'Session Closed';
+        }
+        ctx.broadcastWsEvent({ event: 'fleet_update' });
       };
 
       socket.on('close', cleanup);
@@ -163,7 +165,12 @@ export function startSessionServer(
                 typeof parsed.remaining_seconds === 'number'
                   ? parsed.remaining_seconds
                   : existing?.remainingSeconds || 0,
-              activeMode: sanitizeText(parsed.active_mode, 24, existing?.activeMode || ''),
+              activeMode:
+                typeof parsed.active_mode === 'string'
+                  ? parsed.active_mode.trim()
+                    ? sanitizeText(parsed.active_mode, 24, '')
+                    : ''
+                  : existing?.activeMode || '',
               paired: typeof parsed.paired === 'boolean' ? parsed.paired : existing?.paired || false,
               samePcLinked:
                 typeof parsed.same_pc_linked === 'boolean'

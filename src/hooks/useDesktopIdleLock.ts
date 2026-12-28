@@ -39,7 +39,8 @@ export function useDesktopIdleLock({
   const [idleLockMinutes, setIdleLockMinutes] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_idle_lock_minutes');
-      return saved ? parseInt(saved, 10) : 5;
+      const parsed = saved ? parseInt(saved, 10) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? Math.min(1440, parsed) : 5;
     } catch {
       return 5;
     }
@@ -69,6 +70,7 @@ export function useDesktopIdleLock({
     window.addEventListener('touchstart', handleUserActivity);
     window.addEventListener('scroll', handleUserActivity);
 
+    let cancelled = false;
     let idlePollInFlight = false;
     const triggerIdleAutoLock = () => {
       setIsDesktopLocked(true);
@@ -85,13 +87,14 @@ export function useDesktopIdleLock({
     };
 
     const idleInterval = setInterval(() => {
-      if (!idleLockEnabled || !isTimerRunning || isDesktopLocked) return;
+      if (cancelled || !idleLockEnabled || !isTimerRunning || isDesktopLocked) return;
       const threshold = idleLockMinutes * 60 * 1000;
       if (isCppWebView2Runtime()) {
         if (idlePollInFlight) return;
         idlePollInFlight = true;
         invokeCppHostRpc<{ id: string; ok: boolean; idle_ms?: number }>('get_system_idle_ms', {}, 800)
           .then(resp => {
+            if (cancelled) return;
             const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
             const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
             if (elapsed >= threshold) {
@@ -99,6 +102,7 @@ export function useDesktopIdleLock({
             }
           })
           .catch(() => {
+            if (cancelled) return;
             if (Date.now() - lastUserActivityRef.current >= threshold) {
               triggerIdleAutoLock();
             }
@@ -115,6 +119,7 @@ export function useDesktopIdleLock({
     }, 1000);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('mousemove', handleUserActivity);
       window.removeEventListener('mousedown', handleUserActivity);
       window.removeEventListener('keydown', handleUserActivity);

@@ -10,6 +10,7 @@ export interface CountdownProgressRingProps {
   progressClassName: string;
   glowClassName?: string;
   isPaused?: boolean;
+  isFinalMinute?: boolean;
   isFinalTenSeconds?: boolean;
   ariaLabel: string;
   className?: string;
@@ -25,6 +26,7 @@ export const CountdownProgressRing: React.FC<CountdownProgressRingProps> = ({
   progressClassName,
   glowClassName,
   isPaused = false,
+  isFinalMinute = false,
   isFinalTenSeconds = false,
   ariaLabel,
   className = '',
@@ -33,6 +35,9 @@ export const CountdownProgressRing: React.FC<CountdownProgressRingProps> = ({
   const geometry = computeProgressRingGeometry(remainingSeconds, totalSeconds, size, strokeWidth);
   const center = size / 2;
   const hasProgress = geometry.progress > 0;
+  const isFinalTenPulse = !isPaused && isFinalTenSeconds && hasProgress;
+  const isFinalMinutePulse = !isPaused && isFinalMinute && !isFinalTenSeconds && hasProgress;
+  const isRingPulseActive = isFinalTenPulse || isFinalMinutePulse;
 
   return (
     <div
@@ -44,6 +49,33 @@ export const CountdownProgressRing: React.FC<CountdownProgressRingProps> = ({
       style={{ width: `${size}px`, height: `${size}px` }}
       className={`relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
     >
+      {isRingPulseActive && (
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 pointer-events-none ${
+            isFinalTenPulse ? 'animate-ring-halo-10s' : 'animate-ring-halo-60s'
+          }`}
+        >
+          <svg
+            width={size}
+            height={size}
+            viewBox={`0 0 ${size} ${size}`}
+            className="w-full h-full -rotate-90"
+          >
+            <circle
+              cx={center}
+              cy={center}
+              r={geometry.radius}
+              fill="none"
+              strokeWidth={strokeWidth + (isFinalTenPulse ? 7 : 5)}
+              strokeDasharray={geometry.circumference}
+              strokeDashoffset={geometry.dashOffset}
+              strokeLinecap="round"
+              className={`${glowClassName || progressClassName} blur-[4px] transition-[stroke-dashoffset,stroke] duration-1000 ease-linear`}
+            />
+          </svg>
+        </div>
+      )}
       <svg
         width={size}
         height={size}
@@ -70,7 +102,13 @@ export const CountdownProgressRing: React.FC<CountdownProgressRingProps> = ({
             strokeDashoffset={geometry.dashOffset}
             strokeLinecap="round"
             className={`${glowClassName} blur-[2px] will-change-[stroke-dashoffset] transition-[stroke-dashoffset,stroke,opacity] duration-1000 ease-linear ${
-              isPaused ? 'opacity-30' : isFinalTenSeconds ? 'opacity-90 animate-pulse' : 'opacity-50'
+              isPaused
+                ? 'opacity-30'
+                : isFinalTenPulse
+                ? 'animate-ring-glow-10s'
+                : isFinalMinutePulse
+                ? 'animate-ring-glow-60s'
+                : 'opacity-50'
             }`}
           />
         )}
@@ -85,7 +123,13 @@ export const CountdownProgressRing: React.FC<CountdownProgressRingProps> = ({
           strokeLinecap="round"
           className={`${progressClassName} will-change-[stroke-dashoffset] transition-[stroke-dashoffset,stroke,opacity] duration-1000 ease-linear ${
             isPaused ? 'opacity-70' : 'opacity-100'
-          } ${isFinalTenSeconds ? 'animate-pulse' : ''}`}
+          } ${
+            isFinalTenPulse
+              ? 'animate-ring-stroke-10s'
+              : isFinalMinutePulse
+              ? 'animate-ring-stroke-60s'
+              : ''
+          }`}
         />
       </svg>
       <div className="relative z-10 flex flex-col items-center justify-center text-center px-3 max-w-full">

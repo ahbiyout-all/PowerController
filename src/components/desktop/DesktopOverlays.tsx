@@ -105,6 +105,7 @@ export interface DesktopOverlaysProps {
   skipUpdateVersion: (tag: string) => void;
   rules: ScheduleRuleItem[];
   showInAppToast: (msg: string) => void;
+  busyGuardReason?: string | null;
 }
 
 export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
@@ -194,6 +195,7 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
   skipUpdateVersion,
   rules,
   showInAppToast,
+  busyGuardReason = null,
 }) => (
   <>
     <DesktopSettingsModal
@@ -332,6 +334,7 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       onPause={pauseTimer}
       onExtend={(deltaSec) => addPresetTime(deltaSec)}
       onDismiss={() => setFinalWarningDismissed(true)}
+      busyGuardReason={busyGuardReason}
     />
 
     <UpdateModal

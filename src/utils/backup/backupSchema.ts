@@ -2,6 +2,8 @@ import { SoundTheme, ThemeType } from '../../types';
 import type { AlarmClockSettings } from '../alarmClockHelpers';
 import type { AppLang } from '../i18n';
 import type { CompactWidgetDesign } from '../../components/compact/CompactWidgetShared';
+import type { PreShutdownGuardConfig } from '../preShutdownGuards';
+import type { CustomQuickPreset } from '../quickPresets';
 
 export const BACKUP_SCHEMA_VERSION = 1 as const;
 export const BACKUP_APP_ID = 'PowerController' as const;
@@ -33,6 +35,7 @@ export const STORAGE_KEYS = {
   webRules: 'system_power_scheduler_rules_v2',
   desktopRules: 'power_desktop_schedule_rules',
   favorites: 'system_power_favorites',
+  preShutdownGuards: 'power_pre_shutdown_guards_v1',
 } as const;
 
 export const VALID_THEMES: ReadonlyArray<ThemeType> = ['dark', 'gray', 'white', 'beige'];
@@ -96,6 +99,8 @@ export interface BackupPreferences {
   selectedFont?: string;
   graceSeconds?: number;
   forceCloseEnabled?: boolean;
+  preShutdownGuards?: PreShutdownGuardConfig;
+  customPresets?: CustomQuickPreset[];
 }
 
 export interface PowerControllerBackupV1 {
@@ -138,6 +143,9 @@ export interface BackupPreviewSummary {
   widgetDesign?: CompactWidgetDesign;
   graceSeconds?: number;
   forceCloseEnabled?: boolean;
+  preShutdownGuardEnabled?: boolean;
+  preShutdownGuardAppsCount?: number;
+  customPresetsCount?: number;
 }
 
 export interface MergeListResult {
@@ -187,6 +195,8 @@ export function countBackupPreferences(p: BackupPreferences = {}): number {
   if (p.selectedFont) count++;
   if (typeof p.graceSeconds === 'number') count++;
   if (typeof p.forceCloseEnabled === 'boolean') count++;
+  if (p.preShutdownGuards) count++;
+  if (Array.isArray(p.customPresets)) count++;
   return count;
 }
 
@@ -207,6 +217,9 @@ export function summarizeBackupSnapshot(snapshot: PowerControllerBackupV1): Back
     widgetDesign: p.widgetDesign,
     graceSeconds: p.graceSeconds,
     forceCloseEnabled: p.forceCloseEnabled,
+    preShutdownGuardEnabled: p.preShutdownGuards ? p.preShutdownGuards.enabled : undefined,
+    preShutdownGuardAppsCount: p.preShutdownGuards ? p.preShutdownGuards.protectedApps.length : undefined,
+    customPresetsCount: Array.isArray(p.customPresets) ? p.customPresets.length : undefined,
   };
 }
 

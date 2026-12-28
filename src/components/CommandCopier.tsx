@@ -193,10 +193,37 @@ export default function CommandCopier({ mode, durationSeconds, lang = 'ko', them
     }
   };
 
-  const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyErrorId(null);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) {
+          setCopyErrorId(null);
+          setCopiedId(id);
+          setTimeout(() => setCopiedId(null), 2000);
+          return;
+        }
+      } catch {
+        // Fallback copy unavailable
+      }
+      setCopiedId(null);
+      setCopyErrorId(id);
+      setTimeout(() => setCopyErrorId(null), 2500);
+    }
   };
 
   const getModeLabel = () => {
@@ -283,40 +310,58 @@ export default function CommandCopier({ mode, durationSeconds, lang = 'ko', them
       </div>
 
       <div className="space-y-3 text-left">
-        {getCommands().map((cmd) => (
-          <div key={cmd.id} className={`relative group rounded-lg p-2.5 border transition-all duration-300 ${currentCopierTheme.item}`}>
-            <div className="flex items-center justify-between mb-1">
-              <span className={`text-[11px] font-bold block ${
-                theme === 'white' ? 'text-[#0f172a]' : theme === 'beige' ? 'text-[#4a3e2b]' : 'text-gray-200'
-              }`}>
-                {cmd.name}
-              </span>
-              <button
-                id={`btn-copy-${cmd.id}`}
-                type="button"
-                onClick={() => handleCopy(cmd.id, cmd.code)}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors cursor-pointer"
-                title={lang === 'en' ? 'Copy Command' : '명령어 복사'}
-                aria-label={lang === 'en' ? `Copy ${cmd.name}` : `${cmd.name} 복사`}
-              >
-                {copiedId === cmd.id ? (
-                  <Check className="w-3.5 h-3.5 text-green-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-            
-            <pre className={`font-mono text-[11px] overflow-x-auto whitespace-pre no-scrollbar pr-8 py-1.5 font-medium px-1.5 rounded border ${currentCopierTheme.pre}`}>
-              {cmd.code}
-            </pre>
-            
-            <p className="text-[10.5px] text-gray-400 dark:text-gray-500 mt-1 flex items-center gap-1">
-              <Info className="w-3 h-3 flex-shrink-0" />
-              <span>{cmd.desc}</span>
-            </p>
+        {getCommands().length === 0 ? (
+          <div className={`rounded-lg p-3 border text-xs ${currentCopierTheme.item}`}>
+            {lang === 'en'
+              ? 'Alarm mode runs inside the app and does not require a host OS power CLI script.'
+              : '알람 모드는 앱 내부 사운드 알림으로 동작하므로 별도의 OS 전원 CLI 명령어가 필요하지 않습니다.'}
           </div>
-        ))}
+        ) : (
+          getCommands().map((cmd) => (
+            <div key={cmd.id} className={`relative group rounded-lg p-2.5 border transition-all duration-300 ${currentCopierTheme.item}`}>
+              <div className="flex items-center justify-between mb-1">
+                <span className={`text-[11px] font-bold block ${
+                  theme === 'white' ? 'text-[#0f172a]' : theme === 'beige' ? 'text-[#4a3e2b]' : 'text-gray-200'
+                }`}>
+                  {cmd.name}
+                </span>
+                <button
+                  id={`btn-copy-${cmd.id}`}
+                  type="button"
+                  onClick={() => { void handleCopy(cmd.id, cmd.code); }}
+                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100 transition-colors cursor-pointer"
+                  title={
+                    copyErrorId === cmd.id
+                      ? lang === 'en'
+                        ? 'Copy failed — select manually'
+                        : '복사 실패 — 직접 선택해 복사하세요'
+                      : lang === 'en'
+                      ? 'Copy Command'
+                      : '명령어 복사'
+                  }
+                  aria-label={lang === 'en' ? `Copy ${cmd.name}` : `${cmd.name} 복사`}
+                >
+                  {copiedId === cmd.id ? (
+                    <Check className="w-3.5 h-3.5 text-green-500" />
+                  ) : copyErrorId === cmd.id ? (
+                    <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+              
+              <pre className={`font-mono text-[11px] overflow-x-auto whitespace-pre no-scrollbar pr-8 py-1.5 font-medium px-1.5 rounded border ${currentCopierTheme.pre}`}>
+                {cmd.code}
+              </pre>
+              
+              <p className="text-[10.5px] text-gray-400 dark:text-gray-500 mt-1 flex items-center gap-1">
+                <Info className="w-3 h-3 flex-shrink-0" />
+                <span>{cmd.desc}</span>
+              </p>
+            </div>
+          ))
+        )}
       </div>
 
       <div className={`mt-3 flex items-start gap-1.5 p-2 rounded border text-left ${currentCopierTheme.warning}`}>

@@ -132,9 +132,10 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
       foundMap.set(ip, { ...item, mac: item.mac || arp.get(ip) || '' });
     }
     await runPool(candidates, 32, async ip => {
-      const probe = await probeTcpPort(ip, port, 280);
+      const targetPort = fleetRoster.get(ip)?.port || port;
+      const probe = await probeTcpPort(ip, targetPort, 280);
       if (!probe.reachable) return;
-      const ack = await sendRawTcpJson(ip, port, probePayload, 900);
+      const ack = await sendRawTcpJson(ip, targetPort, probePayload, 900);
       if (ack.ok && ack.ackJson && ack.ackJson.pairing_op === 'lan_discover_ack') {
         const appRole = sanitizeText(ack.ackJson.app_role, 24, '');
         const hwid = sanitizeText(ack.ackJson.hwid, 32, '');
@@ -142,7 +143,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
         if (appRole !== 'client' && hwid === serverHwid() && ip !== '127.0.0.1') return;
         foundMap.set(ip, {
           ip,
-          port: parsePort(ack.ackJson.tcp_port, port),
+          port: parsePort(ack.ackJson.tcp_port, targetPort),
           hwid,
           hostname: sanitizeText(ack.ackJson.hostname, 64, ip),
           mac: normalizeMac(ack.ackJson.mac) || arp.get(ip) || '',
@@ -212,8 +213,30 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
       createdUtc: now,
       expiresUtc: now + 180,
     };
+    const prunePairingSessions = (curNow: number) => {
+      for (const [id, s] of pairingSessions.entries()) {
+        if (s.status === 'awaiting_approval' && curNow > s.expiresUtc) {
+          s.status = 'expired';
+        }
+        if (s.status !== 'awaiting_approval' && curNow > s.expiresUtc + 300) {
+          pairingSessions.delete(id);
+        }
+      }
+    };
+
+    prunePairingSessions(now);
     pairingSessions.set(reqId, sess);
-    broadcastWsEvent({ event: 'pairing_update', req_id: reqId, target_ip: targetIp, status: 'awaiting_approval', sas_code: sasCode });
+    broadcastWsEvent({
+      event: 'pairing_update',
+      req_id: reqId,
+      target_ip: targetIp,
+      client_hwid: clientHwid,
+      client_hostname: clientHostname,
+      sas_code: sasCode,
+      status: 'awaiting_approval',
+      created_utc: sess.createdUtc,
+      expires_utc: sess.expiresUtc,
+    });
 
     res.json({
       ok: true,
@@ -229,9 +252,13 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
   router.get('/api/fleet/pairing-requests', (_req, res) => {
     const now = Math.floor(Date.now() / 1000);
     const list = [];
-    for (const s of pairingSessions.values()) {
+    for (const [id, s] of pairingSessions.entries()) {
       if (s.status === 'awaiting_approval' && now > s.expiresUtc) {
         s.status = 'expired';
+      }
+      if (s.status !== 'awaiting_approval' && now > s.expiresUtc + 300) {
+        pairingSessions.delete(id);
+        continue;
       }
       list.push({
         req_id: s.reqId,

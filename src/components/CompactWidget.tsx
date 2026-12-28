@@ -9,7 +9,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { PowerMode, TimerState } from '../types';
-import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { isFinalMinutePulseActive, isFinalTenSecondsActive } from '../utils/timerHelpers';
 import {
   formatEstimatedCompletionTime,
   resolveCompactPrimaryAction,
@@ -160,6 +160,7 @@ export default function CompactWidget({
 
   const etaInfo = formatEstimatedCompletionTime(secondsRemaining, new Date(nowTick), lang);
   const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
+  const isFinalMinute = isFinalMinutePulseActive(timerState, secondsRemaining);
   const minimalPrimaryAction = resolveCompactPrimaryAction(timerState);
 
   const renderConfigDrawer = (forceDark = false) => (
@@ -239,6 +240,7 @@ export default function CompactWidget({
     secondsRemaining,
     totalSeconds,
     isWarningActive,
+    isFinalMinute,
     isFinalTenSeconds,
     isPaused: timerState === 'paused',
     isLightTheme,

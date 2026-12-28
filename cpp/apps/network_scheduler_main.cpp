@@ -51,6 +51,7 @@ struct FleetHostRecord {
     std::string hostname;
     std::string hwid;
     std::string group = "Default";
+    std::string tags;
     int row = 1;
     int col = 1;
     std::string memo;
@@ -158,6 +159,7 @@ std::string serializeHostJson(const FleetHostRecord& h) {
         << "\", \"hostname\": \"" << pc_v3::jsonEscape(h.hostname)
         << "\", \"hwid\": \"" << pc_v3::jsonEscape(h.hwid)
         << "\", \"group\": \"" << pc_v3::jsonEscape(h.group)
+        << "\", \"tags\": \"" << pc_v3::jsonEscape(h.tags)
         << "\", \"row\": " << h.row
         << ", \"col\": " << h.col
         << ", \"memo\": \"" << pc_v3::jsonEscape(h.memo)
@@ -229,6 +231,7 @@ void loadFleetRoster(FleetControlState& state) {
         rec.hostname = pc_v3::jsonExtractString(line, "hostname").value_or(*ip);
         rec.hwid = pc_v3::jsonExtractString(line, "hwid").value_or("");
         rec.group = pc_v3::jsonExtractString(line, "group").value_or("Default");
+        rec.tags = pc_v3::jsonExtractString(line, "tags").value_or("");
         rec.row = static_cast<int>(pc_v3::jsonExtractInt64(line, "row").value_or(1));
         rec.col = static_cast<int>(pc_v3::jsonExtractInt64(line, "col").value_or(seq));
         rec.memo = pc_v3::jsonExtractString(line, "memo").value_or("");
@@ -409,7 +412,7 @@ int main(int argc, char** argv) {
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
-            "AhBiYout-all", "PowerController", "3.1.0", "PowerNetworkScheduler_Setup_"
+            "AhBiYout-all", "PowerController", "3.3.2", "PowerNetworkScheduler_Setup_"
         );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
@@ -420,7 +423,7 @@ int main(int argc, char** argv) {
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
                 req.asset_prefix = "PowerNetworkScheduler_Setup_";
-                req.current_version = "3.1.0";
+                req.current_version = "3.3.2";
                 req.relaunch_app = "PowerNetworkScheduler.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
@@ -432,7 +435,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.1.0)" : rel.error_message) << std::endl;
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.3.2)" : rel.error_message) << std::endl;
         return 0;
     }
 
@@ -970,7 +973,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::NetworkScheduler;
     host_cfg.app_title = "PowerNetworkScheduler v3.0 Commercial Control Tower";
-    host_cfg.app_version = "3.1.0";
+    host_cfg.app_version = "3.3.2";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.data_dir_name = "PowerNetworkScheduler";
@@ -1402,7 +1405,8 @@ int main(int argc, char** argv) {
                     std::lock_guard<std::mutex> lk(fleet.roster_mtx);
                     auto& rec = fleet.hosts[ip];
                     rec.ip = ip;
-                    rec.port = static_cast<uint16_t>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "port").value_or(9988), 1, 65535));
+                    rec.port = static_cast<uint16_t>(std::clamp<int64_t>(
+                        jsonExtractInt64(rpc_json, "port").value_or(rec.port > 0 ? rec.port : 9988), 1, 65535));
                     std::string req_mac = jsonExtractString(rpc_json, "mac").value_or("");
                     if (!req_mac.empty()) rec.mac = req_mac;
                     else if (rec.mac.empty()) rec.mac = NetV3Transport::lookupArpMac(ip);
@@ -1414,6 +1418,7 @@ int main(int argc, char** argv) {
                     else if (rec.seat_no.empty()) rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
                     std::string req_group = jsonExtractString(rpc_json, "group").value_or("");
                     if (!req_group.empty()) rec.group = req_group;
+                    if (auto req_tags = jsonExtractString(rpc_json, "tags")) rec.tags = *req_tags;
                     rec.row = static_cast<int>(jsonExtractInt64(rpc_json, "row").value_or(rec.row > 0 ? rec.row : 1));
                     rec.col = static_cast<int>(jsonExtractInt64(rpc_json, "col").value_or(rec.col > 0 ? rec.col : static_cast<int>(fleet.hosts.size())));
                     if (auto m = jsonExtractString(rpc_json, "memo")) rec.memo = *m;
@@ -1651,8 +1656,12 @@ int main(int argc, char** argv) {
                             rec.last_error.clear();
                             rec.last_seen_utc = CryptoV3::currentUtcSeconds();
                             rec.last_ack = item.message;
+                            bool ack_has_rules_count = false;
                             if (!item.ack_plain_json.empty()) {
-                                if (auto rc = jsonExtractInt64(item.ack_plain_json, "rules_count")) rec.rules_count = static_cast<int>(*rc);
+                                if (auto rc = jsonExtractInt64(item.ack_plain_json, "rules_count")) {
+                                    rec.rules_count = static_cast<int>(*rc);
+                                    ack_has_rules_count = true;
+                                }
                                 if (auto tr = jsonExtractBool(item.ack_plain_json, "timer_running")) rec.timer_running = *tr;
                                 if (auto tp = jsonExtractBool(item.ack_plain_json, "timer_paused")) rec.timer_paused = *tp;
                                 if (auto rem = jsonExtractInt64(item.ack_plain_json, "remaining_seconds")) rec.remaining_seconds = static_cast<int>(*rem);
@@ -1660,10 +1669,11 @@ int main(int argc, char** argv) {
                                 if (auto hn = jsonExtractString(item.ack_plain_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
                                 if (auto mc = jsonExtractString(item.ack_plain_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
                                 if (auto hw = jsonExtractString(item.ack_plain_json, "hwid"); hw && !hw->empty()) rec.hwid = *hw;
-                            } else if (kind == "clear") {
+                            }
+                            if (kind == "clear") {
                                 rec.rules_count = 0;
                                 fleet.cached_rules_by_ip[item.ip] = "[]";
-                            } else if (kind == "profile") {
+                            } else if (kind == "profile" && !ack_has_rules_count) {
                                 int added_n = rules_arr.has_value() ? std::max(rules_added, countJsonArrayObjects(*rules_arr)) : rules_added;
                                 rec.rules_count += added_n;
                             }

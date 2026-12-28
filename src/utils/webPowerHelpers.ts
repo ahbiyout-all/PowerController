@@ -128,69 +128,86 @@ export async function collectStartupTodayTasks(): Promise<any[]> {
   const dayNamesEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const todays: any[] = [];
 
-  const stored = localStorage.getItem('system_power_scheduler_rules_v2');
-  if (stored) {
-    const parsedRules = JSON.parse(stored);
-    if (Array.isArray(parsedRules)) {
-      parsedRules.forEach((r: any) => {
-        if (!r.isActive) return;
-        if (
-          r.type === 'daily' ||
-          (r.type === 'weekly' && Array.isArray(r.days) && r.days.includes(todayDayOfWeek)) ||
-          (r.type === 'once' && r.date === todayDateStr) ||
-          r.type === 'interval'
-        ) {
-          todays.push(r);
-        }
-      });
+  const isWeekday = todayDayOfWeek >= 1 && todayDayOfWeek <= 5;
+  const isWeekend = todayDayOfWeek === 0 || todayDayOfWeek === 6;
+
+  try {
+    const stored = localStorage.getItem('system_power_scheduler_rules_v2');
+    if (stored) {
+      const parsedRules = JSON.parse(stored);
+      if (Array.isArray(parsedRules)) {
+        parsedRules.forEach((r: any) => {
+          if (!r || !r.isActive) return;
+          if (
+            r.type === 'daily' ||
+            (r.type === 'weekly' && Array.isArray(r.days) && r.days.includes(todayDayOfWeek)) ||
+            (r.type === 'once' && r.date === todayDateStr) ||
+            r.type === 'interval'
+          ) {
+            todays.push(r);
+          }
+        });
+      }
     }
+  } catch {
+    // Ignore malformed web scheduler rules JSON
   }
 
   if (isCppWebView2Runtime()) {
-    const resp = await invokeCppHostRpc<{ ok: boolean; rules?: Array<Record<string, unknown>> }>('get_rules');
-    if (resp?.ok && Array.isArray(resp.rules)) {
-      resp.rules.forEach(r => {
-        if (r.enabled === false) return;
-        const daysCsv = String(r.days_csv || '0,1,2,3,4,5,6')
-          .split(',')
-          .map(s => s.trim());
-        if (daysCsv.includes(String(todayDayOfWeek))) {
-          todays.push({
-            id: String(r.id || ''),
-            label: String(r.name || r.rule_name || 'Scheduled Rule'),
-            type: 'daily',
-            mode: r.cmd === 'reboot' ? 'restart' : String(r.cmd || 'shutdown'),
-            time: String(r.time || '18:00'),
-            isActive: true,
-          });
-        }
-      });
-    }
-  } else if (todays.length === 0) {
-    const desktopStored = localStorage.getItem('power_desktop_schedule_rules');
-    if (desktopStored) {
-      const parsed = JSON.parse(desktopStored);
-      if (Array.isArray(parsed)) {
-        parsed.forEach((r: any) => {
-          if (!r.enabled) return;
-          const days: string[] = Array.isArray(r.days) ? r.days : [];
-          if (
-            days.includes('매일') ||
-            days.includes('Daily') ||
-            days.includes(dayNamesKo[todayDayOfWeek]) ||
-            days.includes(dayNamesEn[todayDayOfWeek])
-          ) {
+    try {
+      const resp = await invokeCppHostRpc<{ ok: boolean; rules?: Array<Record<string, unknown>> }>('get_rules');
+      if (resp?.ok && Array.isArray(resp.rules)) {
+        resp.rules.forEach(r => {
+          if (r.enabled === false) return;
+          const daysCsv = String(r.days_csv || '0,1,2,3,4,5,6')
+            .split(',')
+            .map(s => s.trim());
+          if (daysCsv.includes(String(todayDayOfWeek))) {
             todays.push({
-              id: r.id,
-              label: r.name,
+              id: String(r.id || ''),
+              label: String(r.name || r.rule_name || 'Scheduled Rule'),
               type: 'daily',
-              mode: r.mode,
-              time: r.time,
+              mode: r.cmd === 'reboot' ? 'restart' : String(r.cmd || 'shutdown'),
+              time: String(r.time || '18:00'),
               isActive: true,
             });
           }
         });
       }
+    } catch {
+      // Ignore native bridge query failure
+    }
+  } else if (todays.length === 0) {
+    try {
+      const desktopStored = localStorage.getItem('power_desktop_schedule_rules');
+      if (desktopStored) {
+        const parsed = JSON.parse(desktopStored);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((r: any) => {
+            if (!r || !r.enabled) return;
+            const days: string[] = Array.isArray(r.days) ? r.days : [];
+            if (
+              days.includes('매일') ||
+              days.includes('Daily') ||
+              days.includes(dayNamesKo[todayDayOfWeek]) ||
+              days.includes(dayNamesEn[todayDayOfWeek]) ||
+              (isWeekday && (days.includes('평일') || days.includes('Weekdays'))) ||
+              (isWeekend && (days.includes('주말') || days.includes('Weekends')))
+            ) {
+              todays.push({
+                id: r.id,
+                label: r.name,
+                type: 'daily',
+                mode: r.mode,
+                time: r.time,
+                isActive: true,
+              });
+            }
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed desktop scheduler rules JSON
     }
   }
 

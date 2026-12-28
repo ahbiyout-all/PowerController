@@ -126,7 +126,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
 
     const totalSeconds = (hours * 3600) + (minutes * 60) + seconds;
     if (totalSeconds <= 0) {
-      setErrorMsg(lang === 'en' ? 'Please set time greater than 0 seconds.' : '시간을 0초 이상으로 설정해주세요.');
+      setErrorMsg(lang === 'en' ? 'Please set time greater than 0 seconds.' : '시간을 1초 이상으로 설정해주세요.');
       return;
     }
 
@@ -168,6 +168,9 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
     e.stopPropagation(); // Avoid triggering the timer launch
     const filtered = favorites.filter(fav => fav.id !== id);
     saveFavorites(filtered);
+    if (editingFavId === id) {
+      resetFavForm();
+    }
   };
 
   const formatDuration = (totalSec: number) => {
@@ -201,7 +204,15 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
         
         <button
           id="btn-toggle-add-fav"
-          onClick={() => setShowAddForm(!showAddForm)}
+          onClick={() => {
+            if (showAddForm) {
+              resetFavForm();
+            } else {
+              setEditingFavId(null);
+              setErrorMsg('');
+              setShowAddForm(true);
+            }
+          }}
           className="text-xs flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium cursor-pointer"
         >
           {showAddForm ? (lang === 'en' ? 'Collapse' : '접기') : (lang === 'en' ? 'Add New' : '추가하기')}

@@ -12,7 +12,7 @@
 $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 ```
-   v 3 . 0 . 1
+   v 3 . 2 . 1
      │   │   └─── PATCH : 하위 호환 버그 수정, 핫픽스, 스타일 교정, 경량 최적화
      │   └─────── MINOR : 하위 호환 신규 기능 추가, UI 컴포넌트 확장, 시스템 모듈 신설
      └─────────── MAJOR : 하위 호환성이 깨지는 대규모 아키텍처 개편, 파괴적 변경
@@ -96,6 +96,9 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 | 버전 | 분류 (Tier) | 릴리즈 일자 | 핵심 변경 요약 |
 | :--- | :--- | :--- | :--- |
+| **v3.2.1** | **PATCH** | 2026-12-27 | 전수 자아성찰(Deep Audit) 1·2차 결함 수정 및 문서/버전 SSOT 정비: `network_scheduler_main.cpp` `clear` 캐시·커스텀 포트 보존, `power_controller_main.cpp` 재정렬·중복 안전 `rkey` 및 `headless_timer_action` 취소 가능 모달, `win32_webview2_host` `Cancel Action` 버튼/안내, `crypto_v3.cpp` `\uXXXX`/서로게이트 페어 및 `U+FFFD` 정규화, `server/wsUpgrade.ts` RFC 6455 버퍼링/1 MB 상한/제어 프레임 방어, `useWebSettingsDraft` 빈 시크릿 기준값, `useFleetRosterActions` CSV 포트/`is_self`/롤백, `useWebRuntimeSync` 분리(`App.tsx` 614라인), `scripts/sync_version.py` 폴백 `3.2.1` 정합화, `TS-40-01` 추가 및 `npm test` `102/102` · API `5/5` · C++20 `10/10` 통과 |
+| **v3.2.0** | **MINOR** | 2026-12-24 | 스마트 사전 종료 가드 & 자동 연기 안전 자동화: 실측 OS 활성 프로세스 텔레메트리(`systemStatus.ts`, `system_telemetry.cpp`), CPU 임계치/보호 앱/자동 연기/최대 횟수 엔진(`preShutdownGuards.ts`, `PreShutdownGuardCard.tsx`, `AutoDeferAlertBanner.tsx`, `FinalWarningOverlay.tsx`), Backup Schema v1 `preShutdownGuards` 호환 확장(`BK-08`), `TS-38`·`TS-39` 검증 |
+| **v3.1.0** | **MINOR** | 2026-12-23 | 커스텀 빠른 프리셋(`TS-35`), 주간 스케줄 타임라인 & 충돌 감지 뷰(`TS-36`), 관제 호스트 그룹 요약·태그 필터·실시간 지연 배지(`TS-37`), `prefers-reduced-motion` 준수 마이크로 인터랙션 및 14차 자아성찰 감사(`95/95` 테스트) |
 | **v3.0.1** | **PATCH** | 2026-12-22 | 5대 핵심 영역 UX·워크플로 고도화(ETA 표시·빠른 예약·규칙/로그 검색·복제·일괄 제어·미니멀 바 재개·웹 업데이트 연동·감사 로그 복사), 원형 SVG 카운트다운 진행 링(`CountdownProgressRing`), 카테고리별 빠른 프리셋 필터(`quickPresets.ts`), 우측 상단 알람 시계 위젯·상단고정 옵션 정리, Windows 트레이 UTF-8 한글 인코딩 보정, 중복 예약 시각 및 비파괴 알람 우선 실행, 사용자 확인 기반 셀프 업데이트 제어(`updateHelpers.ts`), Schema v1 호환 위젯/타이머 설정 백업 확장·충돌 요약·타임스탬프 파일명 내보내기 및 병합/교체·되돌리기(Undo) 무새로고침 실시간 복원(`backupHelpers.ts`, `useBackupRestoreSync.ts`), `scriptGenerators` (`src/utils/scripts/*`)·`backup` (`src/utils/backup/*`)·UI/훅/서버 모듈 분리 및 전수 ARIA/Escape 접근성 감사, 자가 감사 결함 패치(위젯 설정 범위 검증·영속화, 데스크톱 대기 H/M/S 동기화, Express `CUSTOM_PORT` 가드, C++ `self_updater`/빌드/CI `v3.0.1` SSOT 일체화), `React.lazy`/벤더 청크 분할 최적화, `TS-17`~`TS-34` · `SG-01`~`SG-11` · `BK-01`~`BK-07` 단위 테스트(`92/92`) & 문서/SSOT 동기화 |
 | **v3.0.0** | **MAJOR** | 2026-12-16 | 클라이언트·네트워크 관제 C++20 Win32+WebView2 완전 분리 빌드, Commercial v3.0 암호화·ReplayGuard, HWID `PCR3` 라이선스, 동일 PC 자동 연동, P-256 ECDH+SAS 페어링(TCP `9990`), TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화, Win32 네이티브 시스템 트레이 & 백그라운드 타이머, `/MT`·`-static` VC 런타임 독립 정적 링크, 12종 네이티브 DLL 전량 연동 및 5~12차 전수 감사 반영 |
 | **v2.9.2** | **PATCH** | 2026-10-17 | 개별 디바이스 원격 제어판(`DeviceController`) 신설, 브라우저/OS 언어 자동 감지(`KO`/`EN`) 및 동적 다국어 스크립트 주석 생성, 4대 테마 라이트 모드 고대비 전면 보정, Inno Setup Unpacked Multi-File & 방화벽 무음 등록, 전수 코드 감사(Deep Audit) 안정화 |

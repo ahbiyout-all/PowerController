@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Star } from 'lucide-react';
 import type { ScheduleQuickTargetPreset } from '../../utils/uxHelpers';
+import type { ThemeType } from '../../types';
 import {
   getMergedQuickPresetGroups,
   getQuickPresetCategoryMeta,
@@ -16,6 +17,7 @@ import {
 import { CustomQuickPresetModal } from './CustomQuickPresetModal';
 
 export interface DesktopTimeInputsPanelProps {
+  theme?: ThemeType;
   isLight: boolean;
   L: (ko: string, en: string) => string;
   runType: 'timer' | 'schedule';
@@ -38,6 +40,7 @@ export interface DesktopTimeInputsPanelProps {
 }
 
 export const DesktopTimeInputsPanel: React.FC<DesktopTimeInputsPanelProps> = ({
+  theme,
   isLight,
   L,
   runType,
@@ -337,7 +340,7 @@ export const DesktopTimeInputsPanel: React.FC<DesktopTimeInputsPanelProps> = ({
         isOpen={showCustomModal}
         onClose={() => setShowCustomModal(false)}
         lang={langKey}
-        theme={isLight ? 'beige' : 'dark'}
+        theme={theme ?? (isLight ? 'beige' : 'dark')}
         presets={customPresets}
         onSavePresets={setCustomPresets}
         defaultCategory={presetCategory === 'all' ? 'breaks' : presetCategory}

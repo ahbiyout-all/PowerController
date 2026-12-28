@@ -184,6 +184,14 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
             << "\"battery_level\": " << s.battery_level << ", "
             << "\"battery_charging\": " << (s.battery_charging ? "true" : "false") << ", "
             << "\"battery_status\": \"" << jsonEscape(s.battery_status) << "\", "
+            << "\"active_processes\": [";
+        for (size_t i = 0; i < s.active_processes.size(); ++i) {
+            if (i > 0) oss << ", ";
+            oss << "\"" << jsonEscape(s.active_processes[i]) << "\"";
+        }
+        oss << "], "
+            << "\"net_io_kbps\": " << s.net_io_kbps << ", "
+            << "\"disk_io_kbps\": " << s.disk_io_kbps << ", "
             << "\"platform\": \"" << jsonEscape(s.platform) << "\"}";
         return oss.str();
     }

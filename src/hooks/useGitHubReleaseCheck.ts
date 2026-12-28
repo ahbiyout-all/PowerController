@@ -56,6 +56,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
   const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
   const [hasUpdate, setHasUpdate] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [confirmOnOpen, setConfirmOnOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -123,6 +124,8 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
   const checkUpdate = useCallback(
     async (isManualCheck = true) => {
       setIsChecking(true);
+      setCheckError(null);
+      let nativeError: string | null = null;
       try {
         const currentPrefs = loadAutoUpdatePrefs();
         if (isCppWebView2Runtime()) {
@@ -138,9 +141,11 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
             installer_filename?: string;
             expected_sha256?: string;
             body?: string;
+            message?: string;
           }>('check_for_updates', { asset_prefix: meta.assetPrefix }, 15000);
 
           if (rpc?.ok && rpc.latest_tag) {
+            setCheckError(null);
             const release: ReleaseInfo = {
               tagName: rpc.latest_tag,
               name: rpc.release_name || rpc.latest_tag,
@@ -175,6 +180,9 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
             }
             return;
           }
+          if (rpc && !rpc.ok && rpc.message) {
+            nativeError = rpc.message;
+          }
         }
 
         const res = await fetch(
@@ -184,6 +192,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
           }
         );
         if (res.ok) {
+          setCheckError(null);
           const data = await res.json();
           const tag = (data.tag_name || '').trim();
           const exeAsset = Array.isArray(data.assets)
@@ -194,13 +203,37 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
                   a.name.toLowerCase().endsWith('.exe')
               )
             : undefined;
+          const installerName = exeAsset?.name || `${meta.assetPrefix}${tag}.exe`;
+          const bodyStr = typeof data.body === 'string' ? data.body : '';
+          const altPrefix = meta.assetPrefix.toLowerCase().includes('networkscheduler')
+            ? 'powercontroller_setup_'
+            : 'powernetworkscheduler_setup_';
+          let extractedSha: string | undefined;
+          let sawOtherAppSha = false;
+          for (const line of bodyStr.split(/\r?\n/)) {
+            const lowerLine = line.toLowerCase();
+            const match = line.match(/\b([0-9a-fA-F]{64})\b/);
+            if (!match) continue;
+            if (lowerLine.includes(installerName.toLowerCase()) || lowerLine.includes(meta.assetPrefix.toLowerCase())) {
+              extractedSha = match[1].toLowerCase();
+              break;
+            }
+            if (lowerLine.includes(altPrefix)) {
+              sawOtherAppSha = true;
+            }
+          }
+          if (!extractedSha && !sawOtherAppSha) {
+            const generic = bodyStr.match(/sha-?256[^0-9a-fA-F]{0,32}([0-9a-fA-F]{64})/i);
+            if (generic) extractedSha = generic[1].toLowerCase();
+          }
           const release: ReleaseInfo = {
             tagName: tag,
             name: data.name || tag,
             publishedAt: data.published_at || '',
             htmlUrl: data.html_url || GITHUB_RELEASES_URL,
-            body: data.body || '',
-            installerFilename: exeAsset?.name || `${meta.assetPrefix}${tag}.exe`,
+            body: bodyStr,
+            installerFilename: installerName,
+            expectedSha256: extractedSha,
             downloadUrl:
               exeAsset?.browser_download_url ||
               `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/${tag}/${meta.assetPrefix}${tag}.exe`,
@@ -227,9 +260,12 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
           } else {
             setDismissed(false);
           }
+        } else {
+          setCheckError(nativeError || `GitHub HTTP status ${res.status}`);
         }
-      } catch {
-        // Offline or rate limited - ignore silently
+      } catch (err) {
+        const errMsg = err instanceof Error && err.message ? err.message : 'Network error while checking GitHub Releases';
+        setCheckError(nativeError || errMsg);
       } finally {
         setIsChecking(false);
       }
@@ -247,6 +283,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
     latestRelease,
     hasUpdate,
     isChecking,
+    checkError,
     showModal,
     setShowModal,
     confirmOnOpen,

@@ -13,6 +13,9 @@ export interface SystemTelemetrySnapshot {
   };
   uptime: number;
   platform: string;
+  activeProcesses?: string[];
+  netIoKBps?: number;
+  diskIoKBps?: number;
 }
 
 export function useSystemTelemetry(pollIntervalMs: number = 3000): SystemTelemetrySnapshot | null {
@@ -79,6 +82,9 @@ export function useSystemTelemetry(pollIntervalMs: number = 3000): SystemTelemet
           battery_level?: number;
           battery_charging?: boolean;
           battery_status?: string;
+          active_processes?: string[];
+          net_io_kbps?: number;
+          disk_io_kbps?: number;
         }>('get_system_telemetry', {}, 2000);
         if (cancelled) return;
         if (res?.ok) {
@@ -113,6 +119,15 @@ export function useSystemTelemetry(pollIntervalMs: number = 3000): SystemTelemet
               : undefined,
             uptime: res.uptime_sec ?? 0,
             platform: res.platform || 'win32',
+            activeProcesses: Array.isArray(res.active_processes)
+              ? res.active_processes.filter((p): p is string => typeof p === 'string')
+              : [],
+            ...(typeof res.net_io_kbps === 'number' && Number.isFinite(res.net_io_kbps) && res.net_io_kbps >= 0
+              ? { netIoKBps: Math.round(res.net_io_kbps * 10) / 10 }
+              : {}),
+            ...(typeof res.disk_io_kbps === 'number' && Number.isFinite(res.disk_io_kbps) && res.disk_io_kbps >= 0
+              ? { diskIoKBps: Math.round(res.disk_io_kbps * 10) / 10 }
+              : {}),
           });
         }
         return;
@@ -123,15 +138,32 @@ export function useSystemTelemetry(pollIntervalMs: number = 3000): SystemTelemet
         if (cancelled) return;
         if (res.ok) {
           const data = await res.json();
+          const activeProcesses = Array.isArray(data.activeProcesses)
+            ? data.activeProcesses.filter((p: unknown): p is string => typeof p === 'string')
+            : [];
+          const netIoKBps =
+            typeof data.netIoKBps === 'number' && Number.isFinite(data.netIoKBps) && data.netIoKBps >= 0
+              ? Math.round(data.netIoKBps * 10) / 10
+              : undefined;
+          const diskIoKBps =
+            typeof data.diskIoKBps === 'number' && Number.isFinite(data.diskIoKBps) && data.diskIoKBps >= 0
+              ? Math.round(data.diskIoKBps * 10) / 10
+              : undefined;
+          const ioExtras = {
+            ...(netIoKBps !== undefined ? { netIoKBps } : {}),
+            ...(diskIoKBps !== undefined ? { diskIoKBps } : {}),
+          };
           if (data.battery === null || data.powerSource === 'AC Power (No Battery)') {
             serverConfirmsNoBattery = true;
-            setSystemStatus({ ...data, battery: undefined });
+            setSystemStatus({ ...data, battery: undefined, activeProcesses, ...ioExtras });
           } else if (data.battery) {
             serverConfirmsNoBattery = false;
-            setSystemStatus(data);
+            setSystemStatus({ ...data, activeProcesses, ...ioExtras });
           } else if (batteryManager) {
             setSystemStatus({
               ...data,
+              activeProcesses,
+              ...ioExtras,
               battery: {
                 level: Math.round((batteryManager.level ?? 1) * 100),
                 charging: Boolean(batteryManager.charging),
@@ -139,7 +171,7 @@ export function useSystemTelemetry(pollIntervalMs: number = 3000): SystemTelemet
               },
             });
           } else {
-            setSystemStatus({ ...data, battery: undefined });
+            setSystemStatus({ ...data, battery: undefined, activeProcesses, ...ioExtras });
           }
         } else {
           setSystemStatus(null);

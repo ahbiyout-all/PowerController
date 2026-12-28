@@ -3,8 +3,11 @@ import { soundEngine } from '../utils/soundEngine';
 import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole, postCppHostRpc } from '../utils/cppWebViewBridge';
 import { computeExtendedRemainingSeconds } from '../utils/timerHelpers';
 import { formatDigitalTime } from '../utils/desktopHelpers';
+import { evaluatePreShutdownGuards } from '../utils/preShutdownGuards';
 import type { SoundTheme } from '../types';
 import type { DesktopSoundTrigger } from '../components/DesktopSettingsModal';
+import type { SystemTelemetrySnapshot } from './useSystemTelemetry';
+import { usePreShutdownGuards } from './usePreShutdownGuards';
 
 export interface UseDesktopTimerStateParams {
   lockedRole?: NativeAppRole | null;
@@ -13,6 +16,7 @@ export interface UseDesktopTimerStateParams {
   L: (ko: string, en: string) => string;
   currentSoundTheme: SoundTheme;
   soundFeedbackEnabled: boolean;
+  systemStatus?: SystemTelemetrySnapshot | null;
   playSoundEffect: (trigger: DesktopSoundTrigger) => void;
   setLogs: React.Dispatch<React.SetStateAction<string[]>>;
   showInAppToast: (msg: string) => void;
@@ -26,6 +30,7 @@ export function useDesktopTimerState({
   L,
   currentSoundTheme,
   soundFeedbackEnabled,
+  systemStatus = null,
   playSoundEffect,
   setLogs,
   showInAppToast,
@@ -44,6 +49,21 @@ export function useDesktopTimerState({
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [isTimerPaused, setIsTimerPaused] = useState(false);
   const wasTimerRunningRef = useRef(false);
+
+  const systemStatusRef = useRef<SystemTelemetrySnapshot | null>(systemStatus);
+  systemStatusRef.current = systemStatus;
+
+  const {
+    guardConfig,
+    guardConfigRef,
+    updateGuardConfig,
+    deferNotice,
+    defersUsedRef,
+    liveEvaluation: guardEvaluation,
+    recordAutoDefer,
+    resetDeferralSession,
+    dismissDeferralBanner,
+  } = usePreShutdownGuards(systemStatus, powerMode);
 
   useEffect(() => {
     const justStopped = wasTimerRunningRef.current && !isTimerRunning;
@@ -96,9 +116,10 @@ export function useDesktopTimerState({
     return () => clearInterval(interval);
   }, [isTimerRunning, isTimerPaused]);
 
-  const triggerActionDone = async () => {
+  const triggerActionDone = async (overrideMode?: typeof powerMode) => {
+    const activeMode = overrideMode ?? powerMode;
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
-    if (powerMode === 'alarm') {
+    if (activeMode === 'alarm') {
       soundEngine.play(currentSoundTheme, 'timerAlarm');
       setLogs(prev => [
         isEn
@@ -111,7 +132,7 @@ export function useDesktopTimerState({
     }
 
     if (isCppWebView2Runtime()) {
-      const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
+      const nativeAction = activeMode === 'restart' ? 'reboot' : activeMode;
       const resp = await invokeCppHostRpc<{ id: string; ok: boolean; message?: string }>('native_power_action', {
         action: nativeAction,
         grace_sec: 0,
@@ -121,20 +142,20 @@ export function useDesktopTimerState({
         soundEngine.play(currentSoundTheme, 'actionSuccess');
         setLogs(prev => [
           isEn
-            ? `[${timestamp}] [Native Power Executed] Win32 API '${powerMode}' invoked (Force: ${forceClose ? '/f' : 'off'}).`
-            : `[${timestamp}] [실제 전원 실행] Win32 API '${powerMode}' 명령을 실행했습니다. (강제 닫기: ${forceClose ? '/f' : '없음'})`,
+            ? `[${timestamp}] [Native Power Executed] Win32 API '${activeMode}' invoked (Force: ${forceClose ? '/f' : 'off'}).`
+            : `[${timestamp}] [실제 전원 실행] Win32 API '${activeMode}' 명령을 실행했습니다. (강제 닫기: ${forceClose ? '/f' : '없음'})`,
           ...prev.slice(0, 49),
         ]);
-        showInAppToast(L(`[실행 완료] 시스템 ${powerMode} 동작이 시작되었습니다.`, `[Executed] System ${powerMode} started.`));
+        showInAppToast(L(`[실행 완료] 시스템 ${activeMode} 동작이 시작되었습니다.`, `[Executed] System ${activeMode} started.`));
       } else {
         soundEngine.play(currentSoundTheme, 'warningTick');
         setLogs(prev => [
           isEn
-            ? `[${timestamp}] [Native Power Error] Failed to execute '${powerMode}': ${resp?.message || 'Privilege or OS error'}`
-            : `[${timestamp}] [전원 실행 실패] '${powerMode}' 실행 오류: ${resp?.message || '권한 또는 OS 오류'}`,
+            ? `[${timestamp}] [Native Power Error] Failed to execute '${activeMode}': ${resp?.message || 'Privilege or OS error'}`
+            : `[${timestamp}] [전원 실행 실패] '${activeMode}' 실행 오류: ${resp?.message || '권한 또는 OS 오류'}`,
           ...prev.slice(0, 49),
         ]);
-        showInAppToast(L(`전원 동작(${powerMode}) 실행에 실패했습니다.`, `Failed to execute ${powerMode}.`));
+        showInAppToast(L(`전원 동작(${activeMode}) 실행에 실패했습니다.`, `Failed to execute ${activeMode}.`));
       }
       return;
     }
@@ -148,13 +169,77 @@ export function useDesktopTimerState({
     ]);
     showInAppToast(
       L(
-        `[타이머 만료] ${powerMode} (실제 OS 전원 제어는 설치형 앱에서 실행됩니다)`,
-        `[Timer Ended] ${powerMode} (Native OS power action runs in installed app)`
+        `[타이머 만료] ${activeMode} (실제 OS 전원 제어는 설치형 앱에서 실행됩니다)`,
+        `[Timer Ended] ${activeMode} (Native OS power action runs in installed app)`
       )
     );
   };
 
   const prevDesktopSecRef = useRef<number>(remainingSeconds);
+
+  const deferCountdown = (
+    targetMode: typeof powerMode,
+    source: 'timer' | 'rule',
+    matchedProcesses: string[],
+    cpuBusy: boolean,
+    cpuPct: number,
+    reasonEn: string,
+    reasonKo: string,
+    ruleLabel?: string,
+    extra?: {
+      networkBusy?: boolean;
+      networkKBps?: number | null;
+      diskBusy?: boolean;
+      diskKBps?: number | null;
+    }
+  ) => {
+    const deferMinutes = guardConfigRef.current.autoDeferMinutes;
+    const deferSec = deferMinutes * 60;
+    const count = recordAutoDefer(
+      targetMode,
+      source,
+      matchedProcesses,
+      cpuBusy,
+      cpuPct,
+      reasonEn,
+      reasonKo,
+      extra
+    );
+    targetEndMsRef.current = Date.now() + deferSec * 1000;
+    prevDesktopSecRef.current = deferSec;
+    setTotalSeconds(prev => Math.max(prev, deferSec));
+    setRemainingSeconds(deferSec);
+    setIsTimerPaused(false);
+    setIsTimerRunning(true);
+    playSoundEffect('warningTick');
+
+    if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+      postCppHostRpc('sync_timer_state', {
+        timer_running: true,
+        timer_paused: false,
+        remaining_seconds: deferSec,
+        active_mode: targetMode === 'restart' ? 'reboot' : targetMode,
+      });
+    }
+
+    const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+    const reasonText = isEn ? reasonEn : reasonKo;
+    const logLine = isEn
+      ? `[${ts}] [Smart Guard ${count}/${guardConfigRef.current.maxAutoDefers}] ${
+          ruleLabel ? `Rule '${ruleLabel}' ` : 'Action '
+        }auto-deferred +${deferMinutes}m (${reasonText})`
+      : `[${ts}] [안전 가드 ${count}/${guardConfigRef.current.maxAutoDefers}] ${
+          ruleLabel ? `규칙 '${ruleLabel}' ` : '전원 동작 '
+        }+${deferMinutes}분 자동 연기 (${reasonText})`;
+    setLogs(prev => [logLine, ...prev.slice(0, 49)]);
+    showInAppToast(
+      L(
+        `[안전 가드] +${deferMinutes}분 자동 연기 (${reasonKo})`,
+        `[Smart Guard] Auto-deferred +${deferMinutes}m (${reasonEn})`
+      )
+    );
+  };
+
   useEffect(() => {
     if (!isTimerRunning || isTimerPaused) {
       prevDesktopSecRef.current = remainingSeconds;
@@ -165,9 +250,36 @@ export function useDesktopTimerState({
     prevDesktopSecRef.current = remainingSeconds;
 
     if (remainingSeconds <= 0) {
+      const evalRes = evaluatePreShutdownGuards(
+        guardConfigRef.current,
+        systemStatusRef.current,
+        powerMode,
+        defersUsedRef.current
+      );
+      if (evalRes.shouldDefer) {
+        deferCountdown(
+          powerMode,
+          'timer',
+          evalRes.matchedProcesses,
+          evalRes.cpuBusy,
+          evalRes.cpuPct,
+          evalRes.reasonSummaryEn,
+          evalRes.reasonSummaryKo,
+          undefined,
+          {
+            networkBusy: evalRes.networkBusy,
+            networkKBps: evalRes.networkKBps,
+            diskBusy: evalRes.diskBusy,
+            diskKBps: evalRes.diskKBps,
+          }
+        );
+        return;
+      }
+
       targetEndMsRef.current = 0;
       setIsTimerRunning(false);
       setIsTimerPaused(false);
+      resetDeferralSession();
       void triggerActionDone();
       return;
     }
@@ -215,6 +327,7 @@ export function useDesktopTimerState({
       setRemainingSeconds(targetTotal);
     }
 
+    resetDeferralSession();
     targetEndMsRef.current = Date.now() + targetTotal * 1000;
     setTotalSeconds(targetTotal);
     setIsTimerPaused(false);
@@ -265,6 +378,7 @@ export function useDesktopTimerState({
   };
 
   const stopTimer = () => {
+    resetDeferralSession();
     targetEndMsRef.current = 0;
     setIsTimerRunning(false);
     setIsTimerPaused(false);
@@ -278,6 +392,7 @@ export function useDesktopTimerState({
   };
 
   const resetTimer = () => {
+    resetDeferralSession();
     targetEndMsRef.current = 0;
     setIsTimerRunning(false);
     setIsTimerPaused(false);
@@ -290,6 +405,7 @@ export function useDesktopTimerState({
   };
 
   const addPresetTime = (sec: number) => {
+    dismissDeferralBanner();
     playSoundEffect('buttonClick');
     const nextRem = computeExtendedRemainingSeconds(remainingSeconds, sec);
     setRemainingSeconds(nextRem);
@@ -313,20 +429,23 @@ export function useDesktopTimerState({
   };
 
   const applyPresetSeconds = (sec: number) => {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
+    const safeSec = Math.max(1, Math.floor(sec));
+    const h = Math.floor(safeSec / 3600);
+    const m = Math.floor((safeSec % 3600) / 60);
+    const s = safeSec % 60;
+    setRunType('timer');
     setInputH(h);
     setInputM(m);
-    setInputS(0);
-    setRemainingSeconds(sec);
-    setTotalSeconds(sec);
+    setInputS(s);
+    setRemainingSeconds(safeSec);
+    setTotalSeconds(safeSec);
     if (isTimerRunning && !isTimerPaused) {
-      targetEndMsRef.current = Date.now() + sec * 1000;
+      targetEndMsRef.current = Date.now() + safeSec * 1000;
       if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
         postCppHostRpc('sync_timer_state', {
           timer_running: true,
           timer_paused: false,
-          remaining_seconds: sec,
+          remaining_seconds: safeSec,
           active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
         });
       }
@@ -334,12 +453,58 @@ export function useDesktopTimerState({
       targetEndMsRef.current = 0;
     }
     playSoundEffect('buttonClick');
+    const parts: string[] = [];
+    if (h > 0) parts.push(isEn ? `${h}h` : `${h}시간`);
+    if (m > 0) parts.push(isEn ? `${m}m` : `${m}분`);
+    if (s > 0 || parts.length === 0) parts.push(isEn ? `${s}s` : `${s}초`);
+    const durLabel = parts.join(' ');
     showInAppToast(
-      L(
-        `${sec >= 3600 ? `${sec / 3600}시간` : `${sec / 60}분`} 프리셋이 설정되었습니다.`,
-        `Preset (${sec >= 3600 ? `${sec / 3600}h` : `${sec / 60}m`}) applied.`
-      )
+      L(`${durLabel} 프리셋이 설정되었습니다.`, `Preset (${durLabel}) applied.`)
     );
+  };
+
+  const overrideExecuteNow = () => {
+    resetDeferralSession();
+    targetEndMsRef.current = 0;
+    setIsTimerRunning(false);
+    setIsTimerPaused(false);
+    if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+      postCppHostRpc('sync_timer_state', {
+        timer_running: false,
+        timer_paused: false,
+        remaining_seconds: 0,
+        active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+      });
+    }
+    void triggerActionDone();
+  };
+
+  const checkAndDeferRule = (mode: typeof powerMode, ruleName: string): boolean => {
+    const evalRes = evaluatePreShutdownGuards(
+      guardConfigRef.current,
+      systemStatusRef.current,
+      mode,
+      defersUsedRef.current
+    );
+    if (!evalRes.shouldDefer) return false;
+    setPowerMode(mode);
+    deferCountdown(
+      mode,
+      'rule',
+      evalRes.matchedProcesses,
+      evalRes.cpuBusy,
+      evalRes.cpuPct,
+      evalRes.reasonSummaryEn,
+      evalRes.reasonSummaryKo,
+      ruleName,
+      {
+        networkBusy: evalRes.networkBusy,
+        networkKBps: evalRes.networkKBps,
+        diskBusy: evalRes.diskBusy,
+        diskKBps: evalRes.diskKBps,
+      }
+    );
+    return true;
   };
 
   return {
@@ -372,5 +537,12 @@ export function useDesktopTimerState({
     resetTimer,
     addPresetTime,
     applyPresetSeconds,
+    guardConfig,
+    updateGuardConfig,
+    guardEvaluation,
+    deferNotice,
+    dismissDeferralBanner,
+    overrideExecuteNow,
+    checkAndDeferRule,
   };
 }

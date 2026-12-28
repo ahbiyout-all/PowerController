@@ -1005,6 +1005,58 @@ std::optional<std::string> jsonExtractString(const std::string& json, const std:
                 case 'n': out.push_back('\n'); break;
                 case 'r': out.push_back('\r'); break;
                 case 't': out.push_back('\t'); break;
+                case 'u': {
+                    auto parseHex4 = [&](size_t pos, uint32_t& val) -> bool {
+                        if (pos + 4 > json.size()) return false;
+                        val = 0;
+                        for (size_t i = 0; i < 4; ++i) {
+                            char hc = json[pos + i];
+                            val <<= 4;
+                            if (hc >= '0' && hc <= '9') val |= static_cast<uint32_t>(hc - '0');
+                            else if (hc >= 'a' && hc <= 'f') val |= static_cast<uint32_t>(hc - 'a' + 10);
+                            else if (hc >= 'A' && hc <= 'F') val |= static_cast<uint32_t>(hc - 'A' + 10);
+                            else return false;
+                        }
+                        return true;
+                    };
+                    auto appendUtf8 = [&](uint32_t cp) {
+                        if (cp <= 0x7F) {
+                            out.push_back(static_cast<char>(cp));
+                        } else if (cp <= 0x7FF) {
+                            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        } else if (cp <= 0xFFFF) {
+                            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        } else if (cp <= 0x10FFFF) {
+                            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        }
+                    };
+                    uint32_t cp = 0;
+                    if (!parseHex4(p, cp)) {
+                        out.push_back('u');
+                        break;
+                    }
+                    p += 4;
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
+                        uint32_t low = 0;
+                        if (p + 6 <= json.size() && json[p] == '\\' && json[p + 1] == 'u' &&
+                            parseHex4(p + 2, low) && low >= 0xDC00 && low <= 0xDFFF) {
+                            cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
+                            p += 6;
+                        } else {
+                            cp = 0xFFFD;
+                        }
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        cp = 0xFFFD;
+                    }
+                    appendUtf8(cp);
+                    break;
+                }
                 default: out.push_back(esc); break;
             }
         } else {

@@ -345,7 +345,9 @@ export const BackupRestoreCard: React.FC<BackupRestoreCardProps> = ({
             preview.soundVolume !== undefined ||
             preview.alarmClockEnabled !== undefined ||
             preview.widgetDesign ||
-            preview.graceSeconds !== undefined) && (
+            preview.graceSeconds !== undefined ||
+            preview.preShutdownGuardEnabled !== undefined ||
+            preview.customPresetsCount !== undefined) && (
             <div className="flex flex-wrap gap-1">
               {preview.theme && (
                 <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${chipClass}`}>
@@ -380,6 +382,16 @@ export const BackupRestoreCard: React.FC<BackupRestoreCardProps> = ({
               {preview.graceSeconds !== undefined && (
                 <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono tabular-nums ${chipClass}`}>
                   {L('유예', 'Grace')}: {preview.graceSeconds}s
+                </span>
+              )}
+              {preview.preShutdownGuardEnabled !== undefined && (
+                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono tabular-nums ${chipClass}`}>
+                  {L('가드', 'Guards')}: {preview.preShutdownGuardEnabled ? `ON (${preview.preShutdownGuardAppsCount ?? 0})` : 'OFF'}
+                </span>
+              )}
+              {preview.customPresetsCount !== undefined && (
+                <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono tabular-nums ${chipClass}`}>
+                  {L('프리셋', 'Presets')}: {preview.customPresetsCount}
                 </span>
               )}
             </div>

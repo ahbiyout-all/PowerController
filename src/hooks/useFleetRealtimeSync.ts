@@ -176,18 +176,31 @@ export function useFleetRealtimeSync({
         if (ev === 'pairing_update' || ev === 'pairing_status') {
           const req = normalizePairRequest(payload);
           if (req.reqId) {
+            let displayTarget = req.clientHostname || req.targetIp;
             setPairingRequests(prev => {
               const idx = prev.findIndex(x => x.reqId === req.reqId);
               if (idx >= 0) {
+                const existing = prev[idx];
+                const merged = {
+                  ...existing,
+                  status: req.status || existing.status,
+                  targetIp: req.targetIp || existing.targetIp,
+                  clientHwid: req.clientHwid || existing.clientHwid,
+                  clientHostname: req.clientHostname || existing.clientHostname,
+                  sasCode: req.sasCode || existing.sasCode,
+                  createdUtc: req.createdUtc || existing.createdUtc,
+                  expiresUtc: req.expiresUtc || existing.expiresUtc,
+                };
+                displayTarget = merged.clientHostname || merged.targetIp;
                 const next = [...prev];
-                next[idx] = req;
+                next[idx] = merged;
                 return next;
               }
               return [req, ...prev];
             });
             if (req.status === 'completed' || req.status === 'approved') {
               onPlaySound?.('actionSuccess');
-              appendLog(L(`[페어링 완료] ${req.clientHostname || req.targetIp} 연결 승인됨`, `[Paired] ${req.clientHostname || req.targetIp} approved`));
+              appendLog(L(`[페어링 완료] ${displayTarget} 연결 승인됨`, `[Paired] ${displayTarget} approved`));
               void hydrateRosterFromBackend(false);
             }
           } else {
@@ -239,18 +252,31 @@ export function useFleetRealtimeSync({
           } else if (ev === 'pairing_update') {
             const req = normalizePairRequest(p);
             if (req.reqId) {
+              let displayTarget = req.clientHostname || req.targetIp;
               setPairingRequests(prev => {
                 const idx = prev.findIndex(x => x.reqId === req.reqId);
                 if (idx >= 0) {
+                  const existing = prev[idx];
+                  const merged = {
+                    ...existing,
+                    status: req.status || existing.status,
+                    targetIp: req.targetIp || existing.targetIp,
+                    clientHwid: req.clientHwid || existing.clientHwid,
+                    clientHostname: req.clientHostname || existing.clientHostname,
+                    sasCode: req.sasCode || existing.sasCode,
+                    createdUtc: req.createdUtc || existing.createdUtc,
+                    expiresUtc: req.expiresUtc || existing.expiresUtc,
+                  };
+                  displayTarget = merged.clientHostname || merged.targetIp;
                   const next = [...prev];
-                  next[idx] = req;
+                  next[idx] = merged;
                   return next;
                 }
                 return [req, ...prev];
               });
               if (req.status === 'completed' || req.status === 'approved') {
                 onPlaySound?.('actionSuccess');
-                appendLog(L(`[페어링 완료] ${req.clientHostname || req.targetIp} 연결 승인됨`, `[Paired] ${req.clientHostname || req.targetIp} approved`));
+                appendLog(L(`[페어링 완료] ${displayTarget} 연결 승인됨`, `[Paired] ${displayTarget} approved`));
                 void hydrateRosterFromBackend(false);
               }
             }

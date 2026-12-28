@@ -1,17 +1,18 @@
 # PowerController 사용자 가이드 (User Manual)
 
-본 문서는 **PowerController v3.1.0 Commercial** 전원 제어기 및 네트워크 관제 타워의 핵심 기능을 일반 사용자·관리자 관점에서 안내하는 통합 가이드북입니다.
+본 문서는 **PowerController v3.2.1 Commercial** 전원 제어기 및 네트워크 관제 타워의 핵심 기능을 일반 사용자·관리자 관점에서 안내하는 통합 가이드북입니다.
 
 ---
 
 ## 💡 주요 기능 소개 (Core Features)
 
-PowerController v3.1.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
-* **`PowerController.exe` (`PowerController_Setup_v3.1.0.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
-* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.1.0.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP `9988`/`9989`/`9990`·UDP `9985`/`9986`/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
+PowerController v3.2.1은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
+* **`PowerController.exe` (`PowerController_Setup_v3.2.1.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
+* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.2.1.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP `9988`/`9989`/`9990`·UDP `9985`/`9986`/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
 
 ### 1. ⏱ 실시간 간편 제어 및 시간 타이머 (Timer)
 *   **지연 타이머 예약**: "몇 시간, 몇 분, 몇 초 후에 컴퓨터를 꺼줘"와 같은 시간 차원 지연을 세밀하게 제어할 수 있습니다.
+*   **스마트 사전 종료 가드 & 자동 연기 (v3.2.0)**: 웹과 데스크톱 타이머 제어 화면의 **사전 종료 가드** 카드에서 **CPU 사용률 임계치(`10..95%`)** 및 **보호 실행 앱(최대 24개, 실시간 실행 중 OS 프로세스 빠른 선택 포함)**을 지정할 수 있습니다. 카운트다운 종료(`0초`) 또는 반복 스케줄 규칙이 발동할 때 PC가 활성 작업 중이면 설정한 **자동 연기 시간(`1..60분`)**만큼 안전하게 자동 연기하고, 알림 배너에서 `+5m`/`+10m`/`+15m` 연장·`지금 실행(Run Now)`·`취소`를 즉시 선택할 수 있습니다. (`alarm`/`screenoff` 제외, `최대 자동 연기 횟수(0..10회)` 초과 시 안전하게 정상 실행)
 *   **커스텀 빠른 프리셋 & 라벨 (v3.1.0)**: 자주 쓰는 시간(예: `포모도로 25분`, `점검 버퍼 +15분`)에 원하는 라벨과 카테고리(`휴식`/`퇴근·교대`/`점검`)를 지정해 최대 24개까지 저장하고 웹·데스크톱·컴팩트 위젯 드롭다운과 퀵 칩 바에서 즉시 적용할 수 있습니다.
 *   **특정 시각 고정 시간표 예약**: 정확한 특정 시간(예: 오후 11시 30분 정각)을 맞추어 전원 명령을 하사할 수 있습니다.
 *   **다양한 전원 제어 모드**: `전원 종료(Shutdown)`, `재시작(Restart)`, `절전(Sleep)`, `화면 끄기(Screen Off)`, `로그아웃(Log Out)`, `알람(Alarm)` 등 6가지 제어 모드를 광범위하게 지원합니다.
@@ -76,7 +77,7 @@ PowerController v3.1.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 *   **간단한 원격 연결 승인 및 해제**: 복잡한 IP·방화벽·라이선스 UI를 메인 화면에 노출하지 않고, **`[환경 설정]` 탭 내부에만** 동일 PC 자동 연동 상태 표시와 원격 관리자의 P-256 ECDH 연결 요청 시 4자리 SAS 코드 **[승인 / 거절]** 및 **[연결 해제]** 카드만 깔끔하게 제공합니다.
 
 ### 12. 🛡️ Windows Defender 방화벽 무음 통과 및 조직 관리 차단 해소
-*   `PowerController_Setup_v3.1.0.exe` 및 `PowerNetworkScheduler_Setup_v3.1.0.exe` 설치 시 또는 앱 기동 시 `FirewallNative.dll` COM 엔진이 두 앱 및 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**) 규칙을 자동 등록하여 "이 설정은 조직에서 관리합니다" 보안 팝업을 방지합니다.
+*   `PowerController_Setup_v3.2.1.exe` 및 `PowerNetworkScheduler_Setup_v3.2.1.exe` 설치 시 또는 앱 기동 시 `FirewallNative.dll` COM 엔진이 두 앱 및 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**) 규칙을 자동 등록하여 "이 설정은 조직에서 관리합니다" 보안 팝업을 방지합니다.
 *   포터블 사용자는 프로그램 폴더의 `Register_Firewall_Rules.bat` 파일을 마우스 우클릭 후 **[관리자 권한으로 실행]**하여 원클릭으로 방화벽을 영구 승인할 수 있습니다.
 
 ### 13. 🎯 10대 인기 스케줄 프리셋 원클릭 자동 완성 (v2.9.0)
@@ -133,7 +134,7 @@ PowerController v3.1.0은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 
 ### 23. 📱 모바일(Android / iPhone iOS) 원격 웹 대시보드 안내
 *   **모바일 원격 제어**: 스마트폰 웹 브라우저에서 서버 대시보드에 접속하여 동일 LAN 내 등록 PC들의 전원 종료, 재부팅, 절전, WOL 원격 기상을 실행할 수 있습니다.
-*   **Safari 홈 화면 추가 (PWA)**: 아이폰 Safari에서 접속 후 하단 **[공유] ➔ [홈 화면에 추가]**를 누르면 전체화면 앱 아이콘으로 등록됩니다. (`manifest.json` v3.0.1 적용)
+*   **Safari 홈 화면 추가 (PWA)**: 아이폰 Safari에서 접속 후 하단 **[공유] ➔ [홈 화면에 추가]**를 누르면 전체화면 앱 아이콘으로 등록됩니다. (`manifest.json` v3.2.1 적용)
 
 ### 24. 📉 기능 보존 무손실 파일 용량 최적화 (v2.9.1)
 *   Vite 번들 코드 스플리팅, PNG 메타데이터 스트립, Inno Setup LZMA2/Ultra64 고효율 압축 및 ZIP 레벨 9 패키징을 통해 앱의 모든 기능을 100% 온전히 유지하면서 배포본 크기를 획기적으로 경량화하였습니다.

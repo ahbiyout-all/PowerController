@@ -1,4 +1,4 @@
-# PowerController v3.0.1 Multi-Language Architecture Consolidation Guide
+# PowerController v3.2.1 Multi-Language Architecture Consolidation Guide
 
 본 문서는 저장소의 다중 언어(TypeScript / Python / C++20 / C / Inno Setup / Batch) 구조를 단순화하고 단일 소스(SSOT)로 유지하기 위해 적용된 정리 내역과 레거시 파일의 유지 정책을 기록합니다.
 
@@ -34,7 +34,10 @@
    - 사용자 확인 기반 셀프 업데이트 헬퍼 모듈: `src/utils/updateHelpers.ts` (자동 확인·건너뛴 버전 영속화·진행 단계 라벨; `TS-20` 검증)
    - Python/Inno Setup 스크립트 생성기 서브 모듈: `src/utils/scripts/pythonScriptTemplate.ts`, `src/utils/scripts/innoSetupTemplate.ts` (`src/utils/scriptGenerators.ts` 배럴 re-export; `tests/scriptGenerators.test.ts::SG-01`~`SG-11` 검증)
    - JSON 백업 스키마·병합 서브 모듈: `src/utils/backup/backupSchema.ts`, `src/utils/backup/backupMerge.ts` (`src/utils/backupHelpers.ts` 배럴 re-export; `tests/backupHelpers.test.ts::BK-01`~`BK-07` 검증)
-   - 원형 SVG 카운트다운 진행 링 & 카테고리별 빠른 프리셋 필터: `src/components/timer/CountdownProgressRing.tsx`, `src/utils/quickPresets.ts`, `src/components/timer/QuickPresetCategoryFilter.tsx` (`TS-32`, `TS-33` 검증)
+   - 원형 SVG 카운트다운 진행 링 & 카테고리별·커스텀 빠른 프리셋 필터: `src/components/timer/CountdownProgressRing.tsx`, `src/utils/quickPresets.ts`, `src/components/timer/QuickPresetCategoryFilter.tsx`, `src/components/timer/CustomQuickPresetModal.tsx` (`TS-32`, `TS-33`, `TS-35` 검증)
+   - 주간 스케줄 타임라인 & 충돌 감지 뷰: `src/utils/scheduleTimeline.ts`, `src/components/scheduler/WeeklyScheduleTimeline.tsx` (`TS-36` 검증)
+   - 관제 호스트 그룹 요약 & 태그 일괄 분류: `src/components/fleet/FleetGroupSummaryStrip.tsx`, `src/utils/fleetRosterUtils.ts` (`TS-37` 검증)
+   - 스마트 사전 종료 가드 & 자동 연기 엔진·UI: `src/utils/preShutdownGuards.ts`, `src/hooks/usePreShutdownGuards.ts`, `src/components/timer/PreShutdownGuardCard.tsx`, `src/components/timer/AutoDeferAlertBanner.tsx` (`TS-38`, `BK-08` 검증)
    - 컴팩트 위젯 설정 정제·바운드 검증 유틸: `src/hooks/useCompactWidgetPrefs.ts` (`parseClampedCompactInt`, `sanitizeCompactFont`, `sanitizeCompactDesign`, `TS-34` 검증)
    - Express 라이선스 검증 모듈: `server/licenseVerifier.ts`
    - Express 시스템·보안 매니저 모듈: `server/systemSecurity.ts`

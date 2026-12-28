@@ -16,6 +16,7 @@ export interface WeeklyScheduleTimelineProps {
   theme: ThemeType;
   nowTime?: Date;
   onSelectRule?: (ruleId: string) => void;
+  onOpenRuleInList?: (ruleId: string) => void;
 }
 
 const MODE_DOT_COLOR: Record<PowerMode, string> = {
@@ -35,6 +36,7 @@ export const WeeklyScheduleTimeline: React.FC<WeeklyScheduleTimelineProps> = ({
   theme,
   nowTime,
   onSelectRule,
+  onOpenRuleInList,
 }) => {
   const L = (ko: string, en: string) => (lang === 'en' ? en : ko);
   const isLight = theme === 'white' || theme === 'beige';
@@ -284,11 +286,22 @@ export const WeeklyScheduleTimeline: React.FC<WeeklyScheduleTimelineProps> = ({
               </span>
             )}
           </div>
-          {timeline.conflictKeysByEvent[selectedEvent.id] && (
-            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${severityBadgeCls(timeline.conflictKeysByEvent[selectedEvent.id])}`}>
-              {severityLabel(timeline.conflictKeysByEvent[selectedEvent.id])}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {timeline.conflictKeysByEvent[selectedEvent.id] && (
+              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${severityBadgeCls(timeline.conflictKeysByEvent[selectedEvent.id])}`}>
+                {severityLabel(timeline.conflictKeysByEvent[selectedEvent.id])}
+              </span>
+            )}
+            {onOpenRuleInList && (
+              <button
+                type="button"
+                onClick={() => onOpenRuleInList(selectedEvent.ruleId)}
+                className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white cursor-pointer transition-colors"
+              >
+                {L('목록에서 보기', 'View in List')}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

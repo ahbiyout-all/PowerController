@@ -117,6 +117,8 @@ import {
   issueDemoLicenseKeyRemote,
 } from '../src/utils/licenseV3';
 import {
+  FINAL_MINUTE_PULSE_WINDOW_SECONDS,
+  isFinalMinutePulseActive,
   isFinalTenSecondsActive,
   shouldShowFinalWarningOverlay,
   computeExtendedRemainingSeconds,
@@ -150,6 +152,24 @@ import {
   parseTimeToMinutes,
   resolveConflictSeverity,
 } from '../src/utils/scheduleTimeline';
+import {
+  DEFAULT_PRE_SHUTDOWN_GUARD_CONFIG,
+  PRE_SHUTDOWN_GUARDS_STORAGE_KEY,
+  MAX_PROTECTED_APPS,
+  normalizeProcessToken,
+  normalizeProtectedAppsList,
+  parseProtectedAppsInput,
+  formatProtectedAppsCsv,
+  sanitizePreShutdownGuardConfig,
+  loadPreShutdownGuards,
+  savePreShutdownGuards,
+  isGuardApplicableToMode,
+  findMatchingProtectedProcesses,
+  evaluatePreShutdownGuards,
+  formatIoRate,
+} from '../src/utils/preShutdownGuards';
+import { soundEngine } from '../src/utils/soundEngine';
+import { collectStartupTodayTasks } from '../src/utils/webPowerHelpers';
 import {
   computeRuleNextDate,
   formatRelativeDuration,
@@ -1565,7 +1585,9 @@ test('TS-19-03: simultaneous rules execute non-destructive alerts before power a
   );
 
   const cppMain = fs.readFileSync(path.join(process.cwd(), 'cpp/apps/power_controller_main.cpp'), 'utf8');
-  assert.match(cppMain, /std::to_string\(idx\)/);
+  assert.doesNotMatch(cppMain, /std::string rkey\s*=\s*std::to_string\(idx\)/);
+  assert.match(cppMain, /seen_in_pass\[base_key\]\+\+/);
+  assert.match(cppMain, /dup_ord == 0/);
   assert.match(cppMain, /std::stable_sort\(to_trigger\.begin\(\), to_trigger\.end\(\)/);
 });
 
@@ -1855,7 +1877,7 @@ test('TS-23-02: BackupRestoreCard stages preview before live apply and listeners
   assert.doesNotMatch(cardSrc, /새로고침 권장/);
 
   for (const rel of [
-    'src/App.tsx',
+    'src/hooks/useWebRuntimeSync.ts',
     'src/hooks/useDesktopController.ts',
     'src/components/AdvancedScheduler.tsx',
     'src/components/FavoritesManager.tsx',
@@ -1863,6 +1885,8 @@ test('TS-23-02: BackupRestoreCard stages preview before live apply and listeners
     const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
     assert.match(src, /useBackupRestoreSync\(/, `${rel} must subscribe via useBackupRestoreSync`);
   }
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /useWebRuntimeSync\(/, 'src/App.tsx must wire useWebRuntimeSync');
 });
 
 test('TS-23-03: App.tsx and CompactWidget.tsx extracted hooks and sub-components are wired cleanly', () => {
@@ -2692,7 +2716,7 @@ test('TS-32-01: computeProgressRingGeometry and CountdownProgressRing wiring acr
   assert.match(timerStateSrc, /const \[totalSeconds, setTotalSeconds\] = useState\(30 \* 60\);/);
   assert.match(timerStateSrc, /setTotalSeconds\(targetTotal\);/);
   assert.match(timerStateSrc, /setTotalSeconds\(nextTotal\);/);
-  assert.match(timerStateSrc, /setTotalSeconds\(sec\);/);
+  assert.match(timerStateSrc, /setTotalSeconds\(safeSec\);/);
 
   const controllerSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopController.ts'), 'utf8');
   assert.match(controllerSrc, /totalSeconds:\s*timerState\.totalSeconds/);
@@ -2718,6 +2742,71 @@ test('TS-32-01: computeProgressRingGeometry and CountdownProgressRing wiring acr
 
   const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
   assert.match(compactSrc, /isPaused:\s*timerState === 'paused'/);
+});
+
+test('TS-32-02: final 60-second smooth circular progress ring pulse helper, keyframes, and multi-surface wiring', () => {
+  // 1) Pure window helper boundaries & lifecycle guards
+  assert.equal(FINAL_MINUTE_PULSE_WINDOW_SECONDS, 60);
+  assert.equal(isFinalMinutePulseActive('running', 60), true);
+  assert.equal(isFinalMinutePulseActive('running', 45), true);
+  assert.equal(isFinalMinutePulseActive('running', 11), true);
+  assert.equal(isFinalMinutePulseActive('running', 10), true);
+  assert.equal(isFinalMinutePulseActive('running', 1), true);
+  assert.equal(isFinalMinutePulseActive('running', 61), false);
+  assert.equal(isFinalMinutePulseActive('running', 0), false);
+  assert.equal(isFinalMinutePulseActive('running', -3), false);
+  assert.equal(isFinalMinutePulseActive('running', Number.NaN), false);
+  assert.equal(isFinalMinutePulseActive('running', Number.POSITIVE_INFINITY), false);
+
+  // Never pulse when idle, paused, or complete even if remainingSeconds <= 60
+  assert.equal(isFinalMinutePulseActive('idle', 30), false);
+  assert.equal(isFinalMinutePulseActive('paused', 30), false);
+  assert.equal(isFinalMinutePulseActive('complete', 30), false);
+  assert.equal(isFinalMinutePulseActive(false, 45, false), false);
+  assert.equal(isFinalMinutePulseActive(true, 45, true), false);
+  assert.equal(isFinalMinutePulseActive(true, 45, false), true);
+  assert.equal(isFinalMinutePulseActive(true, 61, false), false);
+
+  // 2) Smooth GPU-composited SVG pulse keyframes & reduced-motion guard in src/index.css
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /@keyframes ring-halo-60s\b/);
+  assert.match(cssSrc, /@keyframes ring-halo-10s\b/);
+  assert.match(cssSrc, /@keyframes ring-glow-60s\b/);
+  assert.match(cssSrc, /@keyframes ring-glow-10s\b/);
+  assert.match(cssSrc, /@keyframes ring-stroke-60s\b/);
+  assert.match(cssSrc, /@keyframes ring-stroke-10s\b/);
+  assert.match(cssSrc, /\.animate-ring-halo-60s\b/);
+  assert.match(cssSrc, /\.animate-ring-halo-10s\b/);
+  assert.match(cssSrc, /\.animate-ring-glow-60s\b/);
+  assert.match(cssSrc, /\.animate-ring-stroke-60s\b/);
+  assert.match(cssSrc, /prefers-reduced-motion:\s*reduce/);
+
+  // 3) CountdownProgressRing handles isFinalMinute + isFinalTenSeconds without pulsing while paused
+  const ringSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/timer/CountdownProgressRing.tsx'), 'utf8');
+  assert.match(ringSrc, /isFinalMinute\?: boolean;/);
+  assert.match(ringSrc, /isFinalMinutePulse\s*=\s*!isPaused && isFinalMinute && !isFinalTenSeconds && hasProgress/);
+  assert.match(ringSrc, /isFinalTenPulse\s*=\s*!isPaused && isFinalTenSeconds && hasProgress/);
+  assert.match(ringSrc, /animate-ring-halo-60s/);
+  assert.match(ringSrc, /animate-ring-halo-10s/);
+  assert.match(ringSrc, /animate-ring-glow-60s/);
+  assert.match(ringSrc, /animate-ring-stroke-60s/);
+  assert.doesNotMatch(ringSrc, /\banimate-pulse\b/);
+
+  // 4) Web, Desktop, and all 4 circular Compact Widget designs pass isFinalMinute
+  const webTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebTimerControlTab.tsx'), 'utf8');
+  assert.match(webTabSrc, /isFinalMinutePulseActive\(timerState,\s*secondsRemaining\)/);
+  assert.match(webTabSrc, /isFinalMinute=\{isFinalMinute\}/);
+
+  const deskTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopControlTab.tsx'), 'utf8');
+  assert.match(deskTabSrc, /isFinalMinutePulseActive\(isTimerRunning,\s*remainingSeconds,\s*isTimerPaused\)/);
+  assert.match(deskTabSrc, /isFinalMinute=\{isFinalMinute\}/);
+
+  const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
+  assert.match(compactSrc, /isFinalMinutePulseActive\(timerState,\s*secondsRemaining\)/);
+  assert.match(compactSrc, /\bisFinalMinute,/);
+
+  const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
+  assert.equal((compactDesignsSrc.match(/isFinalMinute=\{isFinalMinute\}/g) || []).length, 4);
 });
 
 test('TS-33-01: categorized quick presets filtering, parsing, persistence, and UI wiring', () => {
@@ -3086,5 +3175,583 @@ test('TS-37-01: fleet host tags, CSV tags round-trip, latency badges, group summ
   assert.match(cssSrc, /\.pc-shimmer-bar\b/);
 });
 
+test('TS-38-01: pre-shutdown CPU & active process guards, auto-defer limits, and Web/Desktop wiring', () => {
+  assert.equal(normalizeProcessToken('  Code.exe\u0007  '), 'Code.exe');
+  assert.deepEqual(parseProtectedAppsInput('obs64.exe; Code, obs64.exe | blender\nffmpeg'), [
+    'obs64.exe',
+    'Code',
+    'blender',
+    'ffmpeg',
+  ]);
+  assert.equal(formatProtectedAppsCsv(['obs64.exe', 'Code', 'obs64.exe']), 'obs64.exe, Code');
 
+  const overflowApps = Array.from({ length: MAX_PROTECTED_APPS + 6 }, (_, i) => `app-${i}.exe`);
+  assert.equal(normalizeProtectedAppsList(overflowApps).length, MAX_PROTECTED_APPS);
 
+  const clamped = sanitizePreShutdownGuardConfig({
+    enabled: true,
+    cpuGuardEnabled: true,
+    cpuThresholdPct: 2,
+    processGuardEnabled: true,
+    protectedApps: ['  ffmpeg  ', 'FFMPEG', 123, ''],
+    autoDeferMinutes: 999,
+    maxAutoDefers: -5,
+  });
+  assert.equal(clamped.cpuThresholdPct, 10);
+  assert.equal(clamped.autoDeferMinutes, 60);
+  assert.equal(clamped.maxAutoDefers, 0);
+  assert.deepEqual(clamped.protectedApps, ['ffmpeg']);
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  savePreShutdownGuards(
+    {
+      ...DEFAULT_PRE_SHUTDOWN_GUARD_CONFIG,
+      cpuGuardEnabled: true,
+      cpuThresholdPct: 80,
+      protectedApps: ['obs64', 'premiere'],
+      autoDeferMinutes: 10,
+      maxAutoDefers: 4,
+    },
+    mockStorage
+  );
+  assert.ok(store.has(PRE_SHUTDOWN_GUARDS_STORAGE_KEY));
+  const reloaded = loadPreShutdownGuards(mockStorage);
+  assert.equal(reloaded.cpuGuardEnabled, true);
+  assert.equal(reloaded.cpuThresholdPct, 80);
+  assert.deepEqual(reloaded.protectedApps, ['obs64', 'premiere']);
+  assert.equal(reloaded.autoDeferMinutes, 10);
+  assert.equal(reloaded.maxAutoDefers, 4);
+
+  assert.equal(isGuardApplicableToMode('shutdown'), true);
+  assert.equal(isGuardApplicableToMode('restart'), true);
+  assert.equal(isGuardApplicableToMode('sleep'), true);
+  assert.equal(isGuardApplicableToMode('logout'), true);
+  assert.equal(isGuardApplicableToMode('alarm'), false);
+  assert.equal(isGuardApplicableToMode('screenoff'), false);
+
+  const matched = findMatchingProtectedProcesses(
+    ['explorer.exe', 'Code.exe', 'obs64.exe', 'svchost.exe'],
+    ['code', 'OBS64.EXE']
+  );
+  assert.deepEqual(matched, ['Code.exe', 'obs64.exe']);
+
+  // Combined CPU + active app busy triggers auto-defer when under retry limit
+  const busyEval = evaluatePreShutdownGuards(
+    reloaded,
+    { cpu: 88, activeProcesses: ['explorer.exe', 'obs64.exe'] },
+    'shutdown',
+    1
+  );
+  assert.equal(busyEval.applicable, true);
+  assert.equal(busyEval.blocked, true);
+  assert.equal(busyEval.shouldDefer, true);
+  assert.equal(busyEval.deferLimitReached, false);
+  assert.equal(busyEval.cpuBusy, true);
+  assert.deepEqual(busyEval.matchedProcesses, ['obs64.exe']);
+  assert.ok(busyEval.reasonSummaryEn.includes('CPU 88% >= 80%'));
+  assert.ok(busyEval.reasonSummaryEn.includes('obs64.exe'));
+
+  // Alarm mode never blocks even under heavy load
+  const alarmEval = evaluatePreShutdownGuards(
+    reloaded,
+    { cpu: 99, activeProcesses: ['obs64.exe'] },
+    'alarm',
+    0
+  );
+  assert.equal(alarmEval.applicable, false);
+  assert.equal(alarmEval.blocked, false);
+  assert.equal(alarmEval.shouldDefer, false);
+
+  // Exhausted maxAutoDefers allows execution without infinite loop
+  const exhaustedEval = evaluatePreShutdownGuards(
+    reloaded,
+    { cpu: 95, activeProcesses: ['obs64.exe'] },
+    'shutdown',
+    4
+  );
+  assert.equal(exhaustedEval.blocked, true);
+  assert.equal(exhaustedEval.deferLimitReached, true);
+  assert.equal(exhaustedEval.shouldDefer, false);
+
+  // Verify real OS telemetry & Web + Desktop UI/hook wiring
+  const srvStatusSrc = fs.readFileSync(path.join(process.cwd(), 'server/systemStatus.ts'), 'utf8');
+  assert.match(srvStatusSrc, /collectActiveProcesses/);
+  assert.match(srvStatusSrc, /activeProcesses/);
+
+  const cppTelSrc = fs.readFileSync(path.join(process.cwd(), 'cpp/src/system_telemetry.cpp'), 'utf8');
+  assert.match(cppTelSrc, /CreateToolhelp32Snapshot/);
+  assert.match(cppTelSrc, /active_processes/);
+
+  const rpcSrc = fs.readFileSync(path.join(process.cwd(), 'cpp/src/webview2_rpc_router.cpp'), 'utf8');
+  assert.match(rpcSrc, /\\"active_processes\\"/);
+
+  const webHookSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useWebTimerController.ts'), 'utf8');
+  assert.match(webHookSrc, /evaluatePreShutdownGuards/);
+  assert.match(webHookSrc, /overrideExecuteNow/);
+
+  const desktopTimerSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopTimerState.ts'), 'utf8');
+  assert.match(desktopTimerSrc, /evaluatePreShutdownGuards/);
+  assert.match(desktopTimerSrc, /checkAndDeferRule/);
+  assert.match(desktopTimerSrc, /overrideExecuteNow/);
+
+  const desktopRulesSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopRulesAndEco.ts'), 'utf8');
+  assert.match(desktopRulesSrc, /onRuleBeforeTrigger/);
+
+  for (const rel of [
+    'src/components/timer/PreShutdownGuardCard.tsx',
+    'src/components/timer/AutoDeferAlertBanner.tsx',
+    'src/components/WebTimerControlTab.tsx',
+    'src/components/DesktopControlTab.tsx',
+    'src/components/FinalWarningOverlay.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.ok(src.length > 0, `Expected non-empty ${rel}`);
+  }
+});
+
+test('TS-39-01: SoundEngine NaN guard, expired once schedule & interval guard, and collectStartupTodayTasks resilience', async () => {
+  const prevStorage = (globalThis as any).localStorage;
+  const store = new Map<string, string>();
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+  };
+
+  try {
+    soundEngine.setVolume(65);
+    assert.equal(soundEngine.getVolume(), 65);
+    assert.equal(store.get('power_sound_volume'), '0.65');
+    soundEngine.setVolume(Number.NaN);
+    assert.equal(soundEngine.getVolume(), 65);
+
+    // Malformed localStorage JSON must not throw and must still evaluate desktop rules including weekday/weekend aliases
+    store.set('system_power_scheduler_rules_v2', '{corrupt-json');
+    const isWeekday = new Date().getDay() >= 1 && new Date().getDay() <= 5;
+    store.set(
+      'power_desktop_schedule_rules',
+      JSON.stringify([
+        {
+          id: 'wk-1',
+          name: 'Alias Schedule',
+          mode: 'alarm',
+          time: '12:00',
+          days: [isWeekday ? '평일' : '주말'],
+          enabled: true,
+        },
+      ])
+    );
+    const tasks = await collectStartupTodayTasks();
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].id, 'wk-1');
+  } finally {
+    if (prevStorage === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevStorage;
+  }
+
+  const now = new Date(2026, 11, 21, 10, 0, 0, 0);
+  const expiredOnce: PowerSchedule = {
+    id: 'once-past',
+    label: 'Old Once',
+    type: 'once',
+    date: '2026-12-20',
+    time: '09:00',
+    mode: 'shutdown',
+    isActive: true,
+    forceCloseApps: false,
+    warningNotification: true,
+    createdAt: '2026-12-19T00:00:00.000Z',
+  };
+  assert.equal(getNextOccurrenceDate(expiredOnce, now), null);
+  assert.equal(getNextOccurrenceString(expiredOnce, now, 'ko'), '만료됨');
+  assert.equal(getNextOccurrenceString(expiredOnce, now, 'en'), 'Expired');
+
+  const negInterval: PowerSchedule = {
+    ...expiredOnce,
+    id: 'neg-int',
+    type: 'interval',
+    date: undefined,
+    intervalMinutes: -15,
+    createdAt: new Date(2026, 11, 21, 9, 45, 0, 0).toISOString(),
+  };
+  const nextInt = getNextOccurrenceDate(negInterval, now);
+  assert.ok(nextInt);
+  assert.equal(nextInt.getHours(), 10);
+  assert.equal(nextInt.getMinutes(), 15);
+});
+
+test('TS-39-02: Pass 3 server rules_sync cache preservation, scan custom port, pairing expiry & client hooks', async () => {
+  // Verify Express fleetRulesRoutes & fleetRosterRoutes behavior using a mock TCP agent returning ACK without rules array
+  let ackCount = 0;
+  const mockAgent = net.createServer(sock => {
+    let buf = '';
+    sock.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      if (!buf.includes('\n')) return;
+      ackCount += 1;
+      const ackEnv = buildEnvelopeV3(
+        JSON.stringify({ ok: true, rules_count: 1 }),
+        'Pass3TestSecret123456',
+        'AGENT-HWID-1',
+        serverHwid()
+      );
+      sock.end(`${JSON.stringify(ackEnv)}\n`);
+    });
+  });
+
+  await new Promise<void>(resolve => mockAgent.listen(0, '127.0.0.1', resolve));
+  const agentPort = (mockAgent.address() as net.AddressInfo).port;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-pass3-'));
+  const secFile = path.join(tmpDir, 'sec.json');
+  const secMgr = createRuntimeSecurityManager(tmpDir, secFile);
+  secMgr.updateRuntimeSiteSecret('Pass3TestSecret123456', () => undefined);
+
+  const fleetRoster = new Map<string, ServerFleetHost>();
+  const pendingQueue: PendingCommandEntry[] = [];
+  const pairingSessions = new Map<string, any>();
+  const cachedRulesByIp = new Map<string, RemoteScheduleRule[]>();
+  const activeSessions = new Map<string, ActiveTcpSession>();
+  const replayGuard = new ReplayGuardV3(60, 120, 1024);
+
+  fleetRoster.set('127.0.0.1', {
+    ip: '127.0.0.1',
+    port: agentPort,
+    seatNo: '01',
+    hostname: 'CustomPortPC',
+    mac: '',
+    group: 'LAB',
+    tags: ['gpu'],
+    row: 1,
+    col: 1,
+    memo: '',
+    isSelf: false,
+    hwid: 'AGENT-HWID-1',
+    tier: 'PRO',
+    status: 'online',
+    rulesCount: 1,
+    timerRunning: false,
+    timerPaused: false,
+    remainingSeconds: 0,
+    sessionConnected: false,
+    queuedCount: 0,
+    lastAck: 'Ready',
+  });
+  cachedRulesByIp.set('127.0.0.1', [
+    {
+      id: 'r-1',
+      ruleName: 'Evening Off',
+      cmd: 'shutdown',
+      scheduleTime: '22:00',
+      daysCsv: '1,2,3,4,5',
+      enabled: true,
+      forceClose: true,
+    },
+  ]);
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    createFleetRouter({
+      defaultTcpPort: 9988,
+      defaultBeaconPort: 9986,
+      fleetRoster,
+      pendingQueue,
+      pairingSessions,
+      cachedRulesByIp,
+      activeSessions,
+      securityManager: secMgr,
+      updateRuntimeSiteSecret: () => undefined,
+      lanListeners: {
+        activeSessionPort: 0,
+        activePairingPort: 0,
+        beaconActive: false,
+        stopAll: () => undefined,
+        startAll: () => undefined,
+      } as any,
+      refreshQueuedCounts: () => undefined,
+      saveRosterToDisk: () => undefined,
+      savePendingQueueToDisk: () => undefined,
+      enqueuePendingCommand: (() => {
+        throw new Error('should not queue');
+      }) as any,
+      sendSessionFrame: () => false,
+      sendTcpCommandV3: (ip, port, obj, secret, timeout) =>
+        sendTcpCommandV3(ip, port, obj, secret, {
+          verifyAndUnseal: (raw, s) => {
+            const env = JSON.parse(raw);
+            const r = replayGuard.verifyAndUnseal(env, s);
+            return r.ok ? { ok: true, env, plaintext: r.plaintextJson } : { ok: false, error: r.errorMessage };
+          },
+        }, serverHwid(), timeout),
+      broadcastWsEvent: () => undefined,
+      flushPendingQueueForHost: async () => undefined,
+    })
+  );
+
+  const srv = http.createServer(app);
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const apiPort = (srv.address() as net.AddressInfo).port;
+
+  try {
+    // 1. Range scan on default port 9988 must still probe existing host's custom port (agentPort)
+    const scanRes = await fetch(`http://127.0.0.1:${apiPort}/api/fleet/scan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ startIp: '127.0.0.1', endIp: '127.0.0.1', port: 9988 }),
+    });
+    const scanJson = (await scanRes.json()) as { ok: boolean; online: number; hosts: Array<{ port: number; status: string }> };
+    assert.equal(scanJson.ok, true);
+    assert.equal(scanJson.online, 1);
+    assert.equal(scanJson.hosts[0].port, agentPort);
+    assert.equal(scanJson.hosts[0].status, 'online');
+
+    // 2. TCP toggle rules_sync when ACK omits rules array must preserve cached rule & toggle enabled
+    const syncRes = await fetch(`http://127.0.0.1:${apiPort}/api/fleet/rules/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip: '127.0.0.1', op: 'toggle', ruleId: 'r-1', enabled: false }),
+    });
+    const syncJson = (await syncRes.json()) as { ok: boolean; rules: RemoteScheduleRule[] };
+    assert.equal(syncJson.ok, true);
+    assert.equal(syncJson.rules.length, 1);
+    assert.equal(syncJson.rules[0].enabled, false);
+    assert.equal(cachedRulesByIp.get('127.0.0.1')?.[0].enabled, false);
+    assert.ok(ackCount >= 1);
+  } finally {
+    srv.close();
+    mockAgent.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Structural checks for Pass 3 remaining fixes
+  const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(serverSrc, /if\s*\(item\s*&&\s*isAllowedLanIpv4\(item\.ip\)\)/);
+  assert.match(serverSrc, /tags,/);
+
+  const pairSrc = fs.readFileSync(path.join(process.cwd(), 'server/lanPairingListener.ts'), 'utf8');
+  assert.match(pairSrc, /sess\.expiresUtc\s*>\s*0\s*&&\s*Math\.floor\(Date\.now\(\)\s*\/\s*1000\)\s*>\s*sess\.expiresUtc/);
+  assert.match(pairSrc, /tags:\s*existing\?\.tags\s*\|\|\s*\[\]/);
+
+  const beaconSrc = fs.readFileSync(path.join(process.cwd(), 'server/lanBeaconListener.ts'), 'utf8');
+  assert.ok(beaconSrc.indexOf('await lookupArpTable()') < beaconSrc.indexOf('const existing = ctx.fleetRoster.get(rinfo.address)'));
+
+  const remoteSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useFleetRemoteActions.ts'), 'utf8');
+  assert.match(remoteSrc, /rulesRequestSeqRef/);
+
+  const fleetSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useLabNetworkFleet.ts'), 'utf8');
+  assert.match(fleetSrc, /const hasExplicitSelection = selectedIps\.length > 0/);
+});
+
+test('TS-40-01: v3.2.1 self-reflection audit regressions (clear cache, custom port, unicode escapes, cancel modal, blank secret, CSV rollback, WS frame guard)', () => {
+  const root = process.cwd();
+  const netMain = fs.readFileSync(path.join(root, 'cpp/apps/network_scheduler_main.cpp'), 'utf8');
+  assert.match(netMain, /rec\.port > 0 \? rec\.port : 9988/);
+  assert.match(netMain, /bool ack_has_rules_count = false;/);
+  assert.match(netMain, /if \(kind == "clear"\)\s*\{\s*rec\.rules_count = 0;\s*fleet\.cached_rules_by_ip\[item\.ip\] = "\[\]";/);
+
+  const pcMain = fs.readFileSync(path.join(root, 'cpp/apps/power_controller_main.cpp'), 'utf8');
+  assert.match(pcMain, /showRuleNotificationModal30s\(r\.rule_name, r\.cmd, 15, is_shutdown_action\)/);
+  assert.match(pcMain, /showRuleNotificationModal30s\("Countdown Timer", headless_timer_action, 15, true\)/);
+
+  const hostCpp = fs.readFileSync(path.join(root, 'cpp/src/win32_webview2_host.cpp'), 'utf8');
+  assert.match(hostCpp, /IDC_RULE_CANCEL_BTN/);
+  assert.match(hostCpp, /L"Cancel Action"/);
+
+  const cryptoCpp = fs.readFileSync(path.join(root, 'cpp/src/crypto_v3.cpp'), 'utf8');
+  assert.match(cryptoCpp, /case 'u':/);
+  assert.match(cryptoCpp, /cp = 0xFFFD;/);
+
+  const draftSrc = fs.readFileSync(path.join(root, 'src/hooks/useWebSettingsDraft.ts'), 'utf8');
+  assert.match(draftSrc, /hostAuthToken:\s*'',/);
+
+  const rosterSrc = fs.readFileSync(path.join(root, 'src/hooks/useFleetRosterActions.ts'), 'utf8');
+  assert.match(rosterSrc, /const previousDevices = devices\.slice\(\);/);
+  assert.match(rosterSrc, /is_self:\s*Boolean\(d\.isSelf \?\? prevSelfByIp\.get\(d\.ip\)\)/);
+
+  const wsSrc = fs.readFileSync(path.join(root, 'server/wsUpgrade.ts'), 'utf8');
+  assert.match(wsSrc, /const MAX_PENDING_BYTES = 1024 \* 1024;/);
+  assert.match(wsSrc, /if \(opcode >= 0x08 && len >= 126\)/);
+  assert.match(wsSrc, /while \(pendingBuf\.length - offset >= 2\)/);
+});
+
+test('TS-41-01: v3.3.0 network and disk idle guards (formatting, clamping, fail-open, busy/idle, defer cap & wiring)', () => {
+  // 1. formatIoRate
+  assert.equal(formatIoRate(0), '0 KB/s');
+  assert.equal(formatIoRate(-5), '0 KB/s');
+  assert.equal(formatIoRate(500), '500 KB/s');
+  assert.equal(formatIoRate(1024), '1 MB/s');
+  assert.equal(formatIoRate(1536), '1.5 MB/s');
+  assert.equal(formatIoRate(15360), '15 MB/s');
+
+  // 2. Sanitization defaults & clamping
+  const defaults = sanitizePreShutdownGuardConfig({});
+  assert.equal(defaults.networkGuardEnabled, false);
+  assert.equal(defaults.networkThresholdKBps, 500);
+  assert.equal(defaults.diskGuardEnabled, false);
+  assert.equal(defaults.diskThresholdKBps, 1024);
+
+  const clamped = sanitizePreShutdownGuardConfig({
+    networkGuardEnabled: true,
+    networkThresholdKBps: 10,
+    diskGuardEnabled: true,
+    diskThresholdKBps: 900000,
+  });
+  assert.equal(clamped.networkGuardEnabled, true);
+  assert.equal(clamped.networkThresholdKBps, 50);
+  assert.equal(clamped.diskGuardEnabled, true);
+  assert.equal(clamped.diskThresholdKBps, 500000);
+
+  // 3. Evaluation: network & disk busy trigger defer with bilingual summary
+  const guardCfg = sanitizePreShutdownGuardConfig({
+    enabled: true,
+    cpuGuardEnabled: false,
+    processGuardEnabled: false,
+    networkGuardEnabled: true,
+    networkThresholdKBps: 500,
+    diskGuardEnabled: true,
+    diskThresholdKBps: 1024,
+    autoDeferMinutes: 5,
+    maxAutoDefers: 2,
+  });
+  const busyEval = evaluatePreShutdownGuards(
+    guardCfg,
+    { cpu: 12, activeProcesses: [], netIoKBps: 1536, diskIoKBps: 2048 },
+    'shutdown',
+    0
+  );
+  assert.equal(busyEval.blocked, true);
+  assert.equal(busyEval.shouldDefer, true);
+  assert.equal(busyEval.networkBusy, true);
+  assert.equal(busyEval.diskBusy, true);
+  assert.equal(busyEval.networkKBps, 1536);
+  assert.equal(busyEval.diskKBps, 2048);
+  assert.match(busyEval.reasonSummaryEn, /NET 1\.5 MB\/s >= 500 KB\/s/);
+  assert.match(busyEval.reasonSummaryEn, /Disk 2 MB\/s >= 1 MB\/s/);
+  assert.match(busyEval.reasonSummaryKo, /네트워크 1\.5 MB\/s >= 500 KB\/s/);
+  assert.match(busyEval.reasonSummaryKo, /디스크 2 MB\/s >= 1 MB\/s/);
+
+  // 4. Below threshold is idle
+  const idleEval = evaluatePreShutdownGuards(
+    guardCfg,
+    { cpu: 12, activeProcesses: [], netIoKBps: 120, diskIoKBps: 256 },
+    'shutdown',
+    0
+  );
+  assert.equal(idleEval.blocked, false);
+  assert.equal(idleEval.shouldDefer, false);
+  assert.equal(idleEval.networkBusy, false);
+  assert.equal(idleEval.diskBusy, false);
+
+  // 5. Missing/unavailable OS IO metrics fail open
+  const unavailEval = evaluatePreShutdownGuards(
+    guardCfg,
+    { cpu: 12, activeProcesses: [] },
+    'shutdown',
+    0
+  );
+  assert.equal(unavailEval.blocked, false);
+  assert.equal(unavailEval.networkKBps, null);
+  assert.equal(unavailEval.diskKBps, null);
+  assert.equal(unavailEval.networkBusy, false);
+  assert.equal(unavailEval.diskBusy, false);
+
+  // 6. Defer limit reached allows power action, non-destructive modes bypass
+  const capEval = evaluatePreShutdownGuards(
+    guardCfg,
+    { cpu: 12, activeProcesses: [], netIoKBps: 900, diskIoKBps: 0 },
+    'shutdown',
+    2
+  );
+  assert.equal(capEval.blocked, true);
+  assert.equal(capEval.deferLimitReached, true);
+  assert.equal(capEval.shouldDefer, false);
+
+  const alarmEval = evaluatePreShutdownGuards(
+    guardCfg,
+    { cpu: 12, activeProcesses: [], netIoKBps: 5000, diskIoKBps: 5000 },
+    'alarm',
+    0
+  );
+  assert.equal(alarmEval.applicable, false);
+  assert.equal(alarmEval.blocked, false);
+
+  // 7. Full-stack wiring checks (UI, Express, C++20, Web/Desktop hooks)
+  const root = process.cwd();
+  const cardSrc = fs.readFileSync(path.join(root, 'src/components/timer/PreShutdownGuardCard.tsx'), 'utf8');
+  assert.match(cardSrc, /networkGuardEnabled/);
+  assert.match(cardSrc, /diskGuardEnabled/);
+  assert.match(cardSrc, /NET_PRESETS_KBPS/);
+  assert.match(cardSrc, /DISK_PRESETS_KBPS/);
+
+  const statusSrc = fs.readFileSync(path.join(root, 'server/systemStatus.ts'), 'utf8');
+  assert.match(statusSrc, /netIoKBps\?: number/);
+  assert.match(statusSrc, /diskIoKBps\?: number/);
+
+  const cppTelSrc = fs.readFileSync(path.join(root, 'cpp/src/system_telemetry.cpp'), 'utf8');
+  assert.match(cppTelSrc, /net_io_kbps/);
+  assert.match(cppTelSrc, /disk_io_kbps/);
+
+  const rpcSrc = fs.readFileSync(path.join(root, 'cpp/src/webview2_rpc_router.cpp'), 'utf8');
+  assert.match(rpcSrc, /net_io_kbps/);
+  assert.match(rpcSrc, /disk_io_kbps/);
+
+  const webHookSrc = fs.readFileSync(path.join(root, 'src/hooks/useWebTimerController.ts'), 'utf8');
+  assert.match(webHookSrc, /networkBusy:\s*evalRes\.networkBusy/);
+  const desktopHookSrc = fs.readFileSync(path.join(root, 'src/hooks/useDesktopTimerState.ts'), 'utf8');
+  assert.match(desktopHookSrc, /diskBusy:\s*evalRes\.diskBusy/);
+});
+
+test('TS-42-01: auto-update deep audit regressions (CDN query params, COM STA, dual SHA-256, error UI, CI hashes)', () => {
+  const root = process.cwd();
+  const updaterSrc = fs.readFileSync(path.join(root, 'cpp/src/self_updater.cpp'), 'utf8');
+  assert.match(updaterSrc, /url\.size\(\) > 4096/);
+  assert.match(updaterSrc, /if \(ch == '&' && \(query_pos == std::string::npos \|\| i <= query_pos\)\)/);
+  assert.match(updaterSrc, /WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY/);
+  assert.match(updaterSrc, /WINHTTP_OPTION_REDIRECT_POLICY_NEVER/);
+  assert.match(updaterSrc, /ScopedComSta/);
+  assert.match(updaterSrc, /std::filesystem::temp_directory_path/);
+  assert.match(updaterSrc, /fallback error /);
+
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/update/UpdateModal.tsx'), 'utf8');
+  assert.match(modalSrc, /if \(stage === 'error'\)/);
+  assert.match(modalSrc, /setSelfUpdateStage\('error'\)/);
+
+  const hookSrc = fs.readFileSync(path.join(root, 'src/hooks/useGitHubReleaseCheck.ts'), 'utf8');
+  assert.match(hookSrc, /sawOtherAppSha/);
+
+  const wfSrc = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  assert.match(wfSrc, /sha256sum "\$PC_FILE"/);
+  assert.match(wfSrc, /sha256sum "\$PNS_FILE"/);
+  assert.match(wfSrc, /SHA256: \$PC_SHA/);
+  assert.match(wfSrc, /SHA256: \$PNS_SHA/);
+});
+
+test('TS-42-02: auto-update Win10 TLS fallback, NO_PROXY retry, write probe, S3 bucket allowlist, and checkError UI', () => {
+  const root = process.cwd();
+  const updaterSrc = fs.readFileSync(path.join(root, 'cpp/src/self_updater.cpp'), 'utf8');
+  assert.match(updaterSrc, /WINHTTP_ACCESS_TYPE_NO_PROXY/);
+  assert.match(updaterSrc, /isProxyOrConnectError/);
+  assert.match(updaterSrc, /force_tls12_only/);
+  assert.doesNotMatch(updaterSrc, /WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 \| 0x00002000/);
+  assert.match(updaterSrc, /isWritableDirectory/);
+  assert.match(updaterSrc, /github-production-release-asset-/);
+
+  const hookSrc = fs.readFileSync(path.join(root, 'src/hooks/useGitHubReleaseCheck.ts'), 'utf8');
+  assert.match(hookSrc, /setCheckError/);
+  assert.match(hookSrc, /GitHub HTTP status \$\{res\.status\}/);
+
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/update/UpdateModal.tsx'), 'utf8');
+  assert.match(modalSrc, /checkError && selfUpdateStage !== 'error'/);
+  assert.match(modalSrc, /Check Failed/);
+
+  const bannerSrc = fs.readFileSync(path.join(root, 'src/components/GitHubUpdateBanner.tsx'), 'utf8');
+  assert.match(bannerSrc, /checkError=\{checkError\}/);
+});

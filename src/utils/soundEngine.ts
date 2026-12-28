@@ -110,7 +110,17 @@ class SoundEngine {
     try {
       const savedVol = localStorage.getItem('power_sound_volume');
       if (savedVol !== null) {
-        this.masterVolume = Math.min(1, Math.max(0, parseFloat(savedVol)));
+        const trimmed = savedVol.trim();
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          if (trimmed.includes('.')) {
+            this.masterVolume = Math.min(1, Math.max(0, parsed));
+          } else if (parsed > 1) {
+            this.masterVolume = Math.min(1, parsed / 100);
+          } else {
+            this.masterVolume = Math.min(1, Math.max(0, parsed));
+          }
+        }
       }
     } catch {
       this.masterVolume = 0.8;
@@ -139,10 +149,11 @@ class SoundEngine {
   }
 
   public setVolume(percent: number) {
-    const clamped = Math.min(100, Math.max(0, percent));
+    if (!Number.isFinite(percent)) return;
+    const clamped = Math.min(100, Math.max(0, Math.round(percent)));
     this.masterVolume = clamped / 100;
     try {
-      localStorage.setItem('power_sound_volume', String(this.masterVolume));
+      localStorage.setItem('power_sound_volume', this.masterVolume.toFixed(2));
     } catch {}
   }
 

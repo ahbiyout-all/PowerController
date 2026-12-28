@@ -9,6 +9,7 @@ import {
 import type { NativeAppRole } from '../utils/cppWebViewBridge';
 import type { AppLang } from '../utils/i18n';
 import { useDesktopController, DesktopWindowType } from '../hooks/useDesktopController';
+import type { SystemTelemetrySnapshot } from '../hooks/useSystemTelemetry';
 import { DesktopTopToolbar } from './DesktopTopToolbar';
 import { DesktopMainUtilityWindow } from './desktop/DesktopMainUtilityWindow';
 import { DesktopSecondaryWindows } from './desktop/DesktopSecondaryWindows';
@@ -31,6 +32,7 @@ interface DesktopAppViewProps {
     charging: boolean;
     statusText?: string;
   };
+  systemStatus?: SystemTelemetrySnapshot | null;
   isPowerSavingActive?: boolean;
   soundTheme?: SoundTheme;
   onSoundThemeChange?: (theme: SoundTheme) => void;
@@ -65,6 +67,11 @@ interface DesktopAppViewProps {
   onOpenCommercialLicense?: () => void;
   requestedTab?: { tab: 'control' | 'scheduler' | 'history' | 'settings'; nonce: number } | null;
   onTimerActiveChange?: (active: boolean) => void;
+  remoteHandlersRef?: React.MutableRefObject<{
+    lockDesktop: () => void;
+    setPowerMode: (mode: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm') => void;
+    setTimerIdle: () => void;
+  } | null>;
 }
 
 export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
@@ -78,6 +85,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   langSource: propLangSource,
   onResetLangAuto,
   battery,
+  systemStatus = null,
   isPowerSavingActive = false,
   soundTheme: propSoundTheme,
   onSoundThemeChange,
@@ -112,6 +120,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   onOpenCommercialLicense,
   requestedTab = null,
   onTimerActiveChange,
+  remoteHandlersRef,
 }) => {
   const c = useDesktopController({
     lockedRole,
@@ -120,6 +129,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     propLangSource,
     onResetLangAuto,
     battery,
+    systemStatus,
     isPowerSavingActive,
     propSoundTheme,
     onSoundThemeChange,
@@ -150,6 +160,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     hostControl,
     requestedTab,
     onTimerActiveChange,
+    remoteHandlersRef,
   });
 
   const {
@@ -254,6 +265,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
             secondaryText={secondaryText}
             subtleDivider={subtleDivider}
             controlTabProps={{
+              theme: c.currentTheme,
               isLight,
               L: c.L,
               runType: c.runType,
@@ -295,8 +307,16 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               subtleDivider,
               primaryText,
               secondaryText,
+              systemStatus,
+              guardConfig: c.guardConfig,
+              onGuardConfigChange: c.updateGuardConfig,
+              guardEvaluation: c.guardEvaluation,
+              deferNotice: c.deferNotice,
+              onRunNow: c.overrideExecuteNow,
+              onDismissDeferNotice: c.dismissDeferralBanner,
             }}
             schedulerTabProps={{
+              theme: c.currentTheme,
               isLight,
               isEn: c.isEn,
               L: c.L,
@@ -515,6 +535,13 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         skipUpdateVersion={c.skipUpdateVersion}
         rules={c.rules}
         showInAppToast={c.showInAppToast}
+        busyGuardReason={
+          c.guardEvaluation.shouldDefer
+            ? c.isEn
+              ? c.guardEvaluation.reasonSummaryEn
+              : c.guardEvaluation.reasonSummaryKo
+            : null
+        }
       />
     </div>
   );

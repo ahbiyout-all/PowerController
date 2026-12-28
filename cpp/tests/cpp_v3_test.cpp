@@ -46,6 +46,11 @@ static void testCryptoVectors() {
     PC_REQUIRE(jsonExtractBool("{\"enabled\": false}", "enabled").value_or(true) == false);
     PC_REQUIRE(!jsonExtractBool("{\"enabled\": true_foo}", "enabled").has_value());
     PC_REQUIRE(!jsonExtractBool("{\"enabled\": false_bar}", "enabled").has_value());
+    PC_REQUIRE(jsonExtractString("{\"t\":\"\\u0041\"}", "t").value_or("") == "A");
+    PC_REQUIRE(jsonExtractString("{\"t\":\"\\uC548\\uB155\"}", "t").value_or("") == "\xEC\x95\x88\xEB\x85\x95");
+    PC_REQUIRE(jsonExtractString("{\"t\":\"\\uD83D\\uDE80\"}", "t").value_or("") == "\xF0\x9F\x9A\x80");
+    PC_REQUIRE(jsonExtractString("{\"t\":\"\\uD800\"}", "t").value_or("") == "\xEF\xBF\xBD");
+    PC_REQUIRE(jsonExtractString("{\"t\":\"\\uDC00\"}", "t").value_or("") == "\xEF\xBF\xBD");
     std::cout << "[PASS] SHA-256 / HMAC-SHA256 / Authenticated Seal-Unseal / JSON Boundary vectors\n";
 }
 
@@ -316,6 +321,9 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     PC_REQUIRE(tel_rpc.find("\"cpu_pct\"") != std::string::npos);
     PC_REQUIRE(tel_rpc.find("\"mem_total\"") != std::string::npos);
     PC_REQUIRE(tel_rpc.find("\"has_battery\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"net_io_kbps\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"disk_io_kbps\"") != std::string::npos);
+    PC_REQUIRE(tel_rpc.find("\"active_processes\": [") != std::string::npos);
 
     std::string sec_status = host.handleWebRpcMessage("{\"id\":\"8\",\"method\":\"get_site_secret_status\"}");
     PC_REQUIRE(sec_status.find("\"ok\": true") != std::string::npos);
@@ -403,6 +411,51 @@ static void testSelfUpdaterAndUserConfirmation() {
     PC_REQUIRE(manifest_sched.latest_tag == "v3.1.0");
     PC_REQUIRE(manifest_sched.installer_filename == "PowerNetworkScheduler_Setup_v3.1.0.exe");
     PC_REQUIRE(manifest_sched.download_url.find("PowerNetworkScheduler_Setup_v3.1.0.exe") != std::string::npos);
+
+    // 4b. Regression: long signed GitHub CDN redirect URLs (>1024 chars, <=4096 chars) with '&' query params must be accepted
+    std::string long_signed_url = "https://release-assets.githubusercontent.com/github-production-release-asset/12345/setup.exe?sp=r&sv=2024-08-04&sig=" + std::string(1400, 'a');
+    PC_REQUIRE(long_signed_url.size() > 1024 && long_signed_url.size() <= 4096);
+    PC_REQUIRE(SelfUpdater::isTrustedReleaseUrl(long_signed_url));
+    std::string s3_signed_url = "https://objects.githubusercontent.com/github-production-release-asset-2e65be/123/setup.exe?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef";
+    PC_REQUIRE(SelfUpdater::isTrustedReleaseUrl(s3_signed_url));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/releases/../evil.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/setup.exe#frag"));
+    std::string too_long_url = "https://release-assets.githubusercontent.com/github-production-release-asset/12345/setup.exe?sig=" + std::string(4100, 'a');
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl(too_long_url));
+    PC_REQUIRE(SelfUpdater::isTrustedReleaseUrl("https://github-production-release-asset-2e65be.s3.amazonaws.com/123456/7890?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://evil-bucket.s3.amazonaws.com/PowerController_Setup_v3.3.2.exe"));
+    PC_REQUIRE(!SelfUpdater::isTrustedReleaseUrl("https://github-production-release-asset-nothex.s3.amazonaws.com/123/456"));
+    std::string query_asset_json =
+        "{\"tag_name\":\"v3.1.0\",\"body\":\"\",\"assets\":["
+        "{\"browser_download_url\":\"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe?v=1&dl=1\"}"
+        "]}";
+    auto q_manifest = SelfUpdater::parseReleaseApiJson(query_asset_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerController_Setup_");
+    PC_REQUIRE(q_manifest.ok && q_manifest.installer_filename == "PowerController_Setup_v3.1.0.exe");
+
+    // 4c. Regression: dual-installer SHA-256 isolation & ignoring fake browser_download_url inside release body
+    std::string sched_sha = std::string(64, 'c');
+    std::string dual_hash_json =
+        "{\"tag_name\": \"v3.1.0\", \"name\": \"PowerController v3.1.0\", "
+        "\"published_at\": \"2026-12-10T00:00:00Z\", "
+        "\"html_url\": \"https://github.com/AhBiYout-all/PowerController/releases/tag/v3.1.0\", "
+        "\"body\": \"\\\"browser_download_url\\\": \\\"https://github.com/evil/repo/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe\\\"\\n"
+        "PowerController_Setup_v3.1.0.exe SHA256: " + expected_sha + "\\n"
+        "PowerNetworkScheduler_Setup_v3.1.0.exe SHA256: " + sched_sha + "\", "
+        "\"assets\": ["
+        "{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerController_Setup_v3.1.0.exe\"},"
+        "{\"browser_download_url\": \"https://github.com/AhBiYout-all/PowerController/releases/download/v3.1.0/PowerNetworkScheduler_Setup_v3.1.0.exe\"}"
+        "]}";
+    auto dual_client = SelfUpdater::parseReleaseApiJson(dual_hash_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerController_Setup_");
+    auto dual_sched = SelfUpdater::parseReleaseApiJson(dual_hash_json, "AhBiYout-all", "PowerController", "3.0.0", "PowerNetworkScheduler_Setup_");
+    PC_REQUIRE(dual_client.ok && dual_client.download_url.find("AhBiYout-all/PowerController") != std::string::npos);
+    PC_REQUIRE(dual_client.expected_sha256 == expected_sha);
+    PC_REQUIRE(dual_sched.ok && dual_sched.download_url.find("AhBiYout-all/PowerController") != std::string::npos);
+    PC_REQUIRE(dual_sched.expected_sha256 == sched_sha);
+
+    // 4d. Regression: if only one installer's SHA-256 is listed, the other app must NOT inherit the wrong hash
+    std::string single_hash_body = "PowerController_Setup_v3.1.0.exe SHA256: " + expected_sha + "\n";
+    PC_REQUIRE(SelfUpdater::extractSha256FromBody(single_hash_body, "PowerController_Setup_v3.1.0.exe") == expected_sha);
+    PC_REQUIRE(SelfUpdater::extractSha256FromBody(single_hash_body, "PowerNetworkScheduler_Setup_v3.1.0.exe").empty());
 
     // 5. Strict User Confirmation enforcement + PE MZ & SHA-256 integrity verification via Win32WebView2Host RPC
     std::filesystem::path tmp_updates = std::filesystem::temp_directory_path() / "pc_v3_self_update_test";

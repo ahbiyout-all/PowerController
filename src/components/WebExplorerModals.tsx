@@ -58,6 +58,7 @@ interface WebExplorerModalsProps {
   onDismissFinalWarning: () => void;
   alarmClockSettings: AlarmClockSettings;
   onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
+  busyGuardReason?: string | null;
 }
 
 export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
@@ -96,6 +97,7 @@ export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
   onDismissFinalWarning,
   alarmClockSettings,
   onAlarmClockSettingsChange,
+  busyGuardReason = null,
 }) => {
   return (
     <>
@@ -158,6 +160,7 @@ export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
         onPause={onPauseTimer}
         onExtend={onExtendTimer}
         onDismiss={onDismissFinalWarning}
+        busyGuardReason={busyGuardReason}
       />
 
       <TopRightAlarmClock

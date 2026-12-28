@@ -5,6 +5,90 @@
 
 ---
 
+## [v3.3.2] - 2026-12-28 (자동 업데이트 Win10 TLS 1.3·프록시 우회·쓰기 가능성 검증·S3 폴백 호스트·릴리스 확인 오류 UI 노출 & 106/106 테스트)
+
+### 🔧 1. 자동 업데이트(Self-Updater) Windows 환경 추가 근본 결함 수정 (`TS-42-02`)
+- **Windows 10 TLS 1.3 강제 지정 제거 & `NO_PROXY` 자동 재시도 (`cpp/src/self_updater.cpp`)**:
+  - `WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | 0x00002000` 강제 설정으로 인해 일부 Windows 10 Schannel 환경에서 `ERROR_WINHTTP_SECURE_FAILURE (12175)`로 중단되던 결함을 수정해 OS 기본 TLS 협상을 우선 사용하고, 오류 시에만 TLS 1.2 핀 재시도를 수행.
+  - 시스템 WPAD/프록시 오작동·연결 실패 시 `WINHTTP_ACCESS_TYPE_NO_PROXY` 우회 재시도를 추가하고, `ERROR_WINHTTP_AUTO_PROXY_SERVICE_ERROR`/`AUTODETECTION_FAILED` 진단 라벨을 보강.
+- **GitHub 레거시 S3 리다이렉트 호스트 허용·실제 쓰기 가능성 프로브·실행 오류 힌트 (`cpp/src/self_updater.cpp`)**:
+  - `isTrustedReleaseUrl`에서 임의의 `*.s3.amazonaws.com`은 계속 차단하되 `github-production-release-asset-<hex>.s3.amazonaws.com`만 정밀 허용.
+  - `updates_dir`가 이미 존재하는 읽기 전용 폴더(예: `Program Files` 하위)여도 `isWritableDirectory` 프로브로 즉시 감지해 `%TEMP%\PowerController_Updates`로 폴백하며, `ShellExecuteExW` 실패 시 `ERROR_ACCESS_DENIED`/`ERROR_FILE_NOT_FOUND`/`ERROR_BAD_EXE_FORMAT` 원인 라벨 추가.
+- **업데이트 확인 실패 숨김 결함 수정 (`src/hooks/useGitHubReleaseCheck.ts`, `src/components/update/UpdateModal.tsx`, `src/components/GitHubUpdateBanner.tsx`)**:
+  - GitHub 릴리스 확인 실패(HTTP 404 비공개/미배포 저장소, 네트워크/프록시 차단 등) 시 `"최신 상태"`로 오표시하던 문제를 수정해 `checkError` 배지 및 상세 원인 배너를 표시.
+- **버전 관리 & 검증**: `package.json` `3.3.2` SSOT 기준 전 스택 동기화 완료(`scripts/sync_version.py` 멱등성 통과), `npm test` **106/106**(`unit.test.ts` **85/85**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **10/10**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과. *(실제 Windows 빌드 재컴파일 및 GitHub Release 공개 자산 업로드 필요.)*
+
+---
+
+## [v3.3.1] - 2026-12-27 (자동 업데이트 실패 근본 원인 수정 · 전수 자아성찰 Deep Audit · GitHub 릴리스 SHA-256 검증 해시 자동화 & 105/105 테스트)
+
+### 🔧 1. 자동 업데이트(Self-Updater) 근본 결함 수정 & 보안 강화 (`TS-42`)
+- **서명된 GitHub CDN 리다이렉트 URL 차단 결함 수정 (`cpp/src/self_updater.cpp`)**:
+  - `SelfUpdater::isTrustedReleaseUrl`이 URL 전체에서 `&` 문자를 무조건 거부하던 결함(실제 `release-assets.githubusercontent.com`/`objects.githubusercontent.com` 서명 URL의 `?sp=r&sv=...&sig=...` 쿼리 파라미터 차단)을 수정해, **권한/경로 영역의 `&`·`..`·`#`는 계속 차단**하고 쿼리 스트링(`?` 이후)의 `&`만 허용.
+  - 서명된 GitHub CDN URL 길이 제한을 `1024` → `4096`자로 상향하고, `parseReleaseApiJson`이 `"assets"` 배열 내부에서만 `"browser_download_url"`을 스캔하고 쿼리/프래그먼트를 제거해 파일명을 추출하도록 보강.
+- **WinHTTP 프록시 · TLS 1.2/1.3 · 수동 리다이렉트 · 오류 코드 진단 보강 (`cpp/src/self_updater.cpp`, `cpp/src/win32_webview2_host.cpp`)**:
+  - `WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`(실패 시 `DEFAULT_PROXY` 폴백), TLS 1.2/1.3 명시, `WINHTTP_OPTION_REDIRECT_POLICY_NEVER` 기반 6홉 수동 리다이렉트(홉 0에서만 `Accept` 헤더 교체 전송), 0바이트 응답 거부 및 WinHTTP 오류 코드/라벨 반환.
+  - 트레이 수동 업데이트 확인 실패 알림에 실제 `rel.error_message`를 표시.
+- **백그라운드 스레드 COM STA 초기화 · 임시 폴더 폴백 · 파일 락 재시도 · 오류 UI 수정 (`cpp/src/self_updater.cpp`, `src/components/update/UpdateModal.tsx`)**:
+  - `ShellExecuteExW` 호출 전 `ScopedComSta` RAII 가드로 STA COM 초기화, `IsWindow` 검증 및 `runas` 실패 시 기본 동사 폴백(원본·폴백 Win32 오류 코드 동시 보고).
+  - `updates_dir` 생성 실패 시 `%TEMP%\PowerController_Updates` 폴백, `rename` 5회 재시도(백신 파일 락 대응), 실패 시 `.part` 및 검증 실패 파일 자동 삭제, `UpdateModal`에서 `stage === 'error'` 수신 시 스피너로 되돌아가지 않고 오류 상태로 전환.
+- **듀얼 인스톨러 SHA-256 교차 오염 방지 & GitHub Actions 자동 해시 출력 (`cpp/src/self_updater.cpp`, `src/hooks/useGitHubReleaseCheck.ts`, `.github/workflows/release.yml`)**:
+  - `extractSha256FromBody` 및 브라우저 `fetch()` 폴백에서 대상 인스톨러명/접두사 라인과 정확히 매칭되는 해시만 선택(타 앱 해시 상속 금지).
+  - `.github/workflows/release.yml` 릴리스 노트 들여쓰기 깨짐을 수정하고, 두 설치 파일의 실제 `sha256sum` 해시를 릴리스 본문에 자동 삽입하도록 개선.
+- **버전 관리 & 검증**: `package.json` `3.3.1` SSOT 기준 전 스택 동기화 완료(`scripts/sync_version.py` 멱등성 통과), `npm test` **105/105**(`unit.test.ts` **84/84**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **10/10**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과. *(실제 Windows 실기기의 GitHub CDN 다운로드 및 UAC 실행은 Windows 빌드에서 최종 확인 권장.)*
+
+---
+
+## [v3.3.0] - 2026-12-27 (네트워크·디스크 유휴 가드 추가 · OS 실시간 I/O 텔레메트리 · Backup Schema v1/프로토콜 v3.0 호환 & 104/104 테스트)
+
+### 🛡️ 1. 네트워크·디스크 유휴 가드 (Web & Desktop 통합)
+- **실측 OS 네트워크·디스크 I/O 텔레메트리 (`server/systemStatus.ts`, `cpp/include/pc_v3/system_telemetry.hpp`, `cpp/src/system_telemetry.cpp`, `cpp/src/webview2_rpc_router.cpp`, `src/hooks/useSystemTelemetry.ts`)**:
+  - Express `/api/system-status`(`netIoKBps?`, `diskIoKBps?`)와 C++20 WebView2 JSON-RPC(`get_system_telemetry` -> `net_io_kbps`, `disk_io_kbps`)에서 Linux(`/proc/net/dev`, `/proc/diskstats`) 및 Windows(`GetIfTable`, `IOCTL_DISK_PERFORMANCE`) 실측 I/O 처리량을 계산하여 제공 (가짜/목업 데이터 0%, OS 계측 불가 시 생략/`-1.0` 반환).
+- **스마트 사전 종료 가드 확장 & Fail-Open 안전 설계 (`src/utils/preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `useWebTimerController.ts`, `useDesktopTimerState.ts`)**:
+  - `PreShutdownGuardConfig`에 선택 필드 `networkGuardEnabled`(기본 `false`), `networkThresholdKBps`(기본 `500`, `50..100000 KB/s`), `diskGuardEnabled`(기본 `false`), `diskThresholdKBps`(기본 `1024`, `100..500000 KB/s`)를 추가해 **Backup Schema v1** 및 **Commercial Protocol v3.0**과 100% 하위 호환 유지.
+  - `formatIoRate`, 한/영 자동 연기 사유 요약(`NET`/`네트워크`, `Disk`/`디스크`), OS I/O 계측 불가 시 Fail-Open(`networkBusy = false`, `diskBusy = false`) 적용 및 웹·데스크톱 타이머 만료·반복 스케줄 트리거 전 경로 연동.
+- **웹·데스크톱 가드 설정 카드 확장 (`src/components/timer/PreShutdownGuardCard.tsx`)**:
+  - `Wifi`/`HardDrive` 아이콘 섹션, 실시간 처리량 수치 표시(계측 불가 시 `--`), 범위 슬라이더 및 원클릭 프리셋(`NET`: 100 KB/s~10 MB/s, `DISK`: 512 KB/s~50 MB/s)을 웹(`WebTimerControlTab`)과 데스크톱(`DesktopControlTab`)에 동시 반영.
+- **버전 관리 & 검증**: `package.json` `3.3.0` SSOT 기준 전 스택 동기화 완료(`scripts/sync_version.py` 멱등성 통과), `npm test` **104/104**(`unit.test.ts` **83/83**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **10/10**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과.
+
+---
+
+## [v3.2.1] - 2026-12-27 (전수 자아성찰 Deep Audit · 12대 결함 수정 · WebSocket/UTF-16/스케줄러 보안·안정성 보강 & 102/102 테스트)
+
+### 🛡️ 1. 1차·2차 자아성찰(Self-Reflection & Deep Audit) 결함 수정 (`TS-40`)
+- **원격 `clear` 규칙 캐시 · 커스텀 포트 보존 (`cpp/apps/network_scheduler_main.cpp`)**:
+  - `upsert_fleet_host`에서 `port` 생략 시 기존 커스텀 포트를 `9988`로 덮어쓰지 않고 보존(`rec.port > 0 ? rec.port : 9988`).
+  - `dispatch_fleet_batch`에서 `ack_has_rules_count`를 추적해 `ack_plain_json`이 비어 있지 않아도 `kind == "clear"` 시 `rules_count = 0` 및 `cached_rules_by_ip[item.ip] = "[]"`가 항상 반영되도록 수정.
+- **스케줄러 중복 실행 방지 · 재정렬 안전성 · 취소 가능 알림 모달 (`cpp/apps/power_controller_main.cpp`, `cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)**:
+  - `scheduler_thread`의 `rkey`에서 배열 인덱스(`idx`)를 제거하고 패스별 중복 순번(`seen_in_pass` / `dup_ord`)만 부여해 규칙 재정렬 시 이중 실행과 동일 ID 중복 규칙 누락을 동시에 방지.
+  - `showRuleNotificationModal30s`에 `allow_cancel_shutdown` 옵션을 추가해 종료/재시작 규칙 및 `headless_timer_action` 실행 전 `Cancel Action`(`shutdown /a`) / `Confirm (Close)` 안내 및 취소 버튼 제공 (`Windows 실기기 GUI 최종 확인 권장`).
+- **UTF-16 유니코드 이스케이프 · 서로게이트 페어 · 잘못된 서로게이트 정제 (`cpp/src/crypto_v3.cpp`, `cpp/tests/cpp_v3_test.cpp`)**:
+  - `jsonExtractString`에 `\uXXXX` 디코딩 및 UTF-16 서로게이트 페어 UTF-8 변환을 구현하고, 짝이 맞지 않는 단독 High/Low 서로게이트는 잘못된 UTF-8 바이트 대신 `U+FFFD`(`\xEF\xBF\xBD`)로 정규화.
+- **WebSocket RFC 6455 프레이밍·버퍼·제어 프레임 방어 (`server/wsUpgrade.ts`)**:
+  - 조각난 TCP 청크 버퍼링, 연속 프레임 루프 파싱, 16/64비트 페이로드 길이 지원, `MAX_PENDING_BYTES`(1 MB) 상한 및 `opcode >= 0x08 && len >= 126` 초대형 제어 프레임 즉시 종료 가드 추가.
+- **프런트엔드 설정 dirty 오탐지 · CSV 롤백 · `App.tsx` 슬림화 (`src/hooks/useWebSettingsDraft.ts`, `src/hooks/useFleetRosterActions.ts`, `src/hooks/useWebRuntimeSync.ts`, `src/App.tsx`)**:
+  - `hostAuthToken` 초안 기준값을 `''`로 맞춰 미변경 상태에서 저장 버튼이 활성화되던 오탐지 수정.
+  - C++ CSV 임포트 시 기존 로스터/`is_self`/커스텀 포트를 보존하고 부분 실패 시 이전 상태로 롤백.
+  - `useWebRuntimeSync.ts` 분리로 `App.tsx`를 `614`라인으로 슬림화(`TS-27-01` 통과) 및 `TS-23-02`·`TS-19-03`·`TS-40-01` 검증 갱신.
+- **버전 관리 & 검증**: `package.json` `3.2.1` SSOT 기준 전 스택 동기화(`scripts/sync_version.py` 멱등성 통과), `APP_RELEASE_DATE = '2026-12-27'`, `npm test` **102/102**(`unit.test.ts` **82/82**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **9/9**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과.
+
+---
+
+## [v3.2.0] - 2026-12-24 (스마트 사전 종료 가드 · 실측 CPU/프로세스 자동 연기 & 연장 액션 · Backup Schema v1 확장 · 98/98 테스트)
+
+### 🛡️ 1. 스마트 사전 종료 가드 & 자동 연기 안전 자동화 (Web & Desktop 통합)
+- **실측 OS 활성 프로세스 텔레메트리 (`server/systemStatus.ts`, `cpp/src/system_telemetry.cpp`, `cpp/src/webview2_rpc_router.cpp`, `useSystemTelemetry.ts`)**:
+  - Windows `CreateToolhelp32Snapshot` / `tasklist` 및 POSIX `/proc` / `ps` 실측 활성 프로세스 목록(`activeProcesses`, 최대 120개 중복 제거)을 WebView2 JSON-RPC(`get_system_telemetry` -> `active_processes`)와 `/api/system-status`에 통합 (가짜/목업 데이터 0%).
+- **사전 종료 가드 엔진 & 설정 카드 (`src/utils/preShutdownGuards.ts`, `usePreShutdownGuards.ts`, `PreShutdownGuardCard.tsx`)**:
+  - CPU 점유율 임계치(`10..95%`), 보호 대상 프로세스 목록(칩 입력 + 실시간 실행 프로세스 빠른 선택기, `.exe`/부분 토큰 정규화 매칭), 자동 연기 시간(`1..60분`), 최대 자동 연기 횟수(`0..10회`) 설정 및 `localStorage`(`power_pre_shutdown_guards_v1`) 교차 동기화.
+  - 비파괴 `alarm`/`screenoff` 모드는 가드 예외 처리하며, 백업 Schema v1(`preShutdownGuards` 선택 필드) 및 `BK-08` 왕복 복원까지 지원.
+- **자동 연기 배너 · 10초 오버레이 경고 · 웹/데스크톱 타이머·스케줄 가드 (`AutoDeferAlertBanner.tsx`, `FinalWarningOverlay.tsx`, `useWebTimerController.ts`, `useDesktopTimerState.ts`, `useDesktopRulesAndEco.ts`)**:
+  - 카운트다운 0초 도달 또는 반복 스케줄 규칙 발동 시 가드 조건 충족 및 연기 횟수 잔여 시 자동 연기(`+autoDeferMinutes`, 최대 횟수 소진 시 무한 연기 방지 후 정상 집행).
+  - 최종 10초 경고 오버레이(`FinalWarningOverlay`) 내 무장 가드 경고 배너 표시 및 자동 연기 직후 `+5m`/`+10m`/`+15m` 수동 연장 · `지금 실행(Run Now)` 수동 오버라이드 · `취소(Cancel)` 배너 제공.
+- **버전 관리 & 검증**: `package.json` `3.2.0` SSOT 기준 전 스택 동기화 완료, `npm test` **98/98**(`unit.test.ts` **79/79**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **8/8**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **10/10** 통과.
+
+---
+
 ## [v3.1.0] - 2026-12-23 (커스텀 빠른 프리셋 · 주간 스케줄 타임라인/충돌 뷰 · 관제 그룹/태그/지연시간 배지 · 마이크로 인터랙션 · 14차 자아성찰 감사 & 95/95 테스트)
 
 ### ✨ 1. 3대 핵심 신규 기능 (Backup Schema v1 & Commercial Protocol v3.0 100% 호환)

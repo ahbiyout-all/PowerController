@@ -35,12 +35,14 @@ export function startUdpBeaconReceiver(
         const parsed = JSON.parse(vr.plaintext) as Record<string, unknown>;
         const rawHwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || '');
         migrate(rinfo.address, rawHwid);
-        const existing = ctx.fleetRoster.get(rinfo.address);
-        let mac = normalizeMac(parsed.mac) || existing?.mac || '';
-        if (!mac) {
+        const preExisting = ctx.fleetRoster.get(rinfo.address);
+        let arpMac = '';
+        if (!normalizeMac(parsed.mac) && !preExisting?.mac) {
           const arp = await lookupArpTable();
-          mac = arp.get(rinfo.address) || '';
+          arpMac = arp.get(rinfo.address) || '';
         }
+        const existing = ctx.fleetRoster.get(rinfo.address);
+        const mac = normalizeMac(parsed.mac) || existing?.mac || arpMac || '';
         const isNew = !existing;
         const countAfter = ctx.fleetRoster.size + (isNew ? 1 : 0);
         const hwid = rawHwid || existing?.hwid || '';
@@ -74,7 +76,12 @@ export function startUdpBeaconReceiver(
             typeof parsed.remaining_seconds === 'number'
               ? parsed.remaining_seconds
               : existing?.remainingSeconds || 0,
-          activeMode: sanitizeText(parsed.active_mode, 24, existing?.activeMode || ''),
+          activeMode:
+            typeof parsed.active_mode === 'string'
+              ? parsed.active_mode.trim()
+                ? sanitizeText(parsed.active_mode, 24, '')
+                : ''
+              : existing?.activeMode || '',
           paired: typeof parsed.paired === 'boolean' ? parsed.paired : existing?.paired || false,
           samePcLinked:
             typeof parsed.same_pc_linked === 'boolean'

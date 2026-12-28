@@ -85,7 +85,7 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     idleLockEnabled: opts.idleLockEnabled,
     idleLockMinutes: opts.idleLockMinutes,
     networkReceiveEnabled: opts.networkReceiveEnabled,
-    hostAuthToken: opts.hostAuthToken,
+    hostAuthToken: '',
   };
 
   const handleOpenSettings = () => {
@@ -97,10 +97,17 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     setIsSettingsOpen(false);
   }, []);
 
-  const handleConfirmSettings = () => {
+  const handleConfirmSettings = async () => {
     if (!draftSettings) {
       setIsSettingsOpen(false);
       return;
+    }
+    if (draftSettings.hostAuthToken.trim().length > 0 && draftSettings.hostAuthToken !== opts.hostAuthToken) {
+      const secretRes = await opts.handleApplySiteSecret(draftSettings.hostAuthToken);
+      if (!secretRes.ok) {
+        opts.triggerNotification(secretRes.message, 'error');
+        return;
+      }
     }
     if (draftSettings.theme !== opts.theme) {
       opts.setTheme(draftSettings.theme);
@@ -188,11 +195,6 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     }
     if (draftSettings.networkReceiveEnabled !== opts.networkReceiveEnabled) {
       opts.handleNetworkReceiveChange(draftSettings.networkReceiveEnabled);
-    }
-    if (draftSettings.hostAuthToken.trim().length > 0 && draftSettings.hostAuthToken !== opts.hostAuthToken) {
-      void opts.handleApplySiteSecret(draftSettings.hostAuthToken).then((res) => {
-        if (!res.ok) opts.triggerNotification(res.message, 'error');
-      });
     }
 
     opts.addLog(

@@ -205,23 +205,32 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     const body = (req.body || {}) as Record<string, unknown>;
     const rawList = Array.isArray(body.hosts) ? body.hosts : [];
     const replace = Boolean(body.replace);
+    const arp = await lookupArpTable();
+    const prepared: Array<{ ip: string; rec: Record<string, unknown> }> = [];
+    for (const item of rawList.slice(0, 254)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (!isAllowedLanIpv4(rec.ip)) continue;
+      prepared.push({ ip: rec.ip.trim(), rec });
+    }
+    if (prepared.length === 0) {
+      res.status(400).json({ ok: false, message: '가져올 유효한 사설 LAN IPv4 행이 없습니다. 기존 관제 목록은 유지됩니다.' });
+      return;
+    }
+
+    const previousRoster = replace ? new Map(fleetRoster) : fleetRoster;
     if (replace) {
       fleetRoster.clear();
       cachedRulesByIp.clear();
     }
 
-    const arp = await lookupArpTable();
     const imported: ServerFleetHost[] = [];
-    for (const item of rawList.slice(0, 254)) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      if (!isAllowedLanIpv4(rec.ip)) continue;
-      const ip = rec.ip.trim();
-      const existing = fleetRoster.get(ip);
-      const nextIdx = fleetRoster.size + (existing ? 0 : 1);
+    for (const { ip, rec } of prepared) {
+      const existing = fleetRoster.get(ip) ?? (replace ? previousRoster.get(ip) : undefined);
+      const nextIdx = fleetRoster.size + (fleetRoster.has(ip) ? 0 : 1);
       const host: ServerFleetHost = {
         ip,
-        port: parsePort(rec.port, defaultTcpPort),
+        port: parsePort(rec.port, existing?.port || defaultTcpPort),
         seatNo: sanitizeText(rec.seatNo, 24, existing?.seatNo || String(nextIdx).padStart(2, '0')),
         hostname: sanitizeText(rec.hostname, 64, existing?.hostname || ip),
         mac: normalizeMac(rec.mac) || existing?.mac || arp.get(ip) || '',
@@ -296,34 +305,45 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     const secret = sanitizeText(body.authToken, 128, getRuntimeSiteSecret().secret);
 
     const scanned = await runPool(ips, 32, async (ip, idx) => {
-      const probe = await probeTcpPort(ip, port, 350);
       const existing = fleetRoster.get(ip);
+      const targetPort = existing?.port || port;
+      const probe = await probeTcpPort(ip, targetPort, 350);
       const rec: ServerFleetHost = {
         ip,
-        port,
-        seatNo: `${seatPrefix}${String(idx + 1).padStart(2, '0')}`,
+        port: targetPort,
+        seatNo: existing?.seatNo || `${seatPrefix}${String(idx + 1).padStart(2, '0')}`,
         hostname: existing?.hostname || ip,
         mac: existing?.mac || '',
-        group,
+        group: existing?.group || group,
         tags: existing?.tags || [],
-        row: Math.floor(idx / cols) + 1,
-        col: (idx % cols) + 1,
+        row: existing?.row || Math.floor(idx / cols) + 1,
+        col: existing?.col || (idx % cols) + 1,
         memo: existing?.memo || '',
         isSelf: existing?.isSelf || false,
+        hwid: existing?.hwid || '',
+        tier: existing?.tier || 'TRIAL',
+        paired: existing?.paired ?? false,
+        samePcLinked: existing?.samePcLinked ?? false,
+        sessionConnected: activeSessions.has(ip) || (existing?.sessionConnected ?? false),
+        queuedCount: existing?.queuedCount ?? 0,
         status: probe.reachable ? 'online' : 'offline',
         latencyMs: probe.reachable ? probe.latencyMs : undefined,
         rulesCount: existing?.rulesCount ?? 0,
-        lastAck: probe.reachable ? `TCP ${port} Open` : 'Unreachable',
+        timerRunning: probe.reachable ? (existing?.timerRunning ?? false) : false,
+        timerPaused: probe.reachable ? (existing?.timerPaused ?? false) : false,
+        remainingSeconds: probe.reachable ? (existing?.remainingSeconds ?? 0) : 0,
+        activeMode: existing?.activeMode,
+        lastAck: probe.reachable ? `TCP ${targetPort} Open` : 'Unreachable',
         lastError: probe.reachable ? undefined : probe.error,
+        lastSeenUtc: probe.reachable ? Math.floor(Date.now() / 1000) : existing?.lastSeenUtc,
       };
 
       if (probe.reachable) {
-        rec.lastSeenUtc = Math.floor(Date.now() / 1000);
         const [rdns, qres] = await Promise.all([
           resolveHostnameSafe(ip),
-          sendTcpCommandV3(ip, port, { type: 'query_status' }, secret, 1000),
+          sendTcpCommandV3(ip, rec.port, { type: 'query_status' }, secret, 1000),
         ]);
-        if (rdns) rec.hostname = rdns;
+        if (rdns && !existing?.hostname) rec.hostname = rdns;
         if (qres.ok && qres.ackJson) {
           if (typeof qres.ackJson.hostname === 'string' && qres.ackJson.hostname) rec.hostname = qres.ackJson.hostname;
           if (typeof qres.ackJson.mac === 'string' && normalizeMac(qres.ackJson.mac)) rec.mac = normalizeMac(qres.ackJson.mac);
@@ -336,7 +356,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
           if (typeof qres.ackJson.active_mode === 'string') rec.activeMode = qres.ackJson.active_mode;
           if (typeof qres.ackJson.paired === 'boolean') rec.paired = qres.ackJson.paired;
           if (typeof qres.ackJson.same_pc_linked === 'boolean') rec.samePcLinked = qres.ackJson.same_pc_linked;
-          if (typeof qres.ackJson.session_connected === 'boolean') rec.sessionConnected = qres.ackJson.session_connected;
+          if (typeof qres.ackJson.session_connected === 'boolean') rec.sessionConnected = activeSessions.has(ip) || qres.ackJson.session_connected;
           rec.lastAck = 'Agent v3.0 Ready';
         }
       }

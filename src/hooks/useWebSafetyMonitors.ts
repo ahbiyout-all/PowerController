@@ -17,6 +17,7 @@ export interface UseWebSafetyMonitorsParams {
   idleLockMinutes: number;
   timerState: TimerState;
   desktopTimerActive: boolean;
+  isDesktopShellActive?: boolean;
   systemStatus: SystemTelemetrySnapshot | null;
   addLog: (msg: string) => void;
   triggerNotification: (message: string, type?: 'info' | 'error' | 'success') => void;
@@ -33,6 +34,7 @@ export function useWebSafetyMonitors({
   idleLockMinutes,
   timerState,
   desktopTimerActive,
+  isDesktopShellActive = false,
   systemStatus,
   addLog,
   triggerNotification,
@@ -40,7 +42,7 @@ export function useWebSafetyMonitors({
   const [currentTimeText, setCurrentTimeText] = useState<string>('');
   const [isDesktopLocked, setIsDesktopLocked] = useState<boolean>(false);
   const lastUserActivityRef = useRef<number>(Date.now());
-  const lastChimedHourRef = useRef<number>(-1);
+  const lastChimedHourKeyRef = useRef<string>('');
 
   const [lowBatteryToast, setLowBatteryToast] = useState<{ level: number; charging: boolean } | null>(null);
   const [lowBatteryDismissed, setLowBatteryDismissed] = useState<boolean>(false);
@@ -71,18 +73,20 @@ export function useWebSafetyMonitors({
     return () => clearInterval(interval);
   }, [lang]);
 
-  // Hourly Chime Feature
+  // Hourly Chime Feature (deferred to useDesktopSoundPrefs when desktop shell is active)
   useEffect(() => {
+    if (isDesktopShellActive || !hourlyChime) return;
     const checkChime = () => {
       const now = new Date();
       const mins = now.getMinutes();
       const secs = now.getSeconds();
       const curHour = now.getHours();
+      const hourKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${curHour}`;
 
-      if (hourlyChime && mins === 0 && secs === 0 && lastChimedHourRef.current !== curHour) {
-        lastChimedHourRef.current = curHour;
+      if (mins === 0 && secs <= 5 && lastChimedHourKeyRef.current !== hourKey) {
+        lastChimedHourKeyRef.current = hourKey;
         if (soundEnabled) {
-          soundEngine.play(soundTheme, 'preview');
+          soundEngine.play(soundTheme, 'hourlyChime');
         }
         const hourStr = curHour.toString().padStart(2, '0') + ':00';
         const msg =
@@ -95,7 +99,10 @@ export function useWebSafetyMonitors({
     };
     const interval = setInterval(checkChime, 1000);
     return () => clearInterval(interval);
-  }, [hourlyChime, soundEnabled, soundTheme, lang]);
+  }, [isDesktopShellActive, hourlyChime, soundEnabled, soundTheme, lang]);
+
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   // Startup Today's Scheduled Tasks Alert Feature
   useEffect(() => {
@@ -108,7 +115,7 @@ export function useWebSafetyMonitors({
           setTodayTasks(todays);
           setTodayTasksModalOpen(true);
           addLog(
-            lang === 'en'
+            langRef.current === 'en'
               ? `Startup check: Found ${todays.length} active scheduled power task(s) for today.`
               : `시작 작업 점검: 오늘 실행 예정인 전원 제어 예약 작업이 ${todays.length}건 발견되었습니다.`
           );
@@ -121,7 +128,7 @@ export function useWebSafetyMonitors({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [startupTasksAlert, lang]);
+  }, [startupTasksAlert]);
 
   // Low battery monitor on active timer (persistent toast when battery <= 15%)
   useEffect(() => {
@@ -177,6 +184,7 @@ export function useWebSafetyMonitors({
     window.addEventListener('touchstart', handleUserActivity);
     window.addEventListener('scroll', handleUserActivity);
 
+    let cancelled = false;
     let idlePollInFlight = false;
     const triggerWebAutoLock = () => {
       setIsDesktopLocked(true);
@@ -198,13 +206,14 @@ export function useWebSafetyMonitors({
     };
 
     const idleInterval = setInterval(() => {
-      if (!idleLockEnabled || timerState !== 'running' || isDesktopLocked) return;
+      if (cancelled || isDesktopShellActive || !idleLockEnabled || timerState !== 'running' || isDesktopLocked) return;
       const threshold = idleLockMinutes * 60 * 1000;
       if (isCppWebView2Runtime()) {
         if (idlePollInFlight) return;
         idlePollInFlight = true;
         invokeCppHostRpc<{ id: string; ok: boolean; idle_ms?: number }>('get_system_idle_ms', {}, 800)
           .then(resp => {
+            if (cancelled) return;
             const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
             const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
             if (elapsed >= threshold) {
@@ -212,6 +221,7 @@ export function useWebSafetyMonitors({
             }
           })
           .catch(() => {
+            if (cancelled) return;
             if (Date.now() - lastUserActivityRef.current >= threshold) {
               triggerWebAutoLock();
             }
@@ -228,6 +238,7 @@ export function useWebSafetyMonitors({
     }, 1000);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('mousemove', handleUserActivity);
       window.removeEventListener('mousedown', handleUserActivity);
       window.removeEventListener('keydown', handleUserActivity);
@@ -235,7 +246,7 @@ export function useWebSafetyMonitors({
       window.removeEventListener('scroll', handleUserActivity);
       clearInterval(idleInterval);
     };
-  }, [idleLockEnabled, idleLockMinutes, timerState, isDesktopLocked, soundEnabled, soundTheme, lang]);
+  }, [isDesktopShellActive, idleLockEnabled, idleLockMinutes, timerState, isDesktopLocked, soundEnabled, soundTheme, lang]);
 
   // Keydown listener for unlocking desktop screen
   useEffect(() => {

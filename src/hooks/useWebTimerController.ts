@@ -8,8 +8,11 @@ import {
 } from '../utils/webPowerHelpers';
 import { computeExtendedRemainingSeconds } from '../utils/timerHelpers';
 import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
+import { evaluatePreShutdownGuards } from '../utils/preShutdownGuards';
 import type { AppLang } from '../utils/i18n';
 import type { WebNotificationType } from './useWebLogsAndNotifications';
+import type { SystemTelemetrySnapshot } from './useSystemTelemetry';
+import { usePreShutdownGuards } from './usePreShutdownGuards';
 
 interface UseWebTimerControllerOptions {
   lang: AppLang;
@@ -19,6 +22,7 @@ interface UseWebTimerControllerOptions {
   graceSeconds: number;
   forceCloseEnabled: boolean;
   alwaysOnTop: boolean;
+  systemStatus?: SystemTelemetrySnapshot | null;
   addLog: (msg: string) => void;
   triggerNotification: (message: string, type?: WebNotificationType) => void;
   navigateToFolder: (folder: ExplorerFolder) => void;
@@ -36,6 +40,7 @@ export function useWebTimerController({
   graceSeconds,
   forceCloseEnabled,
   alwaysOnTop,
+  systemStatus = null,
   addLog,
   triggerNotification,
   navigateToFolder,
@@ -60,7 +65,25 @@ export function useWebTimerController({
   const [showSimulator, setShowSimulator] = useState<boolean>(false);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const targetEndMsRef = useRef<number>(0);
   const prevCountdownSecRef = useRef<number>(secondsRemaining);
+  const pendingRuleForceCloseRef = useRef<boolean | null>(null);
+  const totalSecondsRef = useRef<number>(totalSeconds);
+  totalSecondsRef.current = totalSeconds;
+  const systemStatusRef = useRef<SystemTelemetrySnapshot | null>(systemStatus);
+  systemStatusRef.current = systemStatus;
+
+  const {
+    guardConfig,
+    guardConfigRef,
+    updateGuardConfig,
+    deferNotice,
+    defersUsedRef,
+    liveEvaluation: guardEvaluation,
+    recordAutoDefer,
+    resetDeferralSession,
+    dismissDeferralBanner,
+  } = usePreShutdownGuards(systemStatus, powerMode);
 
   useEffect(() => {
     if (timerState !== 'running' || secondsRemaining > 10) {
@@ -68,23 +91,36 @@ export function useWebTimerController({
     }
   }, [timerState, secondsRemaining]);
 
-  // Sync inputs with state when timer is idle
+  // Sync inputs with state when timer is idle in duration timer mode
   useEffect(() => {
-    if (timerState === 'idle') {
+    if (timerState === 'idle' && runType === 'timer') {
       const calculatedSec = inputH * 3600 + inputM * 60 + inputS;
       setTotalSeconds(calculatedSec);
       setSecondsRemaining(calculatedSec);
     }
-  }, [inputH, inputM, inputS, timerState]);
+  }, [inputH, inputM, inputS, timerState, runType]);
 
-  // Handle countdown tick (pure state decrement; completion/audio handled cleanly outside updater)
+  // Handle wall-clock countdown tick so background throttling or sleep never drifts
   useEffect(() => {
+    const syncRemaining = () => {
+      const deadline = targetEndMsRef.current;
+      if (deadline <= 0) return;
+      const rem = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSecondsRemaining(rem);
+      if (rem <= 0) {
+        targetEndMsRef.current = 0;
+      }
+    };
+
     if (timerState === 'running') {
       prevCountdownSecRef.current = secondsRemaining;
-      timerRef.current = setInterval(() => {
-        setSecondsRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
-      }, 1000);
+      if (targetEndMsRef.current <= 0 && secondsRemaining > 0) {
+        targetEndMsRef.current = Date.now() + secondsRemaining * 1000;
+      }
+      timerRef.current = setInterval(syncRemaining, 500);
+      document.addEventListener('visibilitychange', syncRemaining);
     } else {
+      targetEndMsRef.current = 0;
       prevCountdownSecRef.current = secondsRemaining;
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -95,12 +131,112 @@ export function useWebTimerController({
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
+      document.removeEventListener('visibilitychange', syncRemaining);
     };
   }, [timerState]);
 
   const formatTimeStr = formatWebTimeStr;
   const formatKoreanTime = (totalSecs: number) => formatWebDurationLabel(totalSecs, lang);
   const getPowerModeKorean = (m: PowerMode) => resolvePowerModeLabel(m, lang);
+
+  const executePowerCompletion = () => {
+    const effectiveForceClose = pendingRuleForceCloseRef.current ?? forceCloseEnabled;
+    pendingRuleForceCloseRef.current = null;
+    resetDeferralSession();
+    setTimerState('complete');
+    if (soundEnabled) {
+      playChime();
+    }
+    if (isCppWebView2Runtime()) {
+      if (powerMode === 'alarm') {
+        playTimerAlarmSound();
+        const msg = lang === 'en' ? 'Timer completed: Alarm triggered.' : '타이머 만료: 예약 사운드 알람이 울렸습니다.';
+        addLog(msg);
+        triggerNotification(msg, 'success');
+      } else {
+        const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
+        void invokeCppHostRpc<{ id?: string; ok: boolean; message?: string }>('native_power_action', {
+          action: nativeAction,
+          grace_sec: graceSeconds,
+          force_close: effectiveForceClose,
+        }).then((resp) => {
+          if (resp?.ok) {
+            addLog(
+              lang === 'en'
+                ? `Timer completed! Executing native OS command [${nativeAction}].`
+                : `시간 마감! 네이티브 OS 전원 명령 [${getPowerModeKorean(powerMode)}] 을 실행합니다.`
+            );
+          } else {
+            const errMsg =
+              lang === 'en'
+                ? `Native power action [${nativeAction}] failed: ${resp?.message || 'Privilege or OS error'}`
+                : `네이티브 전원 명령 [${getPowerModeKorean(powerMode)}] 실행 실패: ${resp?.message || '권한 또는 OS 오류'}`;
+            addLog(errMsg);
+            triggerNotification(errMsg, 'error');
+            if (soundEnabled) {
+              playWarningTick();
+            }
+          }
+        });
+      }
+      setTimerState('idle');
+      return;
+    }
+    if (lang === 'en') {
+      addLog(`Time completed! Launching [${getPowerModeKorean(powerMode)}] browser preview.`);
+    } else {
+      addLog(`시간 마감! [${getPowerModeKorean(powerMode)}] 브라우저 미리보기를 가동합니다.`);
+    }
+    setShowSimulator(true);
+  };
+
+  const applyAutoDeferToCountdown = (
+    targetMode: PowerMode,
+    source: 'timer' | 'rule',
+    matchedProcesses: string[],
+    cpuBusy: boolean,
+    cpuPct: number,
+    reasonEn: string,
+    reasonKo: string,
+    contextLabel?: string,
+    extra?: {
+      networkBusy?: boolean;
+      networkKBps?: number | null;
+      diskBusy?: boolean;
+      diskKBps?: number | null;
+    }
+  ) => {
+    const deferMinutes = guardConfigRef.current.autoDeferMinutes;
+    const deferSec = deferMinutes * 60;
+    const count = recordAutoDefer(
+      targetMode,
+      source,
+      matchedProcesses,
+      cpuBusy,
+      cpuPct,
+      reasonEn,
+      reasonKo,
+      extra
+    );
+    targetEndMsRef.current = Date.now() + deferSec * 1000;
+    prevCountdownSecRef.current = deferSec;
+    setTotalSeconds((prev) => Math.max(prev, deferSec));
+    setSecondsRemaining(deferSec);
+    if (soundEnabled) {
+      playAlertChime();
+    }
+    const reasonText = lang === 'en' ? reasonEn : reasonKo;
+    const msg =
+      lang === 'en'
+        ? `[Smart Guard ${count}/${guardConfigRef.current.maxAutoDefers}] ${
+            contextLabel ? `Rule "${contextLabel}" ` : 'Action '
+          }deferred +${deferMinutes}m (${reasonText}).`
+        : `[안전 가드 ${count}/${guardConfigRef.current.maxAutoDefers}] ${
+            contextLabel ? `예약 "${contextLabel}" ` : '전원 동작 '
+          }+${deferMinutes}분 자동 연기 (${reasonText}).`;
+    addLog(msg);
+    triggerNotification(msg, 'info');
+  };
 
   const handleTriggerRule = (
     mode: PowerMode,
@@ -109,6 +245,35 @@ export function useWebTimerController({
     warningNotification: boolean
   ) => {
     setPowerMode(mode);
+    const evalRes = evaluatePreShutdownGuards(
+      guardConfigRef.current,
+      systemStatusRef.current,
+      mode,
+      defersUsedRef.current
+    );
+    if (evalRes.shouldDefer) {
+      pendingRuleForceCloseRef.current = forceCloseApps;
+      applyAutoDeferToCountdown(
+        mode,
+        'rule',
+        evalRes.matchedProcesses,
+        evalRes.cpuBusy,
+        evalRes.cpuPct,
+        evalRes.reasonSummaryEn,
+        evalRes.reasonSummaryKo,
+        label,
+        {
+          networkBusy: evalRes.networkBusy,
+          networkKBps: evalRes.networkKBps,
+          diskBusy: evalRes.diskBusy,
+          diskKBps: evalRes.diskKBps,
+        }
+      );
+      setTimerState('running');
+      navigateToFolder('timer');
+      return;
+    }
+
     if (soundEnabled) {
       if (warningNotification) {
         playWarningTick();
@@ -123,16 +288,29 @@ export function useWebTimerController({
         triggerNotification(alarmMsg, 'info');
       } else {
         const nativeAction = mode === 'restart' ? 'reboot' : mode;
-        void invokeCppHostRpc('native_power_action', {
+        void invokeCppHostRpc<{ id?: string; ok: boolean; message?: string }>('native_power_action', {
           action: nativeAction,
           grace_sec: graceSeconds,
           force_close: forceCloseApps,
+        }).then((resp) => {
+          if (resp?.ok) {
+            addLog(
+              lang === 'en'
+                ? `[Native Execution] "${label}" invoked OS power action (${nativeAction}).`
+                : `[네이티브 실행] "${label}" 예약으로 OS 전원 동작(${getPowerModeKorean(mode)})을 실행했습니다.`
+            );
+          } else {
+            const errMsg =
+              lang === 'en'
+                ? `[Native Power Error] "${label}" failed to execute (${nativeAction}): ${resp?.message || 'Privilege or OS error'}`
+                : `[네이티브 실행 실패] "${label}" 예약 전원 동작(${getPowerModeKorean(mode)}) 실패: ${resp?.message || '권한 또는 OS 오류'}`;
+            addLog(errMsg);
+            triggerNotification(errMsg, 'error');
+            if (soundEnabled) {
+              playWarningTick();
+            }
+          }
         });
-        addLog(
-          lang === 'en'
-            ? `[Native Execution] "${label}" invoked OS power action (${nativeAction}).`
-            : `[네이티브 실행] "${label}" 예약으로 OS 전원 동작(${getPowerModeKorean(mode)})을 실행했습니다.`
-        );
       }
       return;
     }
@@ -145,38 +323,11 @@ export function useWebTimerController({
   };
 
   const handleTimerComplete = () => {
-    setTimerState('complete');
-    if (soundEnabled) {
-      playChime();
+    targetEndMsRef.current = 0;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
     }
-    if (isCppWebView2Runtime()) {
-      if (powerMode === 'alarm') {
-        playTimerAlarmSound();
-        const msg = lang === 'en' ? 'Timer completed: Alarm triggered.' : '타이머 만료: 예약 사운드 알람이 울렸습니다.';
-        addLog(msg);
-        triggerNotification(msg, 'success');
-      } else {
-        const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
-        void invokeCppHostRpc('native_power_action', {
-          action: nativeAction,
-          grace_sec: graceSeconds,
-          force_close: forceCloseEnabled,
-        });
-        addLog(
-          lang === 'en'
-            ? `Timer completed! Executing native OS command [${nativeAction}].`
-            : `시간 마감! 네이티브 OS 전원 명령 [${getPowerModeKorean(powerMode)}] 을 실행합니다.`
-        );
-      }
-      setTimerState('idle');
-      return;
-    }
-    if (lang === 'en') {
-      addLog(`Time completed! Launching [${getPowerModeKorean(powerMode)}] browser preview.`);
-    } else {
-      addLog(`시간 마감! [${getPowerModeKorean(powerMode)}] 브라우저 미리보기를 가동합니다.`);
-    }
-    setShowSimulator(true);
+    executePowerCompletion();
   };
 
   useEffect(() => {
@@ -190,37 +341,70 @@ export function useWebTimerController({
     prevCountdownSecRef.current = secondsRemaining;
 
     if (secondsRemaining <= 0) {
+      const evalRes = evaluatePreShutdownGuards(
+        guardConfigRef.current,
+        systemStatusRef.current,
+        powerMode,
+        defersUsedRef.current
+      );
+      if (evalRes.shouldDefer) {
+        applyAutoDeferToCountdown(
+          powerMode,
+          'timer',
+          evalRes.matchedProcesses,
+          evalRes.cpuBusy,
+          evalRes.cpuPct,
+          evalRes.reasonSummaryEn,
+          evalRes.reasonSummaryKo,
+          undefined,
+          {
+            networkBusy: evalRes.networkBusy,
+            networkKBps: evalRes.networkKBps,
+            diskBusy: evalRes.diskBusy,
+            diskKBps: evalRes.diskKBps,
+          }
+        );
+        return;
+      }
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
-      handleTimerComplete();
+      executePowerCompletion();
       return;
     }
 
     if (soundEnabled) {
+      const crossedWarning = warningTimes.find(
+        (w) => w > graceSeconds && prevSec > w && secondsRemaining <= w
+      );
       if (secondsRemaining <= graceSeconds && warningTimes.includes(10)) {
         playWarningTick();
-      } else if (warningTimes.includes(secondsRemaining)) {
+      } else if (warningTimes.includes(secondsRemaining) || crossedWarning !== undefined) {
+        const warnSec = warningTimes.includes(secondsRemaining) ? secondsRemaining : crossedWarning!;
         playAlertChime();
         if (lang === 'en') {
-          addLog(`[Warning] Scheduled action executes in ${formatKoreanTime(secondsRemaining)}!`);
+          addLog(`[Warning] Scheduled action executes in ${formatKoreanTime(warnSec)}!`);
         } else {
-          addLog(`[사전 경고 알림] 예정 동작 실행 ${formatKoreanTime(secondsRemaining)} 전입니다!`);
+          addLog(`[사전 경고 알림] 예정 동작 실행 ${formatKoreanTime(warnSec)} 전입니다!`);
         }
       }
     }
 
-    if (prevSec % 60 === 0 && prevSec > 0) {
+    if (secondsRemaining % 60 === 0 && secondsRemaining > 0 && secondsRemaining < totalSecondsRef.current) {
       if (lang === 'en') {
-        addLog(`Time remaining: ${Math.floor(prevSec / 60)} mins left...`);
+        addLog(`Time remaining: ${Math.floor(secondsRemaining / 60)} mins left...`);
       } else {
-        addLog(`남은 대기 시간: ${Math.floor(prevSec / 60)}분 전...`);
+        addLog(`남은 대기 시간: ${Math.floor(secondsRemaining / 60)}분 전...`);
       }
     }
   }, [timerState, secondsRemaining, soundEnabled, warningTimes, soundTheme, graceSeconds, lang, powerMode]);
 
   const handleQuickPreset = (minutes: number) => {
+    pendingRuleForceCloseRef.current = null;
+    resetDeferralSession();
     const sec = minutes * 60;
+    setRunType('timer');
+    targetEndMsRef.current = Date.now() + sec * 1000;
     setTotalSeconds(sec);
     setSecondsRemaining(sec);
     setInputH(Math.floor(minutes / 60));
@@ -236,7 +420,11 @@ export function useWebTimerController({
   };
 
   const handleFavoriteSelect = (selectedMode: PowerMode, durationSec: number) => {
+    pendingRuleForceCloseRef.current = null;
+    resetDeferralSession();
+    setRunType('timer');
     setPowerMode(selectedMode);
+    targetEndMsRef.current = Date.now() + durationSec * 1000;
     setTotalSeconds(durationSec);
     setSecondsRemaining(durationSec);
     setInputH(Math.floor(durationSec / 3600));
@@ -264,6 +452,9 @@ export function useWebTimerController({
         }
         return;
       }
+      pendingRuleForceCloseRef.current = null;
+      resetDeferralSession();
+      targetEndMsRef.current = Date.now() + total * 1000;
       setTotalSeconds(total);
       setSecondsRemaining(total);
       setTimerState('running');
@@ -281,13 +472,16 @@ export function useWebTimerController({
         }
         return;
       }
+      pendingRuleForceCloseRef.current = null;
+      resetDeferralSession();
       const now = new Date();
       const targetTime = new Date(now);
       targetTime.setHours(inputH, inputM, 0, 0);
       if (targetTime.getTime() <= now.getTime()) {
         targetTime.setDate(targetTime.getDate() + 1);
       }
-      const total = Math.floor((targetTime.getTime() - now.getTime()) / 1000);
+      const total = Math.max(1, Math.ceil((targetTime.getTime() - now.getTime()) / 1000));
+      targetEndMsRef.current = targetTime.getTime();
       setTotalSeconds(total);
       setSecondsRemaining(total);
       setTimerState('running');
@@ -306,23 +500,38 @@ export function useWebTimerController({
   };
 
   const handlePauseTimer = () => {
+    targetEndMsRef.current = 0;
     setTimerState('paused');
     addLog(lang === 'en' ? 'Timer has been paused.' : '타이머가 일시 정지되었습니다.');
   };
 
   const handleResumeTimer = () => {
+    targetEndMsRef.current = secondsRemaining > 0 ? Date.now() + secondsRemaining * 1000 : 0;
     setTimerState('running');
     addLog(lang === 'en' ? 'Timer has been resumed.' : '타이머가 다시 시작되었습니다.');
   };
 
   const handleResetTimer = () => {
+    pendingRuleForceCloseRef.current = null;
+    resetDeferralSession();
+    targetEndMsRef.current = 0;
     setTimerState('idle');
-    setSecondsRemaining(totalSeconds);
+    if (runType === 'timer') {
+      const configured = inputH * 3600 + inputM * 60 + inputS;
+      setTotalSeconds(configured);
+      setSecondsRemaining(configured);
+    } else {
+      setSecondsRemaining(totalSeconds);
+    }
     addLog(lang === 'en' ? 'Timer session restored and initialized.' : '타이머 세션 복구 및 초기화 완료.');
   };
 
   const handleExtendTimer = (deltaSeconds: number) => {
+    dismissDeferralBanner();
     const nextRem = computeExtendedRemainingSeconds(secondsRemaining, deltaSeconds);
+    if (timerState === 'running') {
+      targetEndMsRef.current = Date.now() + nextRem * 1000;
+    }
     setSecondsRemaining(nextRem);
     setTotalSeconds((prev) => Math.max(prev, nextRem));
     const label = deltaSeconds >= 3600 ? `${deltaSeconds / 3600}h` : `${Math.round(deltaSeconds / 60)}m`;
@@ -338,11 +547,15 @@ export function useWebTimerController({
   const handleAddPresetTime = (deltaSec: number) => {
     const baseSec = timerState === 'idle' ? inputH * 3600 + inputM * 60 + inputS : secondsRemaining;
     const nextSec = computeExtendedRemainingSeconds(baseSec, deltaSec);
+    setRunType('timer');
     setInputH(Math.floor(nextSec / 3600));
     setInputM(Math.floor((nextSec % 3600) / 60));
     setInputS(nextSec % 60);
     setTotalSeconds(Math.max(totalSeconds, nextSec));
     setSecondsRemaining(nextSec);
+    if (timerState === 'running') {
+      targetEndMsRef.current = Date.now() + nextSec * 1000;
+    }
     soundEngine.play(soundTheme, 'buttonClick');
     const minsAdded = Math.round(deltaSec / 60);
     triggerNotification(
@@ -354,18 +567,27 @@ export function useWebTimerController({
   };
 
   const handleApplyDirectPreset = (totalSec: number) => {
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
+    const safeSec = Math.max(1, Math.floor(totalSec));
+    const h = Math.floor(safeSec / 3600);
+    const m = Math.floor((safeSec % 3600) / 60);
+    const s = safeSec % 60;
+    setRunType('timer');
     setInputH(h);
     setInputM(m);
-    setInputS(0);
-    setTotalSeconds(totalSec);
-    setSecondsRemaining(totalSec);
+    setInputS(s);
+    setTotalSeconds(safeSec);
+    setSecondsRemaining(safeSec);
+    targetEndMsRef.current = timerState === 'running' ? Date.now() + safeSec * 1000 : 0;
     soundEngine.play(soundTheme, 'buttonClick');
+    const parts: string[] = [];
+    if (h > 0) parts.push(lang === 'en' ? `${h}h` : `${h}시간`);
+    if (m > 0) parts.push(lang === 'en' ? `${m}m` : `${m}분`);
+    if (s > 0 || parts.length === 0) parts.push(lang === 'en' ? `${s}s` : `${s}초`);
+    const durLabel = parts.join(' ');
     triggerNotification(
       lang === 'en'
-        ? `Preset set to ${h > 0 ? `${h}h ` : ''}${m}m`
-        : `${h > 0 ? `${h}시간 ` : ''}${m}분 프리셋이 즉시 설정되었습니다.`,
+        ? `Preset set to ${durLabel}`
+        : `${durLabel} 프리셋이 즉시 설정되었습니다.`,
       'success'
     );
   };
@@ -424,5 +646,11 @@ export function useWebTimerController({
     handleAddPresetTime,
     handleApplyDirectPreset,
     handleModeChange,
+    guardConfig,
+    updateGuardConfig,
+    guardEvaluation,
+    deferNotice,
+    dismissDeferralBanner,
+    overrideExecuteNow: handleTimerComplete,
   };
 }

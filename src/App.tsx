@@ -1,9 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  ExplorerFolder,
-  LabDevice,
-  PowerMode,
-} from './types';
+import React, { useState, useRef } from 'react';
+import { ExplorerFolder, LabDevice, PowerMode } from './types';
 import type { DesktopWindowType } from './components/DesktopAppView';
 import { DesktopShellLayout } from './components/DesktopShellLayout';
 import { WebDashboardTopBanner } from './components/WebExplorerHeader';
@@ -17,7 +13,7 @@ import { useSystemTelemetry } from './hooks/useSystemTelemetry';
 import { useCommercialSecurity } from './hooks/useCommercialSecurity';
 import { useWebSafetyMonitors } from './hooks/useWebSafetyMonitors';
 import { useCompactWidgetPrefs } from './hooks/useCompactWidgetPrefs';
-import { useBackupRestoreSync } from './hooks/useBackupRestoreSync';
+import { useWebRuntimeSync } from './hooks/useWebRuntimeSync';
 import { useWebLogsAndNotifications, type WebNotificationType } from './hooks/useWebLogsAndNotifications';
 import { useWebAppPreferences } from './hooks/useWebAppPreferences';
 import { useWebSettingsDraft } from './hooks/useWebSettingsDraft';
@@ -32,15 +28,9 @@ import {
 const AdvancedScheduler = React.lazy(() => import('./components/AdvancedScheduler'));
 const CompactWidget = React.lazy(() => import('./components/CompactWidget'));
 const LabNetworkFleetPanel = React.lazy(() => import('./components/LabNetworkFleetPanel'));
-const CommercialLicenseModal = React.lazy(() =>
-  import('./components/CommercialLicenseModal').then((m) => ({ default: m.CommercialLicenseModal }))
-);
-const LicenseTermsModal = React.lazy(() =>
-  import('./components/LicenseTermsModal').then((m) => ({ default: m.LicenseTermsModal }))
-);
-const WebSettingsModal = React.lazy(() =>
-  import('./components/WebSettingsModal').then((m) => ({ default: m.WebSettingsModal }))
-);
+const CommercialLicenseModal = React.lazy(() => import('./components/CommercialLicenseModal').then((m) => ({ default: m.CommercialLicenseModal })));
+const LicenseTermsModal = React.lazy(() => import('./components/LicenseTermsModal').then((m) => ({ default: m.LicenseTermsModal })));
+const WebSettingsModal = React.lazy(() => import('./components/WebSettingsModal').then((m) => ({ default: m.WebSettingsModal })));
 
 export default function App() {
   const [lockedNativeRole, setLockedNativeRole] = useState<NativeAppRole | null>(() => detectNativeAppRole());
@@ -66,7 +56,13 @@ export default function App() {
   const lockDesktopRef = useRef<() => void>(() => {});
   const remotePowerModeRef = useRef<(mode: PowerMode) => void>(() => {});
   const remoteTimerIdleRef = useRef<() => void>(() => {});
+  const desktopRemoteHandlersRef = useRef<{
+    lockDesktop: () => void;
+    setPowerMode: (mode: PowerMode) => void;
+    setTimerIdle: () => void;
+  } | null>(null);
   const powerModeLabelRef = useRef<(mode: PowerMode) => string>((m) => m);
+  const isDesktopShellActive = viewMode === 'desktop' || lockedNativeRole !== null;
 
   const stableAddLog = (msg: string) => addLogRef.current(msg);
   const stableNotify = (message: string, type?: WebNotificationType) => notifyRef.current(message, type);
@@ -123,6 +119,9 @@ export default function App() {
     }
   };
 
+  // Real-time System Telemetry from C++20 Win32 host or Backend API
+  const systemStatus = useSystemTelemetry(3000);
+
   const timer = useWebTimerController({
     lang: prefs.lang,
     soundEnabled: prefs.soundEnabled,
@@ -131,6 +130,7 @@ export default function App() {
     graceSeconds: prefs.graceSeconds,
     forceCloseEnabled: prefs.forceCloseEnabled,
     alwaysOnTop: prefs.alwaysOnTop,
+    systemStatus,
     addLog,
     triggerNotification,
     navigateToFolder,
@@ -139,12 +139,21 @@ export default function App() {
     playChime: prefs.playChime,
     playTimerAlarmSound: prefs.playTimerAlarmSound,
   });
-  remotePowerModeRef.current = timer.setPowerMode;
-  remoteTimerIdleRef.current = () => timer.setTimerState('idle');
+  remotePowerModeRef.current = (mode) => {
+    if (isDesktopShellActive && desktopRemoteHandlersRef.current) {
+      desktopRemoteHandlersRef.current.setPowerMode(mode);
+    } else {
+      timer.setPowerMode(mode);
+    }
+  };
+  remoteTimerIdleRef.current = () => {
+    if (isDesktopShellActive && desktopRemoteHandlersRef.current) {
+      desktopRemoteHandlersRef.current.setTimerIdle();
+    } else {
+      timer.setTimerState('idle');
+    }
+  };
   powerModeLabelRef.current = timer.getPowerModeKorean;
-
-  // Real-time System Telemetry from C++20 Win32 host or Backend API
-  const systemStatus = useSystemTelemetry(3000);
 
   const safety = useWebSafetyMonitors({
     lang: prefs.lang,
@@ -157,11 +166,18 @@ export default function App() {
     idleLockMinutes: prefs.idleLockMinutes,
     timerState: timer.timerState,
     desktopTimerActive,
+    isDesktopShellActive,
     systemStatus,
     addLog,
     triggerNotification,
   });
-  lockDesktopRef.current = () => safety.setIsDesktopLocked(true);
+  lockDesktopRef.current = () => {
+    if (isDesktopShellActive && desktopRemoteHandlersRef.current) {
+      desktopRemoteHandlersRef.current.lockDesktop();
+    } else {
+      safety.setIsDesktopLocked(true);
+    }
+  };
 
   const settingsDraft = useWebSettingsDraft({
     lang: prefs.lang,
@@ -213,46 +229,24 @@ export default function App() {
     handleApplySiteSecret: security.handleApplySiteSecret,
   });
 
-  // Live Seat #01 (Host PC) Telemetry Sync from Web Main Controller
-  useEffect(() => {
-    if (viewMode !== 'web') return;
-    const isRunningOrPaused = timer.timerState === 'running' || timer.timerState === 'paused';
-    setLabDevices((prev) =>
-      prev.map((d) =>
-        d.isSelf
-          ? {
-              ...d,
-              timerRunning: isRunningOrPaused,
-              timerPaused: timer.timerState === 'paused',
-              remainingSeconds: isRunningOrPaused ? timer.secondsRemaining : 0,
-              activeMode: isRunningOrPaused ? timer.powerMode : undefined,
-            }
-          : d
-      )
-    );
-  }, [viewMode, timer.timerState, timer.secondsRemaining, timer.powerMode]);
-
-  useBackupRestoreSync((snapshot) => {
-    const p = snapshot.preferences;
-    prefs.applyRestoredPreferences(p);
-    if (p.widgetDesign) widgetPrefs.setWidgetDesign(p.widgetDesign);
-    if (typeof p.widgetWidth === 'number') widgetPrefs.setWidgetWidth(p.widgetWidth);
-    if (typeof p.clockFontSize === 'number') widgetPrefs.setClockFontSize(p.clockFontSize);
-    if (typeof p.timerFontSize === 'number') widgetPrefs.setTimerFontSize(p.timerFontSize);
-    if (typeof p.widgetOpacity === 'number') widgetPrefs.setWidgetOpacity(p.widgetOpacity);
-    if (typeof p.mainOpacity === 'number') widgetPrefs.setMainOpacity(p.mainOpacity);
-    if (typeof p.showCurrentTimeCompact === 'boolean') {
-      widgetPrefs.setShowCurrentTimeCompact(p.showCurrentTimeCompact);
-    }
-    if (p.selectedFont) widgetPrefs.setSelectedFont(p.selectedFont);
-    settingsDraft.syncDraftWithBackup(p);
-
-    const activeLang = p.lang ?? prefs.lang;
-    addLog(
-      activeLang === 'en'
-        ? `Backup restored live (web rules: ${snapshot.schedules.length}, favorites: ${snapshot.favorites.length}).`
-        : `백업이 새로고침 없이 즉시 복원되었습니다 (웹 규칙 ${snapshot.schedules.length}건 · 즐겨찾기 ${snapshot.favorites.length}건).`
-    );
+  useWebRuntimeSync({
+    viewMode,
+    timerState: timer.timerState,
+    secondsRemaining: timer.secondsRemaining,
+    powerMode: timer.powerMode,
+    setLabDevices,
+    lang: prefs.lang,
+    applyRestoredPreferences: prefs.applyRestoredPreferences,
+    setWidgetDesign: widgetPrefs.setWidgetDesign,
+    setWidgetWidth: widgetPrefs.setWidgetWidth,
+    setClockFontSize: widgetPrefs.setClockFontSize,
+    setTimerFontSize: widgetPrefs.setTimerFontSize,
+    setWidgetOpacity: widgetPrefs.setWidgetOpacity,
+    setMainOpacity: widgetPrefs.setMainOpacity,
+    setShowCurrentTimeCompact: widgetPrefs.setShowCurrentTimeCompact,
+    setSelectedFont: widgetPrefs.setSelectedFont,
+    syncDraftWithBackup: settingsDraft.syncDraftWithBackup,
+    addLog,
   });
 
   const explorerItemsCount = 7;
@@ -289,7 +283,7 @@ export default function App() {
   };
 
   // Option A: Windows Desktop Native App View (Dedicated PowerController.exe or PowerNetworkScheduler.exe)
-  if (viewMode === 'desktop' || lockedNativeRole !== null) {
+  if (isDesktopShellActive) {
     const resolvedActiveApp: DesktopWindowType =
       lockedNativeRole === 'scheduler'
         ? 'network'
@@ -311,6 +305,7 @@ export default function App() {
           setIsLicenseOpen(true);
         }}
         battery={systemStatus?.battery}
+        systemStatus={systemStatus}
         isPowerSavingActive={isPowerSavingActive}
         soundTheme={prefs.soundTheme}
         onSoundThemeChange={prefs.setSoundTheme}
@@ -351,6 +346,7 @@ export default function App() {
         onOpenCommercialLicense={() => security.setIsCommercialLicenseOpen(true)}
         requestedTab={desktopTabRequest}
         onTimerActiveChange={setDesktopTimerActive}
+        remoteHandlersRef={desktopRemoteHandlersRef}
         CommercialLicenseModalComponent={CommercialLicenseModal}
         commercialModalProps={commercialModalProps}
         LicenseTermsModalComponent={LicenseTermsModal}
@@ -502,6 +498,12 @@ export default function App() {
               prefs.setLicenseModalLang(prefs.lang);
               setIsLicenseOpen(true);
             },
+            guardConfig: timer.guardConfig,
+            onGuardConfigChange: timer.updateGuardConfig,
+            guardEvaluation: timer.guardEvaluation,
+            deferNotice: timer.deferNotice,
+            onExtendMinutes: (mins) => timer.handleExtendTimer(mins * 60),
+            onDismissDeferNotice: timer.dismissDeferralBanner,
           }}
           AdvancedSchedulerComponent={AdvancedScheduler}
           onTriggerRule={timer.handleTriggerRule}
@@ -591,19 +593,19 @@ export default function App() {
           forceCloseEnabled={prefs.forceCloseEnabled}
           onCancelFinalWarning={() => {
             timer.handleResetTimer();
-            if (nativeRuntime) {
-              void invokeCppHostRpc('native_power_action', { action: 'cancel', force_close: false });
-            }
-            triggerNotification(
-              prefs.lang === 'en' ? 'Countdown cancelled safely.' : '카운트다운이 안전하게 취소되었습니다.',
-              'info'
-            );
+            if (nativeRuntime) void invokeCppHostRpc('native_power_action', { action: 'cancel', force_close: false });
+            triggerNotification(prefs.lang === 'en' ? 'Countdown cancelled safely.' : '카운트다운이 안전하게 취소되었습니다.', 'info');
           }}
           onPauseTimer={timer.handlePauseTimer}
           onExtendTimer={timer.handleExtendTimer}
           onDismissFinalWarning={() => timer.setFinalWarningDismissed(true)}
           alarmClockSettings={prefs.alarmClockSettings}
           onAlarmClockSettingsChange={prefs.handleAlarmClockSettingsChange}
+          busyGuardReason={
+            timer.guardEvaluation.shouldDefer
+              ? (prefs.lang === 'en' ? timer.guardEvaluation.reasonSummaryEn : timer.guardEvaluation.reasonSummaryKo)
+              : null
+          }
         />
       }
     />

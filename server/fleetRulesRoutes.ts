@@ -101,25 +101,29 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
         : {}),
     };
 
-    if (sendSessionFrame(ip, payloadObj)) {
-      const existing = fleetRoster.get(ip);
-      let updatedRules = cachedRulesByIp.get(ip) || [];
+    const applyOptimisticRulesSync = (prevRules: RemoteScheduleRule[]): RemoteScheduleRule[] => {
       if (op === 'replace' && Array.isArray(wireRules)) {
-        updatedRules = normalizeRemoteRulesArray(wireRules);
-      } else if (op === 'toggle' && ruleId) {
-        updatedRules = updatedRules.map(r => (r.id === ruleId ? { ...r, enabled } : r));
-      } else if (op === 'delete' && ruleId) {
-        updatedRules = updatedRules.filter(r => r.id !== ruleId);
-      } else if (op === 'upsert') {
+        return normalizeRemoteRulesArray(wireRules);
+      }
+      if (op === 'toggle' && ruleId) {
+        return prevRules.map(r => (r.id === ruleId ? { ...r, enabled } : r));
+      }
+      if (op === 'delete' && ruleId) {
+        return prevRules.filter(r => r.id !== ruleId);
+      }
+      if (op === 'upsert') {
         if (Array.isArray(wireRules) && wireRules.length > 0) {
-          const nextList = [...updatedRules];
+          const nextList = [...prevRules];
           for (const nr of normalizeRemoteRulesArray(wireRules)) {
-            const idx = nextList.findIndex(r => r.id === nr.id || (r.ruleName === nr.ruleName && r.scheduleTime === nr.scheduleTime));
+            const idx = nextList.findIndex(
+              r => r.id === nr.id || (r.ruleName === nr.ruleName && r.scheduleTime === nr.scheduleTime)
+            );
             if (idx >= 0) nextList[idx] = nr;
             else nextList.push(nr);
           }
-          updatedRules = nextList;
-        } else if (payloadObj.rule_name) {
+          return nextList;
+        }
+        if (payloadObj.rule_name) {
           const nr: RemoteScheduleRule = {
             id: ruleId || `net-${crypto.randomBytes(3).toString('hex')}`,
             ruleName: String(payloadObj.rule_name),
@@ -129,9 +133,21 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
             enabled,
             forceClose: typeof payloadObj.force_close === 'boolean' ? payloadObj.force_close : true,
           };
-          updatedRules = [...updatedRules, nr];
+          const nextList = [...prevRules];
+          const idx = nextList.findIndex(
+            r => r.id === nr.id || (r.ruleName === nr.ruleName && r.scheduleTime === nr.scheduleTime)
+          );
+          if (idx >= 0) nextList[idx] = nr;
+          else nextList.push(nr);
+          return nextList;
         }
       }
+      return prevRules;
+    };
+
+    if (sendSessionFrame(ip, payloadObj)) {
+      const existing = fleetRoster.get(ip);
+      const updatedRules = applyOptimisticRulesSync(cachedRulesByIp.get(ip) || []);
       cachedRulesByIp.set(ip, updatedRules);
       if (existing) {
         existing.rulesCount = updatedRules.length;
@@ -146,18 +162,19 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
     }
     const ack = await sendTcpCommandV3(ip, port, payloadObj, secret, 2000);
     if (ack.ok) {
-      let outRules = ack.ackJson ? normalizeRemoteRulesArray(ack.ackJson.rules) : [];
-      if (outRules.length === 0 && op === 'replace' && Array.isArray(wireRules)) {
-        outRules = normalizeRemoteRulesArray(wireRules);
-      }
-      if (outRules.length > 0 || op === 'replace' || op === 'delete') {
-        cachedRulesByIp.set(ip, outRules);
-      }
+      const ackHasExplicitRules = ack.ackJson && Array.isArray(ack.ackJson.rules);
+      const ackRules = ackHasExplicitRules ? normalizeRemoteRulesArray(ack.ackJson!.rules) : [];
+      const optimisticRules = applyOptimisticRulesSync(cachedRulesByIp.get(ip) || []);
+      const outRules =
+        ackHasExplicitRules && (ackRules.length > 0 || op === 'replace' || op === 'delete')
+          ? ackRules
+          : optimisticRules;
+      cachedRulesByIp.set(ip, outRules);
       const existing = fleetRoster.get(ip);
       if (existing) {
         if (ack.ackJson && typeof ack.ackJson.rules_count === 'number') {
           existing.rulesCount = ack.ackJson.rules_count;
-        } else if (op === 'replace' && Array.isArray(wireRules)) {
+        } else {
           existing.rulesCount = outRules.length;
         }
         existing.lastAck = 'Rules Synced';

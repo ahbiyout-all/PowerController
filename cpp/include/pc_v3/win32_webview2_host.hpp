@@ -19,7 +19,7 @@ enum class AppRole {
 struct WebHostConfig {
     AppRole role = AppRole::ClientAgent;
     std::string app_title = "PowerController v3.0 Commercial";
-    std::string app_version = "3.1.0";
+    std::string app_version = "3.3.2";
     std::string ui_url = "dist/index.html";
     std::string license_file = "powercontroller_v3.lic";
     std::string site_secret;
@@ -86,7 +86,7 @@ public:
         uint16_t tcp_port = 9988,
         uint16_t udp_bypass = 9985,
         uint16_t udp_beacon = 9986,
-        const std::string& app_version = "3.1.0"
+        const std::string& app_version = "3.3.2"
     );
     int loadedDllCount() const { return loaded_count_; }
 
@@ -201,7 +201,8 @@ public:
     static void showRuleNotificationModal30s(
         const std::string& rule_name,
         const std::string& action_mode,
-        int countdown_seconds = 30
+        int countdown_seconds = 30,
+        bool allow_cancel_shutdown = false
     );
 
     // Enters Win32 + Microsoft Edge WebView2 message loop on Windows

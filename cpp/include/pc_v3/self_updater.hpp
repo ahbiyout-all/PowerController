@@ -27,7 +27,7 @@ struct SelfUpdateRequest {
     std::string installer_filename;
     std::string expected_sha256;
     std::string asset_prefix = "PowerController_Setup_";
-    std::string current_version = "3.1.0";
+    std::string current_version = "3.3.2";
     std::string relaunch_app = "PowerController.exe";
     bool user_confirmed = false;       // Strictly required before downloading/launching update
     bool silent_install = true;        // /SILENT /SUPPRESSMSGBOXES /NORESTART /relaunch=1
@@ -71,7 +71,7 @@ public:
     // Normalizes installer filename strictly to safe <asset_prefix>*.exe
     static std::string sanitizeInstallerFilename(
         const std::string& raw_name,
-        const std::string& fallback_tag = "3.1.0",
+        const std::string& fallback_tag = "3.3.2",
         const std::string& asset_prefix = "PowerController_Setup_"
     );
 
@@ -79,7 +79,11 @@ public:
     static std::string sanitizeRelaunchApp(const std::string& raw_app);
 
     // Extracts optional 64-hex SHA256 digest from release notes body ("SHA256: <hex>")
-    static std::string extractSha256FromBody(const std::string& body);
+    // When preferred_filename is provided, prefers lines matching that installer asset.
+    static std::string extractSha256FromBody(
+        const std::string& body,
+        const std::string& preferred_filename = ""
+    );
 
     // Parses GitHub Releases API JSON response into ReleaseManifest for a specific app asset_prefix
     static ReleaseManifest parseReleaseApiJson(
@@ -103,7 +107,7 @@ public:
     static ReleaseManifest checkLatestRelease(
         const std::string& owner = "AhBiYout-all",
         const std::string& repo = "PowerController",
-        const std::string& current_version = "3.1.0",
+        const std::string& current_version = "3.3.2",
         const std::string& asset_prefix = "PowerController_Setup_"
     );
 

@@ -25,6 +25,7 @@ export interface UseDesktopRulesAndEcoParams {
     statusText?: string;
   };
   showInAppToast: (msg: string) => void;
+  onRuleBeforeTrigger?: (rule: ScheduleRuleItem) => boolean;
 }
 
 export function useDesktopRulesAndEco({
@@ -38,6 +39,7 @@ export function useDesktopRulesAndEco({
   isPowerSavingActive,
   battery,
   showInAppToast,
+  onRuleBeforeTrigger,
 }: UseDesktopRulesAndEcoParams) {
   const [rules, setRules] = useState<ScheduleRuleItem[]>(() => {
     try {
@@ -103,6 +105,13 @@ export function useDesktopRulesAndEco({
     }
   }, [effectiveEcoActive]);
 
+  const onRuleBeforeTriggerRef = useRef(onRuleBeforeTrigger);
+  onRuleBeforeTriggerRef.current = onRuleBeforeTrigger;
+  const showInAppToastRef = useRef(showInAppToast);
+  showInAppToastRef.current = showInAppToast;
+  const labelFnRef = useRef(L);
+  labelFnRef.current = L;
+
   const lastFiredRuleMinuteRef = useRef<Record<string, string>>({});
   useEffect(() => {
     if (isCppWebView2Runtime() || lockedRole === 'scheduler') return;
@@ -121,6 +130,10 @@ export function useDesktopRulesAndEco({
         if (lastFiredRuleMinuteRef.current[rule.id] === dateStamp) return;
         lastFiredRuleMinuteRef.current[rule.id] = dateStamp;
 
+        if (onRuleBeforeTriggerRef.current?.(rule)) {
+          return;
+        }
+
         soundEngine.play(currentSoundTheme, rule.mode === 'alarm' ? 'timerAlarm' : 'actionSuccess');
         const ts = now.toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
         setLogs(prev => [
@@ -129,8 +142,11 @@ export function useDesktopRulesAndEco({
             : `[${ts}] [예약 실행] '${rule.name}' 규칙 시각(${hhmm}) 도달 — 동작: ${rule.mode}`,
           ...prev.slice(0, 49),
         ]);
-        showInAppToast(
-          L(`예약 규칙 [${rule.name}] 시각(${hhmm}) 도달`, `Scheduled rule [${rule.name}] triggered at ${hhmm}`)
+        showInAppToastRef.current(
+          labelFnRef.current(
+            `예약 규칙 [${rule.name}] 시각(${hhmm}) 도달`,
+            `Scheduled rule [${rule.name}] triggered at ${hhmm}`
+          )
         );
       });
     }, 1000);

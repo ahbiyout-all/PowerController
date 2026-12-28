@@ -21,6 +21,7 @@ import {
 } from '../../utils/updateHelpers';
 import { ReleaseInfo, resolveUpdateAppMeta } from '../../hooks/useGitHubReleaseCheck';
 import {
+  AlertCircle,
   Download,
   ExternalLink,
   RefreshCw,
@@ -43,6 +44,7 @@ export interface UpdateModalProps {
   latestRelease?: ReleaseInfo | null;
   onRefresh?: () => void;
   isChecking?: boolean;
+  checkError?: string | null;
   defaultConfirming?: boolean;
   onSkipVersion?: (tag: string) => void;
   skippedVersion?: string;
@@ -56,6 +58,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   latestRelease,
   onRefresh,
   isChecking = false,
+  checkError = null,
   defaultConfirming = false,
   onSkipVersion,
   skippedVersion = '',
@@ -105,6 +108,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         const bytesDownloaded = Number(payload.bytes_downloaded || 0);
         const totalBytes = Number(payload.total_bytes || 0);
         const message = String(payload.message || '');
+        if (stage === 'error') {
+          setSelfUpdateStage('error');
+          setProgress(null);
+          if (message) {
+            setSelfUpdateMsg(message);
+          }
+          return;
+        }
         setSelfUpdateStage('installing');
         setProgress({ stage, percent, bytesDownloaded, totalBytes, message });
         if (message) {
@@ -315,6 +326,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 font-bold">
                     {lang === 'en' ? 'New' : '최신 버전'}
                   </span>
+                ) : checkError ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 font-bold">
+                    {lang === 'en' ? 'Check Failed' : '확인 실패'}
+                  </span>
                 ) : (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-700">
                     {lang === 'en' ? 'Up to date' : '최신 상태'}
@@ -328,6 +343,25 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               </div>
             </div>
           </div>
+
+          {checkError && selfUpdateStage !== 'error' && (
+            <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700/80 text-rose-200 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1 min-w-0">
+                <p className="font-bold text-rose-300">
+                  {lang === 'en'
+                    ? 'Could not reach GitHub Releases'
+                    : 'GitHub 릴리스 확인에 실패했습니다'}
+                </p>
+                <p className="text-[11px] font-mono break-all opacity-90">{checkError}</p>
+                <p className="text-[11px] opacity-80 leading-relaxed">
+                  {lang === 'en'
+                    ? 'If the repository is private, has no published release yet (HTTP 404), or a proxy/TLS firewall is blocking access, auto-update cannot fetch the installer.'
+                    : '저장소가 비공개이거나 아직 배포된 공식 릴리스가 없는 경우(HTTP 404), 또는 프록시/보안 프로그램이 차단 중인 경우 자동 업데이트를 시작할 수 없습니다.'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {inDesktopRuntime && hasUpdate && selfUpdateStage === 'confirming' && (
             <UpdateConfirmPanel

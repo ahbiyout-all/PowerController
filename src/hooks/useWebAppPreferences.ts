@@ -87,7 +87,8 @@ export function useWebAppPreferences({
   const [idleLockMinutes, setIdleLockMinutes] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_idle_lock_minutes');
-      return saved ? parseInt(saved, 10) : 5;
+      const parsed = saved ? parseInt(saved, 10) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? Math.min(1440, parsed) : 5;
     } catch {
       return 5;
     }
@@ -149,11 +150,11 @@ export function useWebAppPreferences({
   const [prevVolume, setPrevVolume] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_sound_prev_volume');
-      return saved !== null
-        ? Math.max(10, parseInt(saved, 10))
-        : soundEngine.getVolume() > 0
-        ? soundEngine.getVolume()
-        : 80;
+      const parsed = saved !== null ? parseInt(saved, 10) : NaN;
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.min(100, Math.max(10, parsed));
+      }
+      return soundEngine.getVolume() > 0 ? soundEngine.getVolume() : 80;
     } catch {
       return 80;
     }
@@ -246,7 +247,8 @@ export function useWebAppPreferences({
   const [graceSeconds, setGraceSeconds] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_grace_seconds');
-      return saved ? parseInt(saved) : 10;
+      const parsed = saved ? parseInt(saved, 10) : NaN;
+      return Number.isFinite(parsed) && parsed >= 0 ? Math.min(300, parsed) : 10;
     } catch {
       return 10;
     }

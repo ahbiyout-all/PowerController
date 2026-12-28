@@ -131,6 +131,7 @@ export function getNextOccurrenceDate(schedule: PowerSchedule, nowTime: Date): D
       if (parsed) {
         checkDate.setFullYear(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]));
         checkDate.setHours(tgtH, tgtM, 0, 0);
+        if (checkDate.getTime() <= nowTime.getTime()) return null;
         return checkDate;
       }
     }
@@ -159,12 +160,16 @@ export function getNextOccurrenceDate(schedule: PowerSchedule, nowTime: Date): D
   }
 
   if (schedule.type === 'interval') {
-    const interval = schedule.intervalMinutes || 30;
+    const rawInterval = Number(schedule.intervalMinutes);
+    const interval = Number.isFinite(rawInterval) && rawInterval >= 1 ? Math.floor(rawInterval) : 30;
     const createdDate = new Date(schedule.createdAt);
+    if (Number.isNaN(createdDate.getTime())) return null;
 
     const elapsedMs = nowTime.getTime() - createdDate.getTime();
+    if (elapsedMs < 0) {
+      return new Date(createdDate.getTime());
+    }
     const elapsedMins = Math.floor(elapsedMs / 60000);
-
     const intervalsPassed = Math.floor(elapsedMins / interval);
     const nextIntervalCount = intervalsPassed + 1;
 
@@ -182,7 +187,12 @@ export function getNextOccurrenceString(
   if (!schedule.isActive) return lang === 'en' ? 'Paused' : '일시 정지됨';
 
   const calculatedDate = getNextOccurrenceDate(schedule, nowTime);
-  if (!calculatedDate) return lang === 'en' ? 'Pending calculation' : '계산 보류';
+  if (!calculatedDate) {
+    if (schedule.type === 'once' && schedule.date) {
+      return lang === 'en' ? 'Expired' : '만료됨';
+    }
+    return lang === 'en' ? 'Pending calculation' : '계산 보류';
+  }
 
   const diffMs = calculatedDate.getTime() - nowTime.getTime();
   if (diffMs <= 0) return lang === 'en' ? 'Trigger imminent' : '곧 트리거 예상';

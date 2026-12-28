@@ -48,6 +48,21 @@ export function startPairingTcpListener(
             const sess = ctx.pairingSessions.get(reqId);
             if (!sess) {
               respObj = { ok: false, message: 'Unknown pairing request ID' };
+            } else if (sess.expiresUtc > 0 && Math.floor(Date.now() / 1000) > sess.expiresUtc) {
+              sess.status = 'expired';
+              sess.message = 'Pairing request expired';
+              ctx.broadcastWsEvent({
+                event: 'pairing_update',
+                req_id: reqId,
+                target_ip: sess.targetIp,
+                client_hwid: sess.clientHwid,
+                client_hostname: sess.clientHostname,
+                sas_code: sess.sasCode,
+                status: 'expired',
+                created_utc: sess.createdUtc,
+                expires_utc: sess.expiresUtc,
+              });
+              respObj = { ok: false, status: 'expired', message: 'Pairing request expired' };
             } else if (!approved) {
               sess.status = 'declined';
               sess.message = 'Client declined pairing';
@@ -55,7 +70,12 @@ export function startPairingTcpListener(
                 event: 'pairing_update',
                 req_id: reqId,
                 target_ip: sess.targetIp,
+                client_hwid: sess.clientHwid,
+                client_hostname: sess.clientHostname,
+                sas_code: sess.sasCode,
                 status: 'declined',
+                created_utc: sess.createdUtc,
+                expires_utc: sess.expiresUtc,
               });
               respObj = { ok: true, status: 'declined' };
             } else {
@@ -93,6 +113,7 @@ export function startPairingTcpListener(
                     hostname: existing?.hostname || sess.clientHostname || hostIp,
                     mac: existing?.mac || '',
                     group: existing?.group || 'LAN',
+                    tags: existing?.tags || [],
                     row: existing?.row || Math.floor((nextIdx - 1) / 10) + 1,
                     col: existing?.col || ((nextIdx - 1) % 10) + 1,
                     memo: existing?.memo || '',
@@ -118,7 +139,12 @@ export function startPairingTcpListener(
                     event: 'pairing_update',
                     req_id: reqId,
                     target_ip: hostIp,
+                    client_hwid: clientHwid,
+                    client_hostname: sess.clientHostname,
+                    sas_code: sess.sasCode,
                     status: 'completed',
+                    created_utc: sess.createdUtc,
+                    expires_utc: sess.expiresUtc,
                   });
                   ctx.broadcastWsEvent({ event: 'fleet_update' });
                   respObj = {

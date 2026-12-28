@@ -19,6 +19,7 @@ export const GitHubUpdateBanner: React.FC<{
     latestRelease,
     hasUpdate,
     isChecking,
+    checkError,
     showModal,
     setShowModal,
     confirmOnOpen,
@@ -101,6 +102,7 @@ export const GitHubUpdateBanner: React.FC<{
         latestRelease={latestRelease}
         onRefresh={() => checkUpdate(true)}
         isChecking={isChecking}
+        checkError={checkError}
         defaultConfirming={confirmOnOpen}
         onSkipVersion={skipVersion}
         skippedVersion={autoUpdatePrefs.skippedVersion}

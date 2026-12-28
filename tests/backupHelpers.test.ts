@@ -37,6 +37,10 @@ import {
 import { ALARM_CLOCK_STORAGE_KEY, DEFAULT_ALARM_CLOCK_SETTINGS } from '../src/utils/alarmClockHelpers';
 import { LANG_STORAGE_KEY } from '../src/utils/i18n';
 import { AUTO_CHECK_UPDATES_KEY } from '../src/utils/updateHelpers';
+import {
+  CUSTOM_QUICK_PRESETS_EVENT,
+  CUSTOM_QUICK_PRESETS_STORAGE_KEY,
+} from '../src/utils/quickPresets';
 
 function createMemoryStorage(initial: Record<string, string> = {}) {
   const map = new Map<string, string>(Object.entries(initial));
@@ -562,5 +566,171 @@ test('BK-07: applyBackupSnapshot handles null storage, quota errors, replace/mer
   } finally {
     if (prevWin === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = prevWin;
+  }
+});
+
+test('BK-08: backup snapshot exports, clamps, and restores preShutdownGuards cleanly', () => {
+  const store = createMemoryStorage({
+    [STORAGE_KEYS.preShutdownGuards]: JSON.stringify({
+      enabled: true,
+      cpuGuardEnabled: true,
+      cpuThresholdPct: 120,
+      processGuardEnabled: true,
+      protectedApps: ['ffmpeg', 'FFMPEG', 'obs64.exe'],
+      autoDeferMinutes: 0,
+      maxAutoDefers: 99,
+    }),
+  });
+
+  const exported = createBackupSnapshot('3.2.0', store);
+  assert.equal(countBackupPreferences(exported.preferences), 1);
+  assert.deepEqual(exported.preferences.preShutdownGuards, {
+    enabled: true,
+    cpuGuardEnabled: true,
+    cpuThresholdPct: 95,
+    networkGuardEnabled: false,
+    networkThresholdKBps: 500,
+    diskGuardEnabled: false,
+    diskThresholdKBps: 1024,
+    processGuardEnabled: true,
+    protectedApps: ['ffmpeg', 'obs64.exe'],
+    autoDeferMinutes: 1,
+    maxAutoDefers: 10,
+  });
+
+  const validated = parseAndValidateBackup(serializeBackupSnapshot(exported));
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    assert.deepEqual(validated.data.preferences.preShutdownGuards, exported.preferences.preShutdownGuards);
+    const dst = createMemoryStorage();
+    const res = applyBackupSnapshot(validated.data, dst);
+    assert.equal(res.appliedPreferences, 1);
+    const restored = JSON.parse(dst.getItem(STORAGE_KEYS.preShutdownGuards)!);
+    assert.equal(restored.cpuThresholdPct, 95);
+    assert.deepEqual(restored.protectedApps, ['ffmpeg', 'obs64.exe']);
+  }
+});
+
+test('BK-09: backup snapshot handles float soundVolume (0.00-1.00) and customPresets replace/merge/event sync', () => {
+  const floatStore = createMemoryStorage({
+    [STORAGE_KEYS.soundVolume]: '0.65',
+    [CUSTOM_QUICK_PRESETS_STORAGE_KEY]: JSON.stringify([
+      { id: 'cp-1', label: 'Break 5m', category: 'breaks', action: 'add', seconds: 300, createdAt: '2026-12-20T00:00:00Z' },
+    ]),
+  });
+
+  const snap = createBackupSnapshot('3.2.0', floatStore);
+  assert.equal(snap.preferences.soundVolume, 65);
+  assert.equal(snap.preferences.customPresets?.length, 1);
+  assert.equal(countBackupPreferences(snap.preferences), 2);
+  assert.equal(summarizeBackupSnapshot(snap).customPresetsCount, 1);
+
+  assert.equal(createBackupSnapshot('3.2.0', createMemoryStorage({ [STORAGE_KEYS.soundVolume]: '0.00' })).preferences.soundVolume, 0);
+  assert.equal(createBackupSnapshot('3.2.0', createMemoryStorage({ [STORAGE_KEYS.soundVolume]: '1.00' })).preferences.soundVolume, 100);
+  assert.equal(createBackupSnapshot('3.2.0', createMemoryStorage({ [STORAGE_KEYS.soundVolume]: 'NaN' })).preferences.soundVolume, undefined);
+
+  const dst = createMemoryStorage({
+    [CUSTOM_QUICK_PRESETS_STORAGE_KEY]: JSON.stringify([
+      { id: 'cp-keep', label: 'Keep Me', category: 'shifts', action: 'set', seconds: 1800, createdAt: '2026-12-19T00:00:00Z' },
+      { id: 'cp-1', label: 'Old Label', category: 'breaks', action: 'add', seconds: 120, createdAt: '2026-12-19T00:00:00Z' },
+    ]),
+  });
+
+  const prevWin = (globalThis as any).window;
+  const events: Array<{ type: string; detail?: unknown }> = [];
+  (globalThis as any).window = {
+    dispatchEvent: (ev: { type: string; detail?: unknown }) => {
+      events.push({ type: ev.type, detail: ev.detail });
+      return true;
+    },
+  };
+  try {
+    const mergeRes = applyBackupSnapshot(snap, dst, { mode: 'merge' });
+    assert.equal(mergeRes.appliedPreferences, 2);
+    const mergedPresets = JSON.parse(dst.getItem(CUSTOM_QUICK_PRESETS_STORAGE_KEY)!);
+    assert.equal(mergedPresets.length, 2);
+    assert.equal(mergedPresets.find((p: { id: string }) => p.id === 'cp-1')?.label, 'Break 5m');
+    assert.equal(mergedPresets.find((p: { id: string }) => p.id === 'cp-keep')?.label, 'Keep Me');
+    assert.ok(events.some(e => e.type === CUSTOM_QUICK_PRESETS_EVENT));
+  } finally {
+    if (prevWin === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWin;
+  }
+});
+
+test('BK-10: Schema v1 backups keep compatibility for legacy preShutdownGuards and clamp network/disk IO fields', () => {
+  // 1. Legacy v3.2.1 backup missing network/disk fields imports with safe disabled defaults
+  const legacyPayload = JSON.stringify({
+    appId: BACKUP_APP_ID,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    appVersion: '3.2.1',
+    exportedAt: '2026-12-26T00:00:00.000Z',
+    webRules: [],
+    desktopRules: [],
+    favorites: [],
+    preferences: {
+      preShutdownGuards: {
+        enabled: true,
+        cpuGuardEnabled: true,
+        cpuThresholdPct: 75,
+        processGuardEnabled: true,
+        protectedApps: ['blender.exe'],
+        autoDeferMinutes: 5,
+        maxAutoDefers: 3,
+      },
+    },
+  });
+  const legacyRes = parseAndValidateBackup(legacyPayload);
+  assert.equal(legacyRes.ok, true);
+  if (legacyRes.ok) {
+    assert.equal(legacyRes.data.schemaVersion, 1);
+    assert.equal(legacyRes.data.preferences.preShutdownGuards?.networkGuardEnabled, false);
+    assert.equal(legacyRes.data.preferences.preShutdownGuards?.networkThresholdKBps, 500);
+    assert.equal(legacyRes.data.preferences.preShutdownGuards?.diskGuardEnabled, false);
+    assert.equal(legacyRes.data.preferences.preShutdownGuards?.diskThresholdKBps, 1024);
+  }
+
+  // 2. Out-of-range network/disk thresholds clamp safely on export/import
+  const store = createMemoryStorage({
+    [STORAGE_KEYS.preShutdownGuards]: JSON.stringify({
+      enabled: true,
+      cpuGuardEnabled: false,
+      cpuThresholdPct: 70,
+      networkGuardEnabled: true,
+      networkThresholdKBps: 5,
+      diskGuardEnabled: true,
+      diskThresholdKBps: 9999999,
+      processGuardEnabled: false,
+      protectedApps: [],
+      autoDeferMinutes: 5,
+      maxAutoDefers: 3,
+    }),
+  });
+  const exported = createBackupSnapshot('3.3.0', store);
+  assert.equal(exported.schemaVersion, 1);
+  assert.deepEqual(exported.preferences.preShutdownGuards, {
+    enabled: true,
+    cpuGuardEnabled: false,
+    cpuThresholdPct: 70,
+    networkGuardEnabled: true,
+    networkThresholdKBps: 50,
+    diskGuardEnabled: true,
+    diskThresholdKBps: 500000,
+    processGuardEnabled: false,
+    protectedApps: [],
+    autoDeferMinutes: 5,
+    maxAutoDefers: 3,
+  });
+
+  const validated = parseAndValidateBackup(serializeBackupSnapshot(exported));
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    const dst = createMemoryStorage();
+    applyBackupSnapshot(validated.data, dst);
+    const restored = JSON.parse(dst.getItem(STORAGE_KEYS.preShutdownGuards)!);
+    assert.equal(restored.networkGuardEnabled, true);
+    assert.equal(restored.networkThresholdKBps, 50);
+    assert.equal(restored.diskGuardEnabled, true);
+    assert.equal(restored.diskThresholdKBps, 500000);
   }
 });

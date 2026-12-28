@@ -7,7 +7,7 @@ import {
   Square,
   Timer,
 } from 'lucide-react';
-import { isFinalTenSecondsActive } from '../utils/timerHelpers';
+import { isFinalMinutePulseActive, isFinalTenSecondsActive } from '../utils/timerHelpers';
 import {
   formatEstimatedCompletionTime,
   getScheduleTargetHint,
@@ -17,11 +17,21 @@ import {
 import { DesktopPowerModeSelector } from './timer/DesktopPowerModeSelector';
 import { DesktopTimeInputsPanel } from './timer/DesktopTimeInputsPanel';
 import { CountdownProgressRing } from './timer/CountdownProgressRing';
+import { PreShutdownGuardCard } from './timer/PreShutdownGuardCard';
+import { AutoDeferAlertBanner } from './timer/AutoDeferAlertBanner';
+import type { ThemeType } from '../types';
+import type { SystemTelemetrySnapshot } from '../hooks/useSystemTelemetry';
+import type {
+  AutoDeferNoticeState,
+  PreShutdownGuardConfig,
+  PreShutdownGuardEvaluation,
+} from '../utils/preShutdownGuards';
 
 export type PowerModeType = 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm';
 export type SoundEffectTrigger = 'buttonClick' | 'warningTick' | 'hourlyChime' | 'timerAlarm' | 'actionSuccess';
 
 export interface DesktopControlTabProps {
+  theme?: ThemeType;
   isLight: boolean;
   L: (ko: string, en: string) => string;
   runType: 'timer' | 'schedule';
@@ -63,6 +73,13 @@ export interface DesktopControlTabProps {
   subtleDivider: string;
   primaryText: string;
   secondaryText: string;
+  systemStatus?: SystemTelemetrySnapshot | null;
+  guardConfig?: PreShutdownGuardConfig;
+  onGuardConfigChange?: (next: PreShutdownGuardConfig) => void;
+  guardEvaluation?: PreShutdownGuardEvaluation | null;
+  deferNotice?: AutoDeferNoticeState | null;
+  onRunNow?: () => void;
+  onDismissDeferNotice?: () => void;
 }
 
 export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
@@ -107,6 +124,14 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
   subtleDivider,
   primaryText,
   secondaryText,
+  theme = 'beige',
+  systemStatus = null,
+  guardConfig,
+  onGuardConfigChange,
+  guardEvaluation,
+  deferNotice,
+  onRunNow,
+  onDismissDeferNotice,
 }) => {
   const [powerModeDisplayMode, setPowerModeDisplayMode] = useState<'dropdown' | 'grid'>(() => {
     try {
@@ -118,6 +143,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
   });
 
   const isFinalTenSeconds = isFinalTenSecondsActive(isTimerRunning, remainingSeconds, isTimerPaused);
+  const isFinalMinute = isFinalMinutePulseActive(isTimerRunning, remainingSeconds, isTimerPaused);
   const effectiveTotalSeconds =
     totalSeconds !== undefined && totalSeconds > 0 ? totalSeconds : Math.max(1, remainingSeconds);
   const ringTrackClassName = isLight ? 'stroke-slate-300/70' : 'stroke-slate-700/60';
@@ -207,6 +233,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
               progressClassName={ringProgressClassName}
               glowClassName={ringGlowClassName}
               isPaused={isTimerRunning && isTimerPaused}
+              isFinalMinute={isFinalMinute}
               isFinalTenSeconds={isFinalTenSeconds}
               ariaLabel={L('타이머 진행률', 'Timer progress')}
             >
@@ -349,6 +376,7 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
           />
 
           <DesktopTimeInputsPanel
+            theme={theme}
             isLight={isLight}
             L={L}
             runType={runType}
@@ -418,6 +446,29 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
           </div>
         </div>
       </div>
+
+      {deferNotice && onDismissDeferNotice && (
+        <AutoDeferAlertBanner
+          theme={theme}
+          lang={langKey}
+          notice={deferNotice}
+          onExtendMinutes={(mins) => addPresetTime(mins * 60)}
+          onRunNow={() => onRunNow?.()}
+          onCancelTimer={resetTimer}
+          onDismiss={onDismissDeferNotice}
+        />
+      )}
+
+      {guardConfig && onGuardConfigChange && (
+        <PreShutdownGuardCard
+          theme={theme}
+          lang={langKey}
+          config={guardConfig}
+          onChange={onGuardConfigChange}
+          systemStatus={systemStatus}
+          evaluation={guardEvaluation}
+        />
+      )}
     </div>
   );
 };

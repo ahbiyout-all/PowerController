@@ -475,18 +475,22 @@ export function useLabNetworkFleet({
 
   const runStaggeredWol = async () => {
     if (batchRunning) return;
-    const selectedTargets = devices.filter(d => selectedIps.includes(d.ip) && d.mac && d.status !== 'online');
-    const targets =
-      selectedTargets.length > 0
-        ? selectedTargets
-        : filteredDevices.filter(d => d.status !== 'online' && Boolean(d.mac));
+    const hasExplicitSelection = selectedIps.length > 0;
+    const targets = hasExplicitSelection
+      ? devices.filter(d => selectedIps.includes(d.ip) && d.mac && d.status !== 'online')
+      : filteredDevices.filter(d => d.status !== 'online' && Boolean(d.mac));
 
     if (targets.length === 0) {
       onToast?.(
-        L(
-          'MAC 주소가 등록된 오프라인 WOL 대상 PC가 없습니다. 먼저 PC 등록/스캔으로 MAC 주소를 확보하세요.',
-          'No offline PCs with valid MAC addresses found for WOL.'
-        ),
+        hasExplicitSelection
+          ? L(
+              '선택한 PC 중 MAC 주소가 등록된 오프라인 WOL 대상이 없습니다.',
+              'None of the selected PCs are offline with a valid MAC address.'
+            )
+          : L(
+              'MAC 주소가 등록된 오프라인 WOL 대상 PC가 없습니다. 먼저 PC 등록/스캔으로 MAC 주소를 확보하세요.',
+              'No offline PCs with valid MAC addresses found for WOL.'
+            ),
         'error'
       );
       return;

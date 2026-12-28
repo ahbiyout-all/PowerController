@@ -52,6 +52,7 @@ export function useFleetRemoteActions({
   useEffect(() => {
     rulesTargetIpRef.current = rulesTargetIp;
   }, [rulesTargetIp]);
+  const rulesRequestSeqRef = useRef(0);
 
   const [rulesLoading, setRulesLoading] = useState(false);
   const [remoteRules, setRemoteRules] = useState<RemoteScheduleRule[]>([]);
@@ -164,7 +165,10 @@ export function useFleetRemoteActions({
 
   const handleOpenRemoteRules = async (ip: string) => {
     const port = getPortForIp(ip);
+    const reqSeq = ++rulesRequestSeqRef.current;
+    rulesTargetIpRef.current = ip;
     setRulesTargetIp(ip);
+    setRemoteRules([]);
     setShowRulesDrawer(true);
     setRulesLoading(true);
     try {
@@ -176,6 +180,7 @@ export function useFleetRemoteActions({
           message?: string;
           rules?: Record<string, unknown>[];
         }>('query_device_rules', { ip, port }, 4000);
+        if (rulesRequestSeqRef.current !== reqSeq || rulesTargetIpRef.current !== ip) return;
         if (!resp?.ok && !resp?.offline && !resp?.queued) {
           throw new Error(resp?.message || L('원격 규칙 조회 실패', 'Failed to query device rules'));
         }
@@ -196,6 +201,7 @@ export function useFleetRemoteActions({
           message?: string;
           rules?: Record<string, unknown>[];
         };
+        if (rulesRequestSeqRef.current !== reqSeq || rulesTargetIpRef.current !== ip) return;
         if (!res.ok || (!data.ok && !data.offline && !data.queued)) {
           throw new Error(data.message || L('원격 규칙 조회 실패', 'Failed to query device rules'));
         }
@@ -206,10 +212,13 @@ export function useFleetRemoteActions({
       }
       onPlaySound?.('buttonClick');
     } catch (err) {
+      if (rulesRequestSeqRef.current !== reqSeq || rulesTargetIpRef.current !== ip) return;
       setRemoteRules([]);
       onToast?.(String(err instanceof Error ? err.message : err), 'error');
     } finally {
-      setRulesLoading(false);
+      if (rulesRequestSeqRef.current === reqSeq) {
+        setRulesLoading(false);
+      }
     }
   };
 
@@ -263,9 +272,17 @@ export function useFleetRemoteActions({
             rules: rulesToSync,
           }),
         });
-        const data = (await res.json()) as { ok: boolean; queued?: boolean; message?: string };
+        const data = (await res.json()) as {
+          ok: boolean;
+          queued?: boolean;
+          message?: string;
+          rules?: Record<string, unknown>[];
+        };
         if (!res.ok || (!data.ok && !data.queued)) {
           throw new Error(data.message || L('규칙 동기화 실패', 'Rule sync failed'));
+        }
+        if (Array.isArray(data.rules) && rulesTargetIpRef.current === rulesTargetIp) {
+          setRemoteRules(data.rules.map(normalizeRemoteRule));
         }
         onPlaySound?.('actionSuccess');
         appendLog(

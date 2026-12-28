@@ -434,7 +434,7 @@ int main(int argc, char** argv) {
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
-            "AhBiYout-all", "PowerController", "3.1.0", "PowerController_Setup_"
+            "AhBiYout-all", "PowerController", "3.3.2", "PowerController_Setup_"
         );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
@@ -445,7 +445,7 @@ int main(int argc, char** argv) {
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
                 req.asset_prefix = "PowerController_Setup_";
-                req.current_version = "3.1.0";
+                req.current_version = "3.3.2";
                 req.relaunch_app = "PowerController.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.1.0)" : rel.error_message) << std::endl;
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.3.2)" : rel.error_message) << std::endl;
         return 0;
     }
 
@@ -1019,12 +1019,15 @@ int main(int argc, char** argv) {
             bool want_sleep_prevent = false;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
+                std::unordered_map<std::string, int> seen_in_pass;
                 for (size_t idx = 0; idx < state.rules.size(); ++idx) {
                     const auto& r = state.rules[idx];
                     if (!r.enabled) continue;
                     if (r.schedule_time != cur_hhmm) continue;
                     if (!dayMatchesCsv(r.days_csv, tm_now.tm_wday)) continue;
-                    std::string rkey = std::to_string(idx) + "|" + r.id + "|" + r.rule_name + "|" + r.cmd + "@" + r.schedule_time;
+                    std::string base_key = r.id + "|" + r.rule_name + "|" + r.cmd + "@" + r.schedule_time;
+                    int dup_ord = seen_in_pass[base_key]++;
+                    std::string rkey = (dup_ord == 0) ? base_key : (base_key + "#" + std::to_string(dup_ord));
                     auto it = last_fired.find(rkey);
                     if (it != last_fired.end() && it->second == cur_min) continue;
                     last_fired[rkey] = cur_min;
@@ -1074,8 +1077,9 @@ int main(int argc, char** argv) {
                 if (r.cmd == "alarm" || r.cmd == "notify") {
                     Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 30);
                 } else {
-                    Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 15);
-                    int grace = (r.cmd == "shutdown" || r.cmd == "restart" || r.cmd == "reboot") ? 15 : 0;
+                    const bool is_shutdown_action = (r.cmd == "shutdown" || r.cmd == "restart" || r.cmd == "reboot");
+                    int grace = is_shutdown_action ? 15 : 0;
+                    Win32WebView2Host::showRuleNotificationModal30s(r.rule_name, r.cmd, 15, is_shutdown_action);
                     hardware.executePowerAction(r.cmd, grace, r.force_close);
                 }
             }
@@ -1085,7 +1089,12 @@ int main(int argc, char** argv) {
                 if (headless_timer_action == "alarm" || headless_timer_action == "notify") {
                     Win32WebView2Host::showRuleNotificationModal30s("Countdown Timer", headless_timer_action, 30);
                 } else {
-                    int grace = (headless_timer_action == "shutdown" || headless_timer_action == "restart" || headless_timer_action == "reboot") ? 15 : 0;
+                    const bool is_shutdown_action =
+                        (headless_timer_action == "shutdown" || headless_timer_action == "restart" || headless_timer_action == "reboot");
+                    int grace = is_shutdown_action ? 15 : 0;
+                    if (is_shutdown_action) {
+                        Win32WebView2Host::showRuleNotificationModal30s("Countdown Timer", headless_timer_action, 15, true);
+                    }
                     hardware.executePowerAction(headless_timer_action, grace, headless_force_close);
                 }
                 if (transport.isSessionConnected()) {
@@ -1105,7 +1114,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::ClientAgent;
     host_cfg.app_title = "PowerController v3.0 Commercial Agent";
-    host_cfg.app_version = "3.1.0";
+    host_cfg.app_version = "3.3.2";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.data_dir_name = "PowerController";
