@@ -11,33 +11,6 @@ export interface ServerLicenseVerification {
 }
 
 /**
- * Generates an HMAC-SHA256 signed PCR3 commercial demo license key bound to hwid (or ANY).
- */
-export function issueCommercialDemoKeyServer(
-  tierRaw: string,
-  hwidRaw: string,
-  signingSecret: string
-): { ok: true; licenseKey: string } | { ok: false; message: string } {
-  const tierNorm = tierRaw.trim().toUpperCase();
-  const hwidUpper = hwidRaw.trim().toUpperCase();
-  const hwidPart = hwidUpper === 'ANY' ? 'ANY' : hwidUpper.replace(/[^0-9A-Z]/g, '');
-  if (!hwidPart) {
-    return { ok: false, message: 'Invalid HWID' };
-  }
-  const tierCode = tierNorm === 'ENTERPRISE' ? 'ENT' : tierNorm === 'TRIAL' ? 'TRL' : 'PRO';
-  const maxSeats = tierCode === 'ENT' ? 0 : tierCode === 'TRL' ? 5 : 50;
-  const exp = tierCode === 'ENT' ? 'PERPETUAL' : '20271231';
-  const canonical = `PCR3-${tierCode}-${maxSeats}-${exp}-${hwidPart}`;
-  const sig = crypto
-    .createHmac('sha256', Buffer.from(signingSecret, 'utf8'))
-    .update(canonical, 'utf8')
-    .digest('hex')
-    .toUpperCase()
-    .slice(0, 24);
-  return { ok: true, licenseKey: `${canonical}-${sig}` };
-}
-
-/**
  * Verifies a PCR3 commercial license key using constant-time HMAC-SHA256 and HWID/expiry checks.
  */
 export function validateCommercialLicenseKeyServer(

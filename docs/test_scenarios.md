@@ -117,7 +117,7 @@
   5. `testSelfUpdaterAndUserConfirmation` (SemVer, URL 화이트리스트, 사용자 승인 게이트, PE MZ + SHA-256, Client/Scheduler 역할 격리)
   6. `testEcdhPairingAndPersistentSession` (P-256 ECDH, 4자리 SAS, 영속 세션 9989 양방향 통신)
   7. `testDeepAuditRegressions` (Depth-aware JSON 추출, `disconnectAllSessions`, 예약 취소)
-  8. `testTrayStateAndHostControls` (`get_system_idle_ms`, `set_display_brightness`, `set_system_mute`, `set_sleep_prevention`, `preShutdownSync`)
+  8. `testTrayStateAndHostControls` (`get_system_idle_ms`, `set_sleep_prevention`, `preShutdownSync`, 제거된 `set_display_brightness`/`set_system_mute`/`set_always_on_top` 거부 검증)
 
 ### TS-07: Python 스크립트 문법 검증
 - **절차**: `python3 -m py_compile main.py network_scheduler.py native_bridge.py installer.py schedule_share_builder.py ui_modern.py scripts/sync_version.py`
@@ -187,7 +187,7 @@
 ### TS-22: JSON 백업·복원 & 번들 코드 스플리팅 (`src/utils/backupHelpers.ts`, `vite.config.ts`)
 - **TS-22-01 (백업 스냅샷 왕복 복원)**: `createBackupSnapshot` / `serializeBackupSnapshot` / `parseAndValidateBackup` / `applyBackupSnapshot`가 환경설정·웹/데스크톱 규칙·즐겨찾기를 무손실 복원하는지 검증.
 - **TS-22-02 (잘못된 백업 차단 및 새니타이징)**: 빈 값/깨진 JSON/비지원 `appId`/`schemaVersion`/2MB 초과 파일 차단, 볼륨·잠금 시간·알람 시계 범위 클램핑 및 `__proto__` 등 위험 키 제거 검증.
-- **TS-22-03 (청크 분할 및 지연 로딩 회귀)**: `vite.config.ts`의 `manualChunks`(`vendor-react`, `vendor-charts`, `vendor-motion`) 설정, `App.tsx` 주요 탭·모달 `React.lazy` 적용 및 설정 화면 `BackupRestoreCard` 연동 검증.
+- **TS-22-03 (청크 분할 및 지연 로딩 회귀)**: `vite.config.ts`의 `manualChunks`(`vendor-react`, `vendor-motion`) 설정(`vendor-charts` 제거 확인), `App.tsx` 주요 탭·모달 `React.lazy` 적용 및 설정 화면 `BackupRestoreCard` 연동 검증.
 
 ### TS-23: 실시간 무새로고침 백업 복원 미리보기 & 모듈 분리 (`BackupRestoreCard.tsx`, `useBackupRestoreSync.ts`, `useCompactWidgetPrefs.ts`, `src/components/compact/*`)
 - **TS-23-01 (백업 요약 메타데이터)**: `summarizeBackupSnapshot`가 설정 개수·웹/데스크톱 규칙 수·즐겨찾기 수·핵심 미리보기 필드 및 `BACKUP_RESTORED_EVENT` 상수를 정확히 반환하는지 검증.
@@ -269,12 +269,17 @@
 - **TS-43-01 (`tests/unit.test.ts`)**: `isValidSemverTag`, `isTrustedReleaseDownloadUrl`, `isSafeGitHubHtmlUrl`, `sanitizeExpectedSha256`, `sanitizeInstallerFilename`, `validateReleaseManifest`(draft/태그/비신뢰 URL/손상 SHA-256 거부, 듀얼 인스톨러 해시 격리), `formatHttpUpdateError`, `classifyUpdateError`, `UPDATE_STATUS_SYNC_EVENT` 및 Web/Desktop 설정·모달 배선 검증.
 - **TS-44-01 (`tests/unit.test.ts`)**: `UpdateModal` `assetMissing` 404 URL 합성 차단·진행률 클램핑·클립보드 예외/타이머 정리, `UpdateModalSections` 오류/완료 메시지 중복 제거, `GitHubUpdateBanner` `htmlUrl` 검증, `cppWebViewBridge` `{ ...params, id, method }` 키 보호, `self_updater.cpp` `failAndCleanup` 부분 다운로드 삭제·플러시 오류 검사·고유 쓰기 프로브 파일명·단일 폴백 UAC 재시도 검증.
 
+### TS-45 ~ TS-46 & BK-11: OS 데스크탑 상단 독립 알람 시계 오버레이 · 확장 생명주기 & 백업 호환 (`v3.4.0`)
+- **TS-45-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp::testDesktopClockRpc`)**: `DesktopMainUtilityWindow.tsx` 내부 앱 바 시계 제거, `DesktopOverlays.tsx`·`WebExplorerModals.tsx` WebView2 DOM 억제(`!isCppWebView2Runtime()`), `useDesktopHostSync.ts`·`useWebRuntimeSync.ts`의 `sync_desktop_clock`·`desktop_clock_action` 양방향 동기화, `win32_webview2_host.cpp` `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE`·`SPI_GETWORKAREA`·`WM_UPDATE_DESKTOP_CLOCK` 및 `webview2_rpc_router.cpp` `sync_desktop_clock`/`get_desktop_clock` 검증, `TS-18-01`·`TS-18-02` 기본값(`top-center`/`desktop-top`)·Schema v1 호환·`computeNextAlarmForDesktopClock` 검증.
+- **TS-46-01 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp::testDesktopClockRpcExpanded`)**: 레거시 `'docked'`/`'top-right'` 자동 마이그레이션 및 커스텀 모서리 보존·손상 JSON 복구(`loadAlarmClockSettings`/`saveAlarmClockSettings`), 비활성/평일(`평일`)/주말(`주말`)/중복 시각(`x2`)/만료 일회성(`once`) 다중 스케줄 계산, `AlarmClockOptionsCard`/`DesktopSettingsModal` 옵션 UI 및 C++20 Win32 우클릭 컨텍스트 메뉴(`IDM_CLOCK_*`)·더블클릭(`WM_LBUTTONDBLCLK`)·창 정리(`DestroyWindow(clk)`)·클라이언트 전용 소유권(`AppRole::ClientAgent`)·일시정지/재개/중지 생명주기 및 잘못된 크기(`xl -> md`)/음수 잔여초(`-42 -> 0`) 정규화 검증.
+- **BK-11 (`tests/backupHelpers.test.ts`)**: Backup Schema v1에서 `desktop-top`/`top-center` 알람 시계 설정 왕복 및 구버전 `'docked'`/`'top-right'` 하위 호환·범위 클램핑(`opacity: 10 -> 45`, `size: 'xl' -> 'md'`) 검증.
+
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 108/108 = unit 87 + scriptGenerators 11 + backupHelpers 10)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 111/111 = unit 89 + scriptGenerators 11 + backupHelpers 11)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증
@@ -284,7 +289,7 @@ npm run build
 # 3) Express REST API 통합 테스트 (빌드 후 실행, 5/5)
 npm run test:api
 
-# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 10/10)
+# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 12/12)
 npm run test:cpp
 
 # 5) Python 문법 검증 및 버전 SSOT 동기화 확인

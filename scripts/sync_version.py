@@ -2,18 +2,16 @@
 # -*- coding: utf-8 -*-
 """
 Single Source of Truth (SSOT) Dynamic Version Synchronizer
-Propagates version from package.json to all codebase, installer, C++, Python, and doc files:
+Propagates version from package.json to all codebase, installer, C++, and doc files:
   - src/types.ts (APP_VERSION)
-  - main.py / network_scheduler.py / installer.py (APP_VERSION)
   - index.html & public/manifest.json
   - PowerController.iss & PowerNetworkScheduler.iss (#define MyAppVersion)
   - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/include/pc_v3/self_updater.hpp, cpp/src/self_updater.cpp
   - cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
-  - Register_Firewall_Rules.bat, build.bat, build_cpp.bat, scripts/build_packages.py, scripts/clean_github_release_assets.py
+  - Register_Firewall_Rules.bat, build_cpp.bat, scripts/build_packages.py, scripts/clean_github_release_assets.py
   - scripts/build_all_platforms.bat, push_to_github.sh, push_to_github.ps1, github_sync.py
   - .github/workflows/release.yml
   - docs/PATCHNOTES.md & docs/patch_notes.md
-  - version_*.txt (Windows version info stamps)
 """
 
 import json
@@ -42,7 +40,7 @@ def sync_versions():
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
-    version = pkg_data.get("version", "3.3.3").strip()
+    version = pkg_data.get("version", "3.6.0").strip()
     major_minor = ".".join(version.split(".")[:2])
     print(f"[*] Base Version (package.json SSOT): v{version}")
 
@@ -56,18 +54,7 @@ def sync_versions():
         ),
     )
 
-    # 2. Python entrypoints
-    for py_file in ("main.py", "network_scheduler.py", "installer.py"):
-        update_file(
-            py_file,
-            lambda s: re.sub(
-                r'APP_VERSION\s*=\s*["\'][^"\']+["\']',
-                f'APP_VERSION = "{version}"',
-                s,
-            ),
-        )
-
-    # 3. Inno Setup 6 dual installers
+    # 2. Inno Setup 6 dual installers
     for iss_file in ("PowerController.iss", "PowerNetworkScheduler.iss"):
         update_file(
             iss_file,
@@ -161,10 +148,6 @@ def sync_versions():
         lambda s: re.sub(r'wcscpy\(ver, L"[^"]+"\);', f'wcscpy(ver, L"{version}");', s),
     )
     update_file(
-        "native_bridge.py",
-        lambda s: re.sub(r'(version_str:\s*str\s*=\s*")[^"]+(")', rf'\g<1>{version}\g<2>', s),
-    )
-    update_file(
         "push_to_github.sh",
         lambda s: re.sub(
             r'\|\| echo "[^"]+"',
@@ -184,22 +167,6 @@ def sync_versions():
     update_file(
         "github_sync.py",
         lambda s: re.sub(r'return "\d+\.\d+\.\d+"', f'return "{version}"', s),
-    )
-    update_file(
-        "build.bat",
-        lambda s: re.sub(
-            r'(set "APP_VERSION=)\d+\.\d+\.\d+(")',
-            rf'\g<1>{version}\g<2>',
-            re.sub(
-                r"(v=')[0-9]+\.[0-9]+\.[0-9]+(')",
-                rf'\g<1>{version}\g<2>',
-                re.sub(
-                    r"(\.get\('version',\s*')[0-9]+\.[0-9]+\.[0-9]+(')",
-                    rf'\g<1>{version}\g<2>',
-                    s,
-                ),
-            ),
-        ),
     )
     update_file(
         "build_cpp.bat",
@@ -274,29 +241,6 @@ def sync_versions():
             ),
         ),
     )
-
-    # 8. Windows PE resource version_*.txt files
-    v_parts = version.split(".")
-    while len(v_parts) < 4:
-        v_parts.append("0")
-    v_tuple = f"({', '.join(v_parts)})"
-    for v_file in ("version_main.txt", "version_network.txt", "version_setup.txt", "version_share.txt"):
-        update_file(
-            v_file,
-            lambda s: re.sub(
-                r"StringStruct\('FileVersion',\s*'[^']+'\)",
-                f"StringStruct('FileVersion', '{version}')",
-                re.sub(
-                    r"StringStruct\('ProductVersion',\s*'[^']+'\)",
-                    f"StringStruct('ProductVersion', '{version}')",
-                    re.sub(
-                        r'prodvers=\([^)]+\)',
-                        f'prodvers={v_tuple}',
-                        re.sub(r'filevers=\([^)]+\)', f'filevers={v_tuple}', s),
-                    ),
-                ),
-            ),
-        )
 
     print(f"\nAll project version references synchronized to v{version}")
 

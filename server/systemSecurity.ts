@@ -16,6 +16,7 @@ export interface SecretFingerprintStatus {
   secretLength: number;
   fingerprint: string;
   receiverEnabled: boolean;
+  masterKeyRequired: boolean;
   samePcLinked: boolean;
   samePcAnchorActive: boolean;
 }
@@ -160,6 +161,19 @@ export function createRuntimeSecurityManager(dataDir: string, securityFile: stri
 
   const isSamePcAnchorActive = (): boolean => samePcAnchorActive;
 
+  const isMasterKeyRequired = (): boolean =>
+    Boolean((process.env.POWERCONTROLLER_MASTER_KEY || '').trim());
+
+  const verifyMasterKey = (candidate: string): boolean => {
+    const expected = (process.env.POWERCONTROLLER_MASTER_KEY || '').trim();
+    if (!expected) return false;
+    const provided = candidate.trim();
+    if (!provided) return false;
+    const a = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    const b = crypto.createHash('sha256').update(provided, 'utf8').digest();
+    return crypto.timingSafeEqual(a, b);
+  };
+
   const getStatusPayload = (): SecretFingerprintStatus => {
     const info = getRuntimeSiteSecret();
     return {
@@ -169,6 +183,7 @@ export function createRuntimeSecurityManager(dataDir: string, securityFile: stri
       secretLength: info.secret.length,
       fingerprint: computeSecretFingerprint(info.secret),
       receiverEnabled: getReceiverEnabled(),
+      masterKeyRequired: isMasterKeyRequired(),
       samePcLinked: samePcAnchorActive,
       samePcAnchorActive,
     };
@@ -181,6 +196,8 @@ export function createRuntimeSecurityManager(dataDir: string, securityFile: stri
     setReceiverEnabled,
     getCommercialSigningSecret,
     isSamePcAnchorActive,
+    isMasterKeyRequired,
+    verifyMasterKey,
     getStatusPayload,
   };
 }

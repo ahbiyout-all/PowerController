@@ -1,4 +1,4 @@
-# PowerController v3.3.3 Multi-Language Architecture Consolidation Guide
+# PowerController v3.4.0 Multi-Language Architecture Consolidation Guide
 
 본 문서는 저장소의 다중 언어(TypeScript / Python / C++20 / C / Inno Setup / Batch) 구조를 단순화하고 단일 소스(SSOT)로 유지하기 위해 적용된 정리 내역과 레거시 파일의 유지 정책을 기록합니다.
 
@@ -30,7 +30,7 @@
    - 시스템·배터리 텔레메트리 및 상용 v3.0 보안/라이선스/ReplayGuard 상태 훅 분리: `src/hooks/useSystemTelemetry.ts`, `src/hooks/useCommercialSecurity.ts` (`src/App.tsx`에서 분리)
    - 웹 안전 모니터(정각 알림·시작 작업 점검·저전력 경고·유휴 자동 잠금)·포맷 유틸 분리: `src/hooks/useWebSafetyMonitors.ts`, `src/utils/webPowerHelpers.ts` (`src/App.tsx`에서 분리, 미사용 레거시 핸들러 정리)
    - UX 공용 순수 헬퍼 모듈 신설·확장: `src/utils/uxHelpers.ts` (상대 시간·ETA 포맷, 빠른 예약 타깃, 규칙/로그 검색·필터, 컴팩트 위젯 주요 동작 판별, 중복 예약 정렬, 설정 미저장 변경 감지; `tests/unit.test.ts::TS-17, TS-19, TS-21` 검증)
-   - 우측 상단 알람용 시계 위젯·헬퍼 모듈: `src/components/TopRightAlarmClock.tsx`, `src/utils/alarmClockHelpers.ts` (`TS-18` 검증)
+   - OS 데스크탑 상단 알람 시계 오버레이·헬퍼·Win32 호스트 모듈: `src/components/TopRightAlarmClock.tsx`, `src/utils/alarmClockHelpers.ts`, `cpp/src/win32_webview2_host.cpp`(`DesktopClockWndProc`), `cpp/src/webview2_rpc_router.cpp`(`sync_desktop_clock`/`get_desktop_clock`) (`TS-18`, `TS-45` 검증)
    - 사용자 확인 기반 셀프 업데이트 헬퍼 모듈: `src/utils/updateHelpers.ts` (자동 확인·건너뛴 버전 영속화·진행 단계 라벨; `TS-20` 검증)
    - Python/Inno Setup 스크립트 생성기 서브 모듈: `src/utils/scripts/pythonScriptTemplate.ts`, `src/utils/scripts/innoSetupTemplate.ts` (`src/utils/scriptGenerators.ts` 배럴 re-export; `tests/scriptGenerators.test.ts::SG-01`~`SG-11` 검증)
    - JSON 백업 스키마·병합 서브 모듈: `src/utils/backup/backupSchema.ts`, `src/utils/backup/backupMerge.ts` (`src/utils/backupHelpers.ts` 배럴 re-export; `tests/backupHelpers.test.ts::BK-01`~`BK-07` 검증)

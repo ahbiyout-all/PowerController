@@ -3,6 +3,16 @@ import type { LabDevice, PowerMode, TimerState } from '../types';
 import type { BackupPreferences } from '../utils/backupHelpers';
 import type { CompactWidgetDesign } from '../components/compact/CompactWidgetShared';
 import type { AppLang } from '../utils/i18n';
+import {
+  normalizeAlarmClockSettings,
+  saveAlarmClockSettings,
+  type AlarmClockSettings,
+} from '../utils/alarmClockHelpers';
+import {
+  isCppWebView2Runtime,
+  postCppHostRpc,
+  subscribeCppHostEvents,
+} from '../utils/cppWebViewBridge';
 import { useBackupRestoreSync } from './useBackupRestoreSync';
 
 interface UseWebRuntimeSyncParams {
@@ -12,6 +22,9 @@ interface UseWebRuntimeSyncParams {
   powerMode: PowerMode;
   setLabDevices: React.Dispatch<React.SetStateAction<LabDevice[]>>;
   lang: AppLang;
+  isLight: boolean;
+  alarmClockSettings: AlarmClockSettings;
+  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
   applyRestoredPreferences: (p: BackupPreferences) => void;
   setWidgetDesign: (v: CompactWidgetDesign) => void;
   setWidgetWidth: (v: number) => void;
@@ -33,6 +46,9 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
     powerMode,
     setLabDevices,
     lang,
+    isLight,
+    alarmClockSettings,
+    onAlarmClockSettingsChange,
     applyRestoredPreferences,
     setWidgetDesign,
     setWidgetWidth,
@@ -64,6 +80,49 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
       )
     );
   }, [viewMode, timerState, secondsRemaining, powerMode, setLabDevices]);
+
+  // Keep native desktop-top overlay synchronized if Web view is active inside WebView2
+  useEffect(() => {
+    if (viewMode !== 'web' || !isCppWebView2Runtime()) return;
+    const isRunningOrPaused = timerState === 'running' || timerState === 'paused';
+    postCppHostRpc('sync_desktop_clock', {
+      enabled: alarmClockSettings.enabled,
+      position: alarmClockSettings.position,
+      display_mode: alarmClockSettings.displayMode,
+      use_24_hour: alarmClockSettings.use24Hour,
+      show_seconds: alarmClockSettings.showSeconds,
+      show_date: alarmClockSettings.showDate,
+      show_countdown: alarmClockSettings.showCountdown,
+      show_next_alarm: alarmClockSettings.showNextAlarm,
+      size: alarmClockSettings.size,
+      opacity: alarmClockSettings.opacity,
+      alarm_flash: alarmClockSettings.alarmFlash,
+      is_light: isLight,
+      lang,
+      timer_running: isRunningOrPaused,
+      timer_paused: timerState === 'paused',
+      remaining_seconds: isRunningOrPaused ? secondsRemaining : 0,
+      active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+    });
+  }, [viewMode, alarmClockSettings, isLight, lang, timerState, secondsRemaining, powerMode]);
+
+  useEffect(() => {
+    if (viewMode !== 'web' || !isCppWebView2Runtime()) return;
+    return subscribeCppHostEvents((payload) => {
+      if (payload.event === 'desktop_clock_action') {
+        const updated = normalizeAlarmClockSettings({
+          ...alarmClockSettings,
+          ...(typeof payload.enabled === 'boolean' ? { enabled: payload.enabled } : {}),
+          ...(typeof payload.position === 'string' ? { position: payload.position } : {}),
+          ...(typeof payload.display_mode === 'string' ? { displayMode: payload.display_mode } : {}),
+          ...(typeof payload.use_24_hour === 'boolean' ? { use24Hour: payload.use_24_hour } : {}),
+          ...(typeof payload.show_seconds === 'boolean' ? { showSeconds: payload.show_seconds } : {}),
+        });
+        saveAlarmClockSettings(updated);
+        onAlarmClockSettingsChange(updated);
+      }
+    });
+  }, [viewMode, alarmClockSettings, onAlarmClockSettingsChange]);
 
   useBackupRestoreSync((snapshot) => {
     const p = snapshot.preferences;

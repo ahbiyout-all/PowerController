@@ -53,9 +53,6 @@ NativeHardwareSuite::~NativeHardwareSuite() {
     freeMod(h_power_exec_);
     freeMod(h_net_beacon_);
     freeMod(h_sched_crypto_);
-    freeMod(h_disk_flush_);
-    freeMod(h_audio_dimmer_);
-    freeMod(h_display_ddc_);
     freeMod(h_idle_input_);
     freeMod(h_tcp_dispatch_);
     freeMod(h_ping_scan_);
@@ -86,9 +83,6 @@ void NativeHardwareSuite::loadAvailableDlls() {
     tryLoad(L"PowerExecNative.dll", h_power_exec_);
     tryLoad(L"NetBeaconEngine.dll", h_net_beacon_);
     tryLoad(L"ScheduleCrypto.dll", h_sched_crypto_);
-    tryLoad(L"DiskFlushNative.dll", h_disk_flush_);
-    tryLoad(L"AudioDimmerNative.dll", h_audio_dimmer_);
-    tryLoad(L"DisplayDdcNative.dll", h_display_ddc_);
     tryLoad(L"LowLevelInputIdleNative.dll", h_idle_input_);
     tryLoad(L"CommanderTcpDispatcherNative.dll", h_tcp_dispatch_);
     tryLoad(L"CommanderPingScannerNative.dll", h_ping_scan_);
@@ -97,14 +91,6 @@ void NativeHardwareSuite::loadAvailableDlls() {
 
 bool NativeHardwareSuite::preShutdownSync() {
 #ifdef _WIN32
-    if (h_disk_flush_) {
-        using FnPreSync = BOOL(__stdcall*)(void);
-        auto fn = reinterpret_cast<FnPreSync>(
-            GetProcAddress(reinterpret_cast<HMODULE>(h_disk_flush_), "NativePreShutdownSync"));
-        if (fn) {
-            return fn() != FALSE;
-        }
-    }
     return RegFlushKey(HKEY_CURRENT_USER) == ERROR_SUCCESS;
 #else
     return true;
@@ -129,41 +115,6 @@ uint64_t NativeHardwareSuite::getSystemIdleMs() {
     return 0;
 #else
     return 0;
-#endif
-}
-
-bool NativeHardwareSuite::setHardwareBrightness(int percent) {
-    const int clamped = std::clamp(percent, 0, 100);
-#ifdef _WIN32
-    if (h_display_ddc_) {
-        using FnSetBrightness = int(__stdcall*)(int);
-        auto fn = reinterpret_cast<FnSetBrightness>(
-            GetProcAddress(reinterpret_cast<HMODULE>(h_display_ddc_), "NativeSetHardwareBrightness"));
-        if (fn) {
-            return fn(clamped) > 0;
-        }
-    }
-    return false;
-#else
-    (void)clamped;
-    return true;
-#endif
-}
-
-bool NativeHardwareSuite::setMasterMute(bool muted) {
-#ifdef _WIN32
-    if (h_audio_dimmer_) {
-        using FnSetMute = BOOL(__stdcall*)(BOOL);
-        auto fn = reinterpret_cast<FnSetMute>(
-            GetProcAddress(reinterpret_cast<HMODULE>(h_audio_dimmer_), "NativeSetMasterMute"));
-        if (fn) {
-            return fn(muted ? TRUE : FALSE) != FALSE;
-        }
-    }
-    return false;
-#else
-    (void)muted;
-    return true;
 #endif
 }
 
@@ -227,14 +178,6 @@ bool NativeHardwareSuite::executePowerAction(const std::string& action, int grac
         action == "logout" || action == "logoff") {
         (void)setSleepPrevention(false, false);
         (void)preShutdownSync();
-    }
-    if (h_audio_dimmer_ && (action == "shutdown" || action == "sleep" || action == "hibernate")) {
-        using FnFadeAudio = BOOL(__stdcall*)(float, int);
-        auto fn_fade = reinterpret_cast<FnFadeAudio>(
-            GetProcAddress(reinterpret_cast<HMODULE>(h_audio_dimmer_), "NativeFadeMasterVolume"));
-        if (fn_fade) {
-            (void)fn_fade(0.0f, 250);
-        }
     }
     if (h_power_exec_) {
         if (action == "shutdown" || action == "restart" || action == "reboot") {

@@ -60,8 +60,10 @@ export function useDesktopIdleLock({
   }, [isDesktopLocked]);
 
   useEffect(() => {
+    let lockedForCurrentIdle = false;
     const handleUserActivity = () => {
       lastUserActivityRef.current = Date.now();
+      lockedForCurrentIdle = false;
     };
 
     window.addEventListener('mousemove', handleUserActivity);
@@ -73,21 +75,34 @@ export function useDesktopIdleLock({
     let cancelled = false;
     let idlePollInFlight = false;
     const triggerIdleAutoLock = () => {
-      setIsDesktopLocked(true);
+      if (lockedForCurrentIdle) return;
+      lockedForCurrentIdle = true;
       if (isCppWebView2Runtime()) {
         postCppHostRpc('lock_workstation');
+        soundEngine.play(currentSoundTheme, 'warningTick');
+        showInAppToast(
+          L(
+            `유휴 상태 감지(${idleLockMinutes}분): Windows OS 세션을 잠급니다.`,
+            `Idle timeout (${idleLockMinutes}m): Locking Windows OS session.`
+          )
+        );
+      } else {
+        lastUserActivityRef.current = Date.now();
+        lockedForCurrentIdle = false;
+        showInAppToast(
+          L(
+            `유휴 상태(${idleLockMinutes}분) 감지 — 실제 Windows 화면 잠금은 데스크톱 앱에서 동작합니다.`,
+            `Idle (${idleLockMinutes}m) detected — real OS screen lock runs in the Windows desktop app.`
+          )
+        );
       }
-      soundEngine.play(currentSoundTheme, 'warningTick');
-      showInAppToast(
-        L(
-          `유휴 상태 감지(${idleLockMinutes}분): 데스크톱 세션을 안전하게 잠갔습니다.`,
-          `Idle timeout (${idleLockMinutes}m): Desktop session locked safely.`
-        )
-      );
     };
 
     const idleInterval = setInterval(() => {
-      if (cancelled || !idleLockEnabled || !isTimerRunning || isDesktopLocked) return;
+      if (cancelled || !idleLockEnabled || !isTimerRunning || isDesktopLocked) {
+        lockedForCurrentIdle = false;
+        return;
+      }
       const threshold = idleLockMinutes * 60 * 1000;
       if (isCppWebView2Runtime()) {
         if (idlePollInFlight) return;
@@ -97,13 +112,18 @@ export function useDesktopIdleLock({
             if (cancelled) return;
             const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
             const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
-            if (elapsed >= threshold) {
+            if (elapsed < threshold) {
+              lockedForCurrentIdle = false;
+            } else {
               triggerIdleAutoLock();
             }
           })
           .catch(() => {
             if (cancelled) return;
-            if (Date.now() - lastUserActivityRef.current >= threshold) {
+            const elapsed = Date.now() - lastUserActivityRef.current;
+            if (elapsed < threshold) {
+              lockedForCurrentIdle = false;
+            } else {
               triggerIdleAutoLock();
             }
           })
@@ -131,17 +151,8 @@ export function useDesktopIdleLock({
 
   useEffect(() => {
     if (!isDesktopLocked) return;
-    const handleUnlockKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-        setIsDesktopLocked(false);
-        lastUserActivityRef.current = Date.now();
-        soundEngine.play(currentSoundTheme, 'actionSuccess');
-        showInAppToast(L('데스크톱 세션 잠금이 정상 해제되었습니다.', 'Desktop session unlocked successfully.'));
-      }
-    };
-    window.addEventListener('keydown', handleUnlockKey);
-    return () => window.removeEventListener('keydown', handleUnlockKey);
-  }, [isDesktopLocked, currentSoundTheme, isEn]);
+    setIsDesktopLocked(false);
+  }, [isDesktopLocked]);
 
   return {
     powerSavingToggle,

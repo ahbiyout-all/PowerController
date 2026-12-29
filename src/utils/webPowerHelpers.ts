@@ -68,10 +68,6 @@ export function getExplorerFolderLabel(folder: ExplorerFolder, lang: AppLang): s
         return 'Task_Scheduler.msc';
       case 'network':
         return 'Network_Lab_50.exe';
-      case 'packager':
-        return 'Single_File_Packager.lnk';
-      case 'command':
-        return 'Terminal_CLI_Command.cmd';
       case 'favorites':
         return 'Favorites_Folder';
       case 'logs':
@@ -85,10 +81,6 @@ export function getExplorerFolderLabel(folder: ExplorerFolder, lang: AppLang): s
       return '작업_스케줄러.msc';
     case 'network':
       return '원격_50대_관제.exe';
-    case 'packager':
-      return '단일_파일_패키저.lnk';
-    case 'command':
-      return '터미널_CLI_명령.cmd';
     case 'favorites':
       return '즐겨찾기_폴더';
     case 'logs':

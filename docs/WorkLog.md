@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.3.3 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.4.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,19 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-28] - v3.4.0 마이너 릴리즈: OS 데스크탑 상단 독립 알람 시계 오버레이 & 확장 테스트 (`TS-45`, `TS-46`, `BK-11`, `111/111`)
+
+1. **Win32 네이티브 데스크탑 상단 최상위 오버레이 (`win32_webview2_host.hpp/.cpp`, `webview2_rpc_router.cpp`, `CMakeLists.txt`, `build_packages.py`)**:
+   - `PowerController.exe`(`ClientAgent`) 루프에 `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` 및 `SPI_GETWORKAREA` 기반 GDI 더블버퍼 라운드 바 윈도우(`DesktopClockWndProc`) 신설.
+   - 트레이 최소화 상태에서도 OS 데스크탑 상단에 시계·날짜·실시간 카운트다운·긴급 500ms 점멸·다음 알람을 표시하고, 드래그·더블클릭 복원·우클릭 컨텍스트 메뉴(`desktop_clock_action`) 및 `sync_desktop_clock`/`get_desktop_clock` JSON-RPC 연동 구현.
+2. **앱 내부 시계 제거 & Web/Desktop/WebView2 통합 (`DesktopMainUtilityWindow.tsx`, `DesktopOverlays.tsx`, `WebExplorerModals.tsx`, `useDesktopHostSync.ts`, `useWebRuntimeSync.ts`, `alarmClockHelpers.ts`, `AlarmClockOptionsCard.tsx`)**:
+   - `DesktopMainUtilityWindow.tsx` 탭 스트립 내부 알람 시계를 제거하고, WebView2 네이티브 환경에서는 DOM 시계를 숨겨 중복을 방지하며, 브라우저 환경에서는 뷰포트 최상단(`top-2`) 기준으로 배치.
+   - 기본값 `'top-center'` / `'desktop-top'` 전환 및 레거시 `'docked'` 호환, `computeNextAlarmForDesktopClock` 데스크톱(`ScheduleRuleItem`)·웹(`PowerSchedule`) 공용 계산 추가.
+3. **1·2차 테스트 확장 · 문서 · SSOT 버전 동기화**:
+   - `cpp_v3_test` `testDesktopClockRpc` 및 확장 `testDesktopClockRpcExpanded` 추가(**12/12**), `tests/unit.test.ts` `TS-18`·`TS-45-01`·`TS-46-01`(스토리지 마이그레이션·평일/주말/만료 규칙·UI/Win32 라이프사이클) 추가, `tests/backupHelpers.test.ts` `BK-11` 추가(**111/111**), `package.json` `3.4.0` + `scripts/sync_version.py` 전 스택 멱등 동기화 완료.
+
+---
 
 ### 📅 [2026-12-28] - v3.3.3 패치 릴리즈: 전수 자아성찰 Deep Audit · 매니페스트 검증 · 모달/C++ 결함 수정 & docs 일원화 (`TS-43`, `TS-44`, `108/108`)
 

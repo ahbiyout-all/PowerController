@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Copy, LayoutList, Plus, Search, Trash2 } from 'lucide-react';
-import type { DesktopSharedScheduleRuleItem } from './DesktopSharedScheduleWindow';
+import type { ScheduleRuleItem as DesktopSharedScheduleRuleItem } from '../utils/desktopHelpers';
 import { WeeklyScheduleTimeline } from './scheduler/WeeklyScheduleTimeline';
 import type { ThemeType } from '../types';
 import {
@@ -54,6 +54,7 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   const [newRuleName, setNewRuleName] = useState(() => (isEn ? 'Night Auto Shutdown' : '야간 자동 종료'));
   const [newRuleTime, setNewRuleTime] = useState('23:00');
   const [newRuleMode, setNewRuleMode] = useState<'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm'>('shutdown');
+  const [selectedDayIndices, setSelectedDayIndices] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [ruleQuery, setRuleQuery] = useState('');
   const [ruleFilter, setRuleFilter] = useState<ScheduleRuleFilterMode>('all');
   const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
@@ -75,15 +76,44 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   );
   const allRulesEnabled = rules.length > 0 && rules.every((r) => r.enabled);
 
+  const dayLabelsKo = ['일', '월', '화', '수', '목', '금', '토'];
+  const dayLabelsEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  const formatSelectedDays = (indices: number[]): string[] => {
+    const uniq = Array.from(new Set(indices)).sort((a, b) => a - b);
+    if (uniq.length === 0 || uniq.length === 7) return [L('매일', 'Daily')];
+    if (uniq.length === 5 && [1, 2, 3, 4, 5].every((d) => uniq.includes(d))) {
+      return [L('평일', 'Weekdays')];
+    }
+    if (uniq.length === 2 && uniq.includes(0) && uniq.includes(6)) {
+      return [L('주말', 'Weekends')];
+    }
+    return uniq.map((d) => (isEn ? dayLabelsEn[d] : dayLabelsKo[d]));
+  };
+
+  const toggleDayIndex = (dayIdx: number) => {
+    setSelectedDayIndices((prev) =>
+      prev.includes(dayIdx)
+        ? prev.length > 1
+          ? prev.filter((d) => d !== dayIdx)
+          : prev
+        : [...prev, dayIdx].sort((a, b) => a - b)
+    );
+  };
+
   const addScheduleRule = () => {
-    if (!newRuleName.trim()) return;
+    if (!newRuleName.trim()) {
+      playSoundEffect('buttonClick');
+      showInAppToast(L('규칙 제목을 입력해 주세요.', 'Please enter a rule title.'));
+      return;
+    }
     playSoundEffect('actionSuccess');
     const newRule: DesktopSharedScheduleRuleItem = {
       id: generateUniqueRuleId('sched'),
       name: newRuleName.trim(),
       mode: newRuleMode,
       time: newRuleTime,
-      days: [L('매일', 'Daily')],
+      days: formatSelectedDays(selectedDayIndices),
       enabled: true,
       forceClose,
     };
@@ -339,6 +369,12 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
             placeholder={L('규칙 제목', 'Rule Title')}
             value={newRuleName}
             onChange={e => setNewRuleName(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addScheduleRule();
+              }
+            }}
             className={`sm:col-span-2 border rounded px-2.5 py-1.5 text-xs ${inputFieldBg}`}
           />
           <input
@@ -359,6 +395,52 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
             <option value="logout">{L('로그아웃 (Sign Out)', 'Sign Out')}</option>
             <option value="alarm">{L('알람 (Alarm)', 'Alarm')}</option>
           </select>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className={`text-[10.5px] font-semibold mr-0.5 ${secondaryText}`}>
+            {L('반복 요일:', 'Days:')}
+          </span>
+          {(isEn ? dayLabelsEn : dayLabelsKo).map((label, idx) => {
+            const active = selectedDayIndices.includes(idx);
+            return (
+              <button
+                key={idx}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggleDayIndex(idx)}
+                className={`px-2 py-0.5 rounded text-[10.5px] font-bold border cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : isLight
+                    ? 'bg-white border-stone-300 text-stone-600 hover:bg-stone-100'
+                    : 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setSelectedDayIndices([1, 2, 3, 4, 5])}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold hover:underline cursor-pointer ${secondaryText}`}
+          >
+            {L('평일', 'Weekdays')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedDayIndices([0, 6])}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold hover:underline cursor-pointer ${secondaryText}`}
+          >
+            {L('주말', 'Weekends')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedDayIndices([0, 1, 2, 3, 4, 5, 6])}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold hover:underline cursor-pointer ${secondaryText}`}
+          >
+            {L('매일', 'Daily')}
+          </button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className={`text-[11px] ${secondaryText}`}>
@@ -415,12 +497,21 @@ export const DesktopHistoryTab: React.FC<DesktopHistoryTabProps> = ({
   const handleCopyLogs = async () => {
     if (visibleLogs.length === 0) return;
     try {
-      await navigator.clipboard?.writeText(visibleLogs.join('\n'));
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(visibleLogs.join('\n'));
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
       showInAppToast(L(`${visibleLogs.length}건의 로그를 클립보드에 복사했습니다.`, `Copied ${visibleLogs.length} log entries.`));
     } catch {
       setCopied(false);
+      showInAppToast(
+        L(
+          '클립보드 복사에 실패했습니다. 브라우저 권한 또는 HTTPS 환경을 확인하세요.',
+          'Failed to copy logs to clipboard. Check browser permissions or HTTPS context.'
+        )
+      );
     }
   };
 

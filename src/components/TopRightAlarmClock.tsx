@@ -3,13 +3,14 @@ import { AlarmClock, BellRing, Clock, EyeOff, Pause, Settings, X } from 'lucide-
 import type { PowerMode, PowerSchedule } from '../types';
 import type { AppLang } from '../utils/i18n';
 import { getPowerModeLabel } from '../utils/webPowerHelpers';
-import { countOverlappingRuleTimes, summarizeScheduleRules } from '../utils/uxHelpers';
 import {
+  computeNextAlarmForDesktopClock,
   formatAlarmClockDate,
   formatAlarmClockTime,
   formatShortCountdown,
   getAlarmClockPositionClass,
   getAlarmClockUrgency,
+  type AlarmClockDisplayMode,
   type AlarmClockPosition,
   type AlarmClockSettings,
   type AlarmClockSize,
@@ -26,11 +27,11 @@ export interface TopRightAlarmClockProps {
   powerMode?: PowerMode;
   rules?: PowerSchedule[];
   /**
-   * 'inline' renders neatly inside the utility tab bar right side (no overlap at 860px native width).
-   * 'floating' renders as a fixed corner overlay (top-right by default).
+   * 'inline' renders compact bar (legacy fallback);
+   * 'floating' renders as a desktop/viewport top overlay (top-center by default).
    */
   placement: 'inline' | 'floating';
-  /** Offset class when floating in views that have a top toolbar (e.g. 'top-14'). */
+  /** Offset class when floating in views that have a top toolbar (e.g. 'top-2' or 'top-14'). */
   topOffsetClass?: string;
 }
 
@@ -45,7 +46,7 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
   powerMode = 'shutdown' as PowerMode,
   rules = [],
   placement,
-  topOffsetClass = 'top-3',
+  topOffsetClass = 'top-2',
 }) => {
   const L = (ko: string, en: string) => (lang === 'en' ? en : ko);
   const [now, setNow] = useState<Date>(() => new Date());
@@ -76,9 +77,9 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
     };
   }, [popoverOpen]);
 
-  const summary = useMemo(() => {
-    if (!settings.showNextAlarm || rules.length === 0) return null;
-    return summarizeScheduleRules(rules, now);
+  const nextAlarmInfo = useMemo(() => {
+    if (!settings.showNextAlarm || rules.length === 0) return { text: '', label: '' };
+    return computeNextAlarmForDesktopClock(rules, now);
   }, [rules, now.getMinutes(), settings.showNextAlarm]);
 
   if (!settings.enabled) return null;
@@ -118,6 +119,8 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
   const popoverAlignClass =
     placement === 'inline'
       ? 'right-0 top-full mt-1.5'
+      : settings.position === 'top-center'
+      ? 'left-1/2 -translate-x-1/2 top-full mt-1.5'
       : settings.position.startsWith('bottom')
       ? settings.position.endsWith('left')
         ? 'left-0 bottom-full mb-1.5'
@@ -136,14 +139,8 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
       ? 'text-stone-500'
       : 'text-slate-400';
 
-  const nextAlarmText = (() => {
-    if (!summary?.nextRule || !summary?.nextDate) return '';
-    const hh = String(summary.nextDate.getHours()).padStart(2, '0');
-    const mm = String(summary.nextDate.getMinutes()).padStart(2, '0');
-    const hhmm = `${hh}:${mm}`;
-    const overlap = countOverlappingRuleTimes(rules).get(hhmm) || 0;
-    return overlap > 1 ? `${hhmm} ×${overlap}` : hhmm;
-  })();
+  const nextAlarmText = nextAlarmInfo.text;
+  const nextAlarmLabel = nextAlarmInfo.label;
 
   const IconComp = flashActive ? BellRing : isTimerPaused ? Pause : showActiveCountdown ? AlarmClock : Clock;
 
@@ -207,7 +204,7 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
           {!showActiveCountdown && nextAlarmText && (
             <span
               className={`hidden md:inline-flex items-center gap-0.5 text-[10px] font-mono tabular-nums whitespace-nowrap ${mutedText}`}
-              title={summary?.nextRule?.label || L('다음 예약 알람', 'Next scheduled alarm')}
+              title={nextAlarmLabel || L('다음 예약 알람', 'Next scheduled alarm')}
             >
               <BellRing className="w-2.5 h-2.5 text-amber-500" />
               {nextAlarmText}
@@ -331,7 +328,7 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
               <span className="inline-flex items-center gap-1 truncate">
                 <BellRing className="w-3 h-3 text-amber-500 shrink-0" />
                 <span className="truncate">
-                  {summary?.nextRule?.label || L('다음 알람', 'Next Alarm')}
+                  {nextAlarmLabel || L('다음 알람', 'Next Alarm')}
                 </span>
               </span>
               <span className="font-mono font-bold tabular-nums shrink-0">{nextAlarmText}</span>
@@ -430,21 +427,26 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
 
           <div className="space-y-1">
             <span className={`block text-[10.5px] font-semibold ${isLight ? 'text-stone-500' : 'text-slate-400'}`}>
-              {L('표시 방식 / 위치', 'Display Mode / Position')}
+              {L('데스크탑 배치 / 위치', 'Desktop Top / Position')}
             </span>
             <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"
-                onClick={() => update({ displayMode: 'docked' })}
+                onClick={() =>
+                  update({
+                    displayMode: 'desktop-top',
+                    position: settings.position.startsWith('bottom') ? 'top-center' : settings.position,
+                  })
+                }
                 className={`px-2 py-1 rounded border text-[10.5px] font-semibold cursor-pointer ${
-                  settings.displayMode === 'docked'
+                  (settings.displayMode === 'docked' ? 'desktop-top' : settings.displayMode) === 'desktop-top'
                     ? 'bg-blue-600 text-white border-blue-600'
                     : isLight
                     ? 'border-stone-300 hover:bg-stone-100'
                     : 'border-slate-700 hover:bg-slate-800'
                 }`}
               >
-                {L('상단 바 고정', 'Top Bar')}
+                {L('데스크탑 상단', 'Desktop Top')}
               </button>
               <button
                 type="button"
@@ -457,24 +459,25 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
                     : 'border-slate-700 hover:bg-slate-800'
                 }`}
               >
-                {L('모서리 떠있음', 'Corner Float')}
+                {L('모서리 배치', 'Corner Float')}
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-1 pt-0.5">
+            <div className="grid grid-cols-5 gap-1 pt-0.5">
               {(
                 [
-                  { id: 'top-right', label: L('우상', 'TR') },
-                  { id: 'top-left', label: L('좌상', 'TL') },
-                  { id: 'bottom-right', label: L('우하', 'BR') },
-                  { id: 'bottom-left', label: L('좌하', 'BL') },
-                ] as Array<{ id: AlarmClockPosition; label: string }>
+                  { id: 'top-left', label: L('좌상', 'TL'), mode: 'desktop-top' as const },
+                  { id: 'top-center', label: L('중앙', 'Top'), mode: 'desktop-top' as const },
+                  { id: 'top-right', label: L('우상', 'TR'), mode: 'desktop-top' as const },
+                  { id: 'bottom-left', label: L('좌하', 'BL'), mode: 'floating' as const },
+                  { id: 'bottom-right', label: L('우하', 'BR'), mode: 'floating' as const },
+                ] as Array<{ id: AlarmClockPosition; label: string; mode: AlarmClockDisplayMode }>
               ).map((pos) => (
                 <button
                   key={pos.id}
                   type="button"
-                  onClick={() => update({ position: pos.id, displayMode: 'floating' })}
+                  onClick={() => update({ position: pos.id, displayMode: pos.mode })}
                   className={`px-1 py-1 rounded border text-[10px] font-semibold cursor-pointer ${
-                    settings.position === pos.id && settings.displayMode === 'floating'
+                    settings.position === pos.id
                       ? 'bg-blue-600 text-white border-blue-600'
                       : isLight
                       ? 'border-stone-300 hover:bg-stone-100'

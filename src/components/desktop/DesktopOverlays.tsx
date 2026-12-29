@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PowerMode, SoundTheme, ThemeType } from '../../types';
+import type { PowerMode, PowerSchedule, SoundTheme, ThemeType } from '../../types';
 import { soundEngine } from '../../utils/soundEngine';
 import { invokeCppHostRpc, isCppWebView2Runtime, type NativeAppRole } from '../../utils/cppWebViewBridge';
 import type { AppLang } from '../../utils/i18n';
@@ -13,7 +13,6 @@ import {
   type DesktopSoundTestTrigger,
   type DesktopSoundTrigger,
 } from '../DesktopSettingsModal';
-import { DesktopSessionLockOverlay } from '../DesktopSessionLockOverlay';
 import { FinalWarningOverlay } from '../FinalWarningOverlay';
 import { TopRightAlarmClock } from '../TopRightAlarmClock';
 import type { DesktopWindowType } from '../../hooks/useDesktopController';
@@ -304,20 +303,6 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       showInAppToast={showInAppToast}
     />
 
-    <DesktopSessionLockOverlay
-      open={isDesktopLocked}
-      clockText={lockClockText}
-      idleLockMinutes={idleLockMinutes}
-      lang={currentLang}
-      variant="desktop"
-      onUnlock={() => {
-        setIsDesktopLocked(false);
-        lastUserActivityRef.current = Date.now();
-        soundEngine.play(currentSoundTheme, 'actionSuccess');
-        showInAppToast(L('데스크톱 세션 잠금이 정상 해제되었습니다.', 'Desktop session unlocked successfully.'));
-      }}
-    />
-
     <FinalWarningOverlay
       open={shouldShowFinalWarningOverlay(isTimerRunning, remainingSeconds, {
         isPaused: isTimerPaused,
@@ -364,7 +349,7 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       skippedVersion={skippedUpdateVersion}
     />
 
-    {(alarmClockSettings.displayMode === 'floating' || activeApp !== 'main') && (
+    {!isCppWebView2Runtime() && alarmClockSettings.enabled && (
       <TopRightAlarmClock
         settings={alarmClockSettings}
         onChangeSettings={handleAlarmClockSettingsChange}
@@ -374,9 +359,9 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
         isTimerPaused={isTimerPaused}
         remainingSeconds={remainingSeconds}
         powerMode={powerMode}
-        rules={rules}
+        rules={rules as unknown as PowerSchedule[]}
         placement="floating"
-        topOffsetClass="top-14"
+        topOffsetClass="top-2"
       />
     )}
   </>

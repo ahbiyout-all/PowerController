@@ -4,7 +4,6 @@ import {
   createTrialLicense,
   getOrCreateDeviceHwid,
   getSavedLicenseKey,
-  issueDemoLicenseKeyRemote,
   loadSavedLicense,
   saveLicenseKey,
   verifyLicenseKeyRemote,
@@ -66,13 +65,6 @@ export function useCommercialLicenseState({
     return { ok: true, message: res.statusMessage };
   };
 
-  const handleIssueDemoLicenseKey = async (
-    tier: LicenseInfo['tier']
-  ): Promise<{ ok: boolean; key?: string; message: string }> => {
-    const res = await issueDemoLicenseKeyRemote(tier, deviceHwid);
-    return { ok: res.ok, key: res.licenseKey, message: res.message };
-  };
-
   const handleResetToTrialLicense = () => {
     const trial = createTrialLicense(deviceHwid);
     setLicenseInfo(trial);
@@ -126,7 +118,6 @@ export function useCommercialLicenseState({
     isCommercialLicenseOpen,
     setIsCommercialLicenseOpen,
     handleActivateCommercialLicense,
-    handleIssueDemoLicenseKey,
     handleResetToTrialLicense,
     hydrateNativeLicense,
   };

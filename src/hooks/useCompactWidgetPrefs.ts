@@ -5,14 +5,14 @@ import { getFontDisplayLabel } from '../utils/webPowerHelpers';
 
 const LEGACY_DESIGN_MAP: Record<string, CompactWidgetDesign> = {
   standard: 'standard',
-  cyber: 'cyber_hud',
-  cyber_hud: 'cyber_hud',
+  cyber: 'standard',
+  cyber_hud: 'standard',
   slim: 'minimal_bar',
   minimal_bar: 'minimal_bar',
-  retro: 'retro_led',
-  retro_led: 'retro_led',
-  minimal: 'clean_card',
-  clean_card: 'clean_card',
+  retro: 'standard',
+  retro_led: 'standard',
+  minimal: 'standard',
+  clean_card: 'standard',
 };
 
 export const COMPACT_PREF_BOUNDS = {

@@ -5,7 +5,7 @@
 ; ===============================================================================
 
 #ifndef MyAppVersion
-#define MyAppVersion "3.3.3"
+#define MyAppVersion "3.6.0"
 #endif
 
 #include "installer_common.ish"
@@ -104,9 +104,6 @@ Source: "NetBeaconEngine.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsour
 Source: "FirewallNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "SysPowerHook.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "ScheduleCrypto.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "DiskFlushNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "AudioDimmerNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "DisplayDdcNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "LowLevelInputIdleNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "CommanderTcpDispatcherNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "CommanderPingScannerNative.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist

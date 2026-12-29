@@ -117,6 +117,9 @@ export default function AdvancedScheduler({
     } catch {
       // Ignore storage quota errors
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('power:web-rules-changed'));
+    }
   };
 
   useEffect(() => {

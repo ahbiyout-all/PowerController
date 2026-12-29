@@ -40,25 +40,32 @@ export const STORAGE_KEYS = {
 
 export const VALID_THEMES: ReadonlyArray<ThemeType> = ['dark', 'gray', 'white', 'beige'];
 export const VALID_LANGS: ReadonlyArray<AppLang> = ['ko', 'en'];
-export const VALID_SOUND_THEMES: ReadonlyArray<SoundTheme> = [
-  'classic',
-  'marimba',
-  'crystal',
-  'scifi',
-  'westminster',
-  'urgent',
-  'bubble',
-];
+export const VALID_SOUND_THEMES: ReadonlyArray<SoundTheme> = ['classic', 'urgent'];
+
+const LEGACY_SOUND_THEME_MAP: Record<string, SoundTheme> = {
+  classic: 'classic',
+  urgent: 'urgent',
+  marimba: 'classic',
+  crystal: 'classic',
+  scifi: 'classic',
+  westminster: 'classic',
+  bubble: 'classic',
+};
+
+export function normalizeBackupSoundTheme(raw: unknown): SoundTheme | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return LEGACY_SOUND_THEME_MAP[raw];
+}
 export const WIDGET_DESIGN_MAP: Record<string, CompactWidgetDesign> = {
   standard: 'standard',
-  cyber: 'cyber_hud',
-  cyber_hud: 'cyber_hud',
+  cyber: 'standard',
+  cyber_hud: 'standard',
   slim: 'minimal_bar',
   minimal_bar: 'minimal_bar',
-  retro: 'retro_led',
-  retro_led: 'retro_led',
-  minimal: 'clean_card',
-  clean_card: 'clean_card',
+  retro: 'standard',
+  retro_led: 'standard',
+  minimal: 'standard',
+  clean_card: 'standard',
 };
 export const VALID_FONTS: ReadonlyArray<string> = [
   'font-sans',

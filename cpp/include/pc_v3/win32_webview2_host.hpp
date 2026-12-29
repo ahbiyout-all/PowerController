@@ -19,7 +19,7 @@ enum class AppRole {
 struct WebHostConfig {
     AppRole role = AppRole::ClientAgent;
     std::string app_title = "PowerController v3.0 Commercial";
-    std::string app_version = "3.3.3";
+    std::string app_version = "3.6.0";
     std::string ui_url = "dist/index.html";
     std::string license_file = "powercontroller_v3.lic";
     std::string site_secret;
@@ -67,6 +67,29 @@ struct TrayActionEvent {
 
 using TrayActionCallback = std::function<void(const TrayActionEvent& ev)>;
 
+struct DesktopClockConfig {
+    bool enabled = true;
+    std::string position = "top-center";      // "top-center" | "top-left" | "top-right" | "bottom-left" | "bottom-right"
+    std::string display_mode = "desktop-top"; // "desktop-top" | "floating" | "docked"
+    bool use_24_hour = true;
+    bool show_seconds = true;
+    bool show_date = true;
+    bool show_countdown = true;
+    bool show_next_alarm = true;
+    std::string size = "md";                  // "sm" | "md" | "lg"
+    int opacity = 95;                         // 45..100
+    bool alarm_flash = true;
+    bool is_light = true;
+    std::string lang = "ko";                  // "ko" | "en"
+    bool timer_running = false;
+    bool timer_paused = false;
+    int remaining_seconds = 0;
+    std::string active_mode = "shutdown";
+    std::string next_alarm_text;
+    std::string next_alarm_label;
+    int64_t synced_steady_ms = 0;
+};
+
 // Dynamic loader for existing /native/*.dll suite (PowerCoreNative, FirewallNative, SysPowerHook, etc.)
 class NativeHardwareSuite {
 public:
@@ -76,8 +99,6 @@ public:
     void loadAvailableDlls();
     bool preShutdownSync();
     uint64_t getSystemIdleMs();
-    bool setHardwareBrightness(int percent);
-    bool setMasterMute(bool muted);
     bool setSleepPrevention(bool prevent_sleep, bool keep_display = false);
     bool executePowerAction(const std::string& action, int grace_sec = 0, bool force_close = true);
     bool cancelScheduledPower();
@@ -86,7 +107,7 @@ public:
         uint16_t tcp_port = 9988,
         uint16_t udp_bypass = 9985,
         uint16_t udp_beacon = 9986,
-        const std::string& app_version = "3.3.3"
+        const std::string& app_version = "3.6.0"
     );
     int loadedDllCount() const { return loaded_count_; }
 
@@ -99,9 +120,6 @@ private:
     void* h_power_exec_ = nullptr;
     void* h_net_beacon_ = nullptr;
     void* h_sched_crypto_ = nullptr;
-    void* h_disk_flush_ = nullptr;
-    void* h_audio_dimmer_ = nullptr;
-    void* h_display_ddc_ = nullptr;
     void* h_idle_input_ = nullptr;
     void* h_tcp_dispatch_ = nullptr;
     void* h_ping_scan_ = nullptr;
@@ -123,6 +141,8 @@ public:
     void updateTrayStatus(const TrayStatus& status);
     TrayStatus trayStatusSnapshot() const;
     void dispatchTrayAction(const TrayActionEvent& ev);
+    void updateDesktopClock(const DesktopClockConfig& config);
+    DesktopClockConfig desktopClockSnapshot() const;
     void showTrayNotification(const std::string& title, const std::string& message, bool is_warning = false);
     void setMinimizeToTray(bool enabled);
     void setAlwaysOnTop(bool enabled);
@@ -223,9 +243,12 @@ private:
     std::atomic<bool> update_check_in_progress_{false};
     mutable std::mutex update_cache_mutex_;
     std::string cached_update_event_json_;
+    mutable std::mutex desktop_clock_mutex_;
+    DesktopClockConfig desktop_clock_cfg_;
     bool update_exit_requested_ = false;
 #ifdef _WIN32
     void* active_hwnd_ = nullptr;
+    void* desktop_clock_hwnd_ = nullptr;
 #endif
 };
 

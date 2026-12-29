@@ -78,27 +78,21 @@ export function useDesktopRulesAndEco({
     const isEnNow = currentLangRef.current === 'en';
     const ts = new Date().toLocaleTimeString(isEnNow ? 'en-US' : 'ko-KR');
     if (effectiveEcoActive) {
-      if (isCppWebView2Runtime()) {
-        postCppHostRpc('set_display_brightness', { percent: 45 });
-      }
       setLogs(prev => [
         isEnNow
-          ? `[${ts}] [Smart Eco Mode] Battery <= 20% detected: Eco dim activated.`
-          : `[${ts}] [스마트 절전] 배터리 20% 이하 감지: 화면 절전 및 백라이트 절감 모드가 가동되었습니다.`,
+          ? `[${ts}] [Smart Eco Mode] Battery <= 20% detected: floating widget dimmed.`
+          : `[${ts}] [스마트 절전] 배터리 20% 이하 감지: 플로팅 위젯 투명도를 낮췄습니다 (OS 밝기 제어 미포함).`,
         ...prev.slice(0, 49),
       ]);
       showInAppToast(
         isEnNow
-          ? 'Smart Eco Mode active (Battery <= 20%).'
-          : '배터리 20% 이하 감지: 스마트 절전 모드가 활성화되었습니다.'
+          ? 'Smart Eco Mode active: floating widget dimmed (Battery <= 20%).'
+          : '배터리 20% 이하 감지: 플로팅 위젯 투명도를 낮췄습니다.'
       );
     } else {
-      if (isCppWebView2Runtime()) {
-        postCppHostRpc('set_display_brightness', { percent: 80 });
-      }
       setLogs(prev => [
         isEnNow
-          ? `[${ts}] [Smart Eco Mode] Power restored or battery > 20%: normal brightness resumed.`
+          ? `[${ts}] [Smart Eco Mode] Power restored or battery > 20%: normal widget opacity resumed.`
           : `[${ts}] [스마트 절전] 전원 연결 또는 배터리 회복으로 일반 모드로 복귀했습니다.`,
         ...prev.slice(0, 49),
       ]);

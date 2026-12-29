@@ -9,13 +9,9 @@ import {
   GITHUB_PROFILE_URL,
   OFFICIAL_BLOG_URL,
 } from '../../types';
-import type { AlarmClockSettings } from '../../utils/alarmClockHelpers';
-import type { AppLang } from '../../utils/i18n';
-import type { PowerModeType, SoundEffectTrigger } from '../DesktopControlTab';
 import { DesktopControlTab } from '../DesktopControlTab';
 import { DesktopHistoryTab, DesktopSchedulerTab } from '../DesktopSchedulerHistoryTabs';
 import { DesktopSettingsTab } from '../DesktopSettingsTab';
-import { TopRightAlarmClock } from '../TopRightAlarmClock';
 import type { DesktopControlTabProps } from '../DesktopControlTab';
 import type { DesktopSchedulerTabProps, DesktopHistoryTabProps } from '../DesktopSchedulerHistoryTabs';
 import type { DesktopSettingsTabProps } from '../DesktopSettingsTab';
@@ -25,19 +21,12 @@ export interface DesktopMainUtilityWindowProps {
   L: (ko: string, en: string) => string;
   isEn: boolean;
   isLight: boolean;
-  currentLang: AppLang;
   isWindowMaximized: boolean;
   activeTab: 'control' | 'scheduler' | 'history' | 'settings';
   setActiveTab: (tab: 'control' | 'scheduler' | 'history' | 'settings') => void;
   rules: ScheduleRuleItem[];
-  alarmClockSettings: AlarmClockSettings;
-  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
-  isTimerRunning: boolean;
-  isTimerPaused: boolean;
-  remainingSeconds: number;
-  powerMode: PowerModeType;
   showToast: string;
-  playSoundEffect: (trigger: SoundEffectTrigger) => void;
+  playSoundEffect: (trigger: 'buttonClick' | 'actionSuccess' | 'warningTick' | 'modeSwitch') => void;
   onOpenLicense?: () => void;
   windowBg: string;
   titleBarBg: string;
@@ -53,17 +42,10 @@ export const DesktopMainUtilityWindow: React.FC<DesktopMainUtilityWindowProps> =
   L,
   isEn,
   isLight,
-  currentLang,
   isWindowMaximized,
   activeTab,
   setActiveTab,
   rules,
-  alarmClockSettings,
-  onAlarmClockSettingsChange,
-  isTimerRunning,
-  isTimerPaused,
-  remainingSeconds,
-  powerMode,
   showToast,
   playSoundEffect,
   onOpenLicense,
@@ -121,22 +103,6 @@ export const DesktopMainUtilityWindow: React.FC<DesktopMainUtilityWindowProps> =
             );
           })}
         </div>
-        {alarmClockSettings.displayMode === 'docked' && (
-          <div className="pb-1.5 shrink-0">
-            <TopRightAlarmClock
-              settings={alarmClockSettings}
-              onChangeSettings={onAlarmClockSettingsChange}
-              lang={currentLang}
-              isLight={isLight}
-              isTimerRunning={isTimerRunning}
-              isTimerPaused={isTimerPaused}
-              remainingSeconds={remainingSeconds}
-              powerMode={powerMode}
-              rules={rules}
-              placement="inline"
-            />
-          </div>
-        )}
       </div>
 
       {showToast && (

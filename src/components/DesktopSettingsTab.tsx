@@ -13,7 +13,6 @@ import { BackupRestoreCard } from './BackupRestoreCard';
 import type { SoundTestTrigger } from './WebSettingsModal';
 import { DesktopSettingsSoundCard } from './desktop/DesktopSettingsSoundCard';
 import { DesktopSettingsConnectionCard } from './desktop/DesktopSettingsConnectionCard';
-import { DesktopSettingsDeveloperCard } from './desktop/DesktopSettingsDeveloperCard';
 
 export interface DesktopSettingsTabProps {
   isLight: boolean;
@@ -329,33 +328,24 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
       </div>
 
       {/* Remote Control Tower Connection (Settings Only) */}
-      <DesktopSettingsConnectionCard
-        isLight={isLight}
-        L={L}
-        pairingState={pairingState}
-        handleApprovePairing={handleApprovePairing}
-        handleDeclinePairing={handleDeclinePairing}
-        handleDisconnectPairing={handleDisconnectPairing}
-        networkReceive={networkReceive}
-        handleNetworkReceiveToggle={handleNetworkReceiveToggle}
-        panelBg={panelBg}
-        cardBg={cardBg}
-        primaryText={primaryText}
-        secondaryText={secondaryText}
-        subtleBtnBg={subtleBtnBg}
-        subtleDivider={subtleDivider}
-      />
-
-      {/* Official Creator & Channel Info */}
-      <DesktopSettingsDeveloperCard
-        isLight={isLight}
-        isEn={isEn}
-        L={L}
-        panelBg={panelBg}
-        primaryText={primaryText}
-        secondaryText={secondaryText}
-        subtleDivider={subtleDivider}
-      />
+      <div className="sm:col-span-2">
+        <DesktopSettingsConnectionCard
+          isLight={isLight}
+          L={L}
+          pairingState={pairingState}
+          handleApprovePairing={handleApprovePairing}
+          handleDeclinePairing={handleDeclinePairing}
+          handleDisconnectPairing={handleDisconnectPairing}
+          networkReceive={networkReceive}
+          handleNetworkReceiveToggle={handleNetworkReceiveToggle}
+          panelBg={panelBg}
+          cardBg={cardBg}
+          primaryText={primaryText}
+          secondaryText={secondaryText}
+          subtleBtnBg={subtleBtnBg}
+          subtleDivider={subtleDivider}
+        />
+      </div>
     </div>
   );
 };

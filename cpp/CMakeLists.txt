@@ -63,6 +63,7 @@ if (WIN32)
         bcrypt
         iphlpapi
         user32
+        gdi32
         shell32
         ole32
         winhttp
@@ -93,8 +94,8 @@ add_executable(cpp_v3_test tests/cpp_v3_test.cpp)
 target_link_libraries(cpp_v3_test PRIVATE pc_v3_core)
 add_test(NAME cpp_v3_test COMMAND cpp_v3_test)
 
-# Optional unified build for the 12 Pure Custom Native Hardware DLLs (Windows only)
-option(BUILD_NATIVE_DLLS "Build the 12 custom Windows native hardware DLLs alongside the C++20 host" OFF)
+# Optional unified build for the 9 Pure Custom Native Hardware DLLs (Windows only)
+option(BUILD_NATIVE_DLLS "Build the 9 custom Windows native hardware DLLs alongside the C++20 host" OFF)
 if (WIN32 AND BUILD_NATIVE_DLLS)
     set(NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native")
     function(add_pc_native_dll target_name src_file)
@@ -114,9 +115,6 @@ if (WIN32 AND BUILD_NATIVE_DLLS)
     add_pc_native_dll(FirewallNative firewall_native.cpp ole32 oleaut32)
     add_pc_native_dll(SysPowerHook sys_power_hook.cpp kernel32 user32 wtsapi32)
     add_pc_native_dll(ScheduleCrypto schedule_crypto.cpp kernel32 advapi32)
-    add_pc_native_dll(DiskFlushNative disk_flush_native.cpp kernel32 advapi32)
-    add_pc_native_dll(AudioDimmerNative audio_dimmer_native.cpp kernel32 ole32)
-    add_pc_native_dll(DisplayDdcNative display_ddc_native.cpp kernel32 user32 dxva2)
     add_pc_native_dll(LowLevelInputIdleNative low_level_input_idle_native.cpp kernel32 user32)
     add_pc_native_dll(CommanderTcpDispatcherNative commander_tcp_dispatcher.cpp kernel32 ws2_32)
     add_pc_native_dll(CommanderPingScannerNative commander_ping_scanner.cpp kernel32 ws2_32 iphlpapi)

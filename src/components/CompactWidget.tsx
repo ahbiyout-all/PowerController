@@ -25,9 +25,6 @@ import {
   CompactQuickPresets,
 } from './compact/CompactControlSections';
 import {
-  CompactCleanCardView,
-  CompactCyberHudView,
-  CompactRetroLedView,
   CompactStandardView,
 } from './compact/CompactWidgetDesigns';
 
@@ -259,15 +256,7 @@ export default function CompactWidget({
     renderQuickPresets,
   };
 
-  if (widgetDesign === 'standard') {
-    return <CompactStandardView {...sharedDesignProps} />;
-  }
-
-  if (widgetDesign === 'cyber_hud') {
-    return <CompactCyberHudView {...sharedDesignProps} />;
-  }
-
-  // DESIGN 3: MINIMAL SLIM BAR
+  // DESIGN 2: MINIMAL SLIM BAR
   if (widgetDesign === 'minimal_bar') {
     return (
       <motion.div
@@ -420,9 +409,5 @@ export default function CompactWidget({
     );
   }
 
-  if (widgetDesign === 'retro_led') {
-    return <CompactRetroLedView {...sharedDesignProps} />;
-  }
-
-  return <CompactCleanCardView {...sharedDesignProps} />;
+  return <CompactStandardView {...sharedDesignProps} />;
 }

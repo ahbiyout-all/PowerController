@@ -172,11 +172,11 @@ export default function App() {
     triggerNotification,
   });
   lockDesktopRef.current = () => {
-    if (isDesktopShellActive && desktopRemoteHandlersRef.current) {
-      desktopRemoteHandlersRef.current.lockDesktop();
-    } else {
-      safety.setIsDesktopLocked(true);
-    }
+    if (isDesktopShellActive && desktopRemoteHandlersRef.current) return desktopRemoteHandlersRef.current.lockDesktop();
+    if (isCppWebView2Runtime()) return void invokeCppHostRpc('lock_workstation');
+    const msg = prefs.lang === 'en' ? 'Browser preview cannot lock the Windows OS session (Win+L).' : '웹 미리보기에서는 실제 Windows 세션 잠금(Win+L)을 실행할 수 없습니다.';
+    addLog(`[Remote Lock] ${msg}`);
+    triggerNotification(msg, 'info');
   };
 
   const settingsDraft = useWebSettingsDraft({
@@ -236,6 +236,9 @@ export default function App() {
     powerMode: timer.powerMode,
     setLabDevices,
     lang: prefs.lang,
+    isLight: prefs.isLight,
+    alarmClockSettings: prefs.alarmClockSettings,
+    onAlarmClockSettingsChange: prefs.handleAlarmClockSettingsChange,
     applyRestoredPreferences: prefs.applyRestoredPreferences,
     setWidgetDesign: widgetPrefs.setWidgetDesign,
     setWidgetWidth: widgetPrefs.setWidgetWidth,
@@ -265,11 +268,9 @@ export default function App() {
     replayStats: security.replayStats,
     securityEvents: security.securityAuditEvents,
     onActivateLicense: security.handleActivateCommercialLicense,
-    onIssueDemoKey: security.handleIssueDemoLicenseKey,
     onResetToTrial: security.handleResetToTrialLicense,
     onSiteSecretChange: security.handleApplySiteSecret,
     onRecordAuditEvent: security.recordSecurityAuditEvent,
-    onReplayGuardTest: security.handleReplayGuardTest,
     runtimeModeLabel: nativeRuntime
       ? 'C++20 Win32 + Microsoft Edge WebView2 Native Bridge'
       : 'Web Browser / C++20 Hybrid Protocol Engine',
@@ -521,10 +522,6 @@ export default function App() {
           licenseInfo={security.licenseInfo}
           deviceHwid={security.deviceHwid}
           onOpenCommercialLicense={() => security.setIsCommercialLicenseOpen(true)}
-          onOpenDeviceController={() => {
-            setDesktopActiveWindow('devices');
-            setViewMode('desktop');
-          }}
           logs={logs}
           onDownloadLogs={handleDownloadLogs}
           onClearLogs={handleCleanLogs}

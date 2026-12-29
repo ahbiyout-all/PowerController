@@ -57,7 +57,7 @@ function makeFullPreferences(): BackupPreferences {
   return {
     theme: 'beige',
     lang: 'en',
-    soundTheme: 'crystal',
+    soundTheme: 'classic',
     soundVolume: 0,
     hourlyChime: false,
     soundFeedbackEnabled: true,
@@ -100,12 +100,12 @@ test('BK-01: backupSchema constants, clamping, storage resolvers, and preference
   assert.equal(MAX_BACKUP_ITEMS, 500);
   assert.deepEqual(VALID_THEMES, ['dark', 'gray', 'white', 'beige']);
   assert.deepEqual(VALID_LANGS, ['ko', 'en']);
-  assert.ok(VALID_SOUND_THEMES.includes('westminster'));
+  assert.deepEqual(VALID_SOUND_THEMES, ['classic', 'urgent']);
   assert.ok(VALID_FONTS.includes('font-malgun'));
-  assert.equal(WIDGET_DESIGN_MAP.cyber, 'cyber_hud');
+  assert.equal(WIDGET_DESIGN_MAP.cyber, 'standard');
   assert.equal(WIDGET_DESIGN_MAP.slim, 'minimal_bar');
-  assert.equal(WIDGET_DESIGN_MAP.retro, 'retro_led');
-  assert.equal(WIDGET_DESIGN_MAP.minimal, 'clean_card');
+  assert.equal(WIDGET_DESIGN_MAP.retro, 'standard');
+  assert.equal(WIDGET_DESIGN_MAP.minimal, 'standard');
 
   assert.equal(clampInt(-5.2, 0, 100), 0);
   assert.equal(clampInt(104.8, 0, 100), 100);
@@ -467,7 +467,8 @@ test('BK-06: parseAndValidateBackup covers every error code, truncation rule, fa
     assert.equal(parsed.data.appVersion.length, 32);
     assert.equal(parsed.data.exportedAt.length, 64);
     assert.equal(parsed.data.preferences.alarmClock, undefined);
-    assert.equal(parsed.data.preferences.widgetDesign, 'retro_led');
+    assert.equal(parsed.data.preferences.widgetDesign, 'standard');
+    assert.equal(parsed.data.preferences.soundTheme, 'classic');
     assert.equal(parsed.data.preferences.soundVolume, 0);
     assert.equal(parsed.data.preferences.idleLockMinutes, 1);
     assert.equal(parsed.data.preferences.widgetWidth, 440);
@@ -531,7 +532,7 @@ test('BK-07: applyBackupSnapshot handles null storage, quota errors, replace/mer
   assert.equal(replaceRes.appliedPreferences, 20, 'invalid selectedFont must be skipped');
   assert.equal(replaceStore.getItem(STORAGE_KEYS.soundVolume), '100');
   assert.equal(replaceStore.getItem(STORAGE_KEYS.graceSeconds), '0');
-  assert.equal(replaceStore.getItem(STORAGE_KEYS.widgetDesign), 'cyber_hud');
+  assert.equal(replaceStore.getItem(STORAGE_KEYS.widgetDesign), 'standard');
   assert.equal(replaceStore.getItem(STORAGE_KEYS.selectedFont), null);
   assert.deepEqual(JSON.parse(replaceStore.getItem(STORAGE_KEYS.webRules)!), snap.schedules);
   assert.equal(replaceRes.addedWebRules, 2);
@@ -734,3 +735,64 @@ test('BK-10: Schema v1 backups keep compatibility for legacy preShutdownGuards a
     assert.equal(restored.diskThresholdKBps, 500000);
   }
 });
+
+test('BK-11: Schema v1 preserves desktop-top/top-center and legacy docked alarmClockSettings with safe clamping', () => {
+  const store = createMemoryStorage({
+    [ALARM_CLOCK_STORAGE_KEY]: JSON.stringify({
+      enabled: true,
+      position: 'top-center',
+      displayMode: 'desktop-top',
+      use24Hour: false,
+      showSeconds: true,
+      showDate: true,
+      showCountdown: true,
+      showNextAlarm: true,
+      size: 'lg',
+      opacity: 88,
+      alarmFlash: true,
+    }),
+  });
+
+  const snap = createBackupSnapshot('3.4.0', store);
+  assert.equal(snap.schemaVersion, 1);
+  assert.equal(snap.preferences.alarmClock?.displayMode, 'desktop-top');
+  assert.equal(snap.preferences.alarmClock?.position, 'top-center');
+  assert.equal(snap.preferences.alarmClock?.size, 'lg');
+
+  const reparsed = parseAndValidateBackup(serializeBackupSnapshot(snap));
+  assert.equal(reparsed.ok, true);
+  if (reparsed.ok) {
+    const target = createMemoryStorage();
+    applyBackupSnapshot(reparsed.data, target);
+    const restored = JSON.parse(target.getItem(ALARM_CLOCK_STORAGE_KEY)!);
+    assert.equal(restored.displayMode, 'desktop-top');
+    assert.equal(restored.position, 'top-center');
+    assert.equal(restored.use24Hour, false);
+  }
+
+  // Legacy v3.0.1-v3.3.3 Schema v1 backup with out-of-range opacity & invalid size remains backward compatible
+  const legacyPayload = JSON.stringify({
+    appId: BACKUP_APP_ID,
+    schemaVersion: 1,
+    appVersion: '3.3.3',
+    exportedAt: '2026-12-27T00:00:00.000Z',
+    preferences: {
+      alarmClock: {
+        enabled: true,
+        position: 'top-right',
+        displayMode: 'docked',
+        size: 'xl',
+        opacity: 10,
+      },
+    },
+  });
+  const legacyParsed = parseAndValidateBackup(legacyPayload);
+  assert.equal(legacyParsed.ok, true);
+  if (legacyParsed.ok) {
+    assert.equal(legacyParsed.data.preferences.alarmClock?.displayMode, 'docked');
+    assert.equal(legacyParsed.data.preferences.alarmClock?.position, 'top-right');
+    assert.equal(legacyParsed.data.preferences.alarmClock?.size, 'md');
+    assert.equal(legacyParsed.data.preferences.alarmClock?.opacity, 45);
+  }
+});
+

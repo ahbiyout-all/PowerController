@@ -1,8 +1,7 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import StartupTodayTasksModal from './StartupTodayTasksModal';
 import { WebNotificationToast } from './WebNotificationToast';
 import { LowBatteryWarningToast } from './LowBatteryWarningToast';
-import { DesktopSessionLockOverlay } from './DesktopSessionLockOverlay';
 import { FinalWarningOverlay } from './FinalWarningOverlay';
 import { TopRightAlarmClock } from './TopRightAlarmClock';
 import type { CommercialLicenseModal as CommercialLicenseModalType } from './CommercialLicenseModal';
@@ -10,9 +9,11 @@ import type { LicenseTermsModal as LicenseTermsModalType } from './LicenseTermsM
 import type { WebSettingsModal as WebSettingsModalType } from './WebSettingsModal';
 import type { WebNotification } from '../hooks/useWebLogsAndNotifications';
 import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
-import type { PowerMode, ThemeType, TimerState } from '../types';
+import { BACKUP_RESTORED_EVENT } from '../utils/backupHelpers';
+import type { PowerMode, PowerSchedule, ThemeType, TimerState } from '../types';
 import type { AppLang } from '../utils/i18n';
 import { shouldShowFinalWarningOverlay } from '../utils/timerHelpers';
+import { isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 type CommercialProps = React.ComponentProps<typeof CommercialLicenseModalType>;
 type LicenseTermsProps = React.ComponentProps<typeof LicenseTermsModalType>;
@@ -99,6 +100,41 @@ export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
   onAlarmClockSettingsChange,
   busyGuardReason = null,
 }) => {
+  const [webRules, setWebRules] = useState<PowerSchedule[]>(() => {
+    try {
+      const raw = localStorage.getItem('system_power_scheduler_rules_v2');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const syncRules = () => {
+      try {
+        const raw = localStorage.getItem('system_power_scheduler_rules_v2');
+        const parsed = raw ? JSON.parse(raw) : [];
+        setWebRules(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        setWebRules([]);
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'system_power_scheduler_rules_v2') {
+        syncRules();
+      }
+    };
+    window.addEventListener('power:web-rules-changed', syncRules);
+    window.addEventListener(BACKUP_RESTORED_EVENT, syncRules);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('power:web-rules-changed', syncRules);
+      window.removeEventListener(BACKUP_RESTORED_EVENT, syncRules);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
   return (
     <>
       <StartupTodayTasksModal
@@ -138,15 +174,6 @@ export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
         )}
       </Suspense>
 
-      <DesktopSessionLockOverlay
-        open={isDesktopLocked}
-        clockText={currentTimeText}
-        idleLockMinutes={idleLockMinutes}
-        lang={lang}
-        variant="web"
-        onUnlock={onUnlockDesktop}
-      />
-
       <FinalWarningOverlay
         open={shouldShowFinalWarningOverlay(timerState, secondsRemaining, {
           dismissed: finalWarningDismissed,
@@ -163,18 +190,21 @@ export const WebExplorerModals: React.FC<WebExplorerModalsProps> = ({
         busyGuardReason={busyGuardReason}
       />
 
-      <TopRightAlarmClock
-        settings={alarmClockSettings}
-        onChangeSettings={onAlarmClockSettingsChange}
-        lang={lang}
-        isLight={isLight}
-        isTimerRunning={timerState === 'running' || timerState === 'paused'}
-        isTimerPaused={timerState === 'paused'}
-        remainingSeconds={secondsRemaining}
-        powerMode={powerMode}
-        placement="floating"
-        topOffsetClass="top-3"
-      />
+      {!isCppWebView2Runtime() && (
+        <TopRightAlarmClock
+          settings={alarmClockSettings}
+          onChangeSettings={onAlarmClockSettingsChange}
+          lang={lang}
+          isLight={isLight}
+          isTimerRunning={timerState === 'running' || timerState === 'paused'}
+          isTimerPaused={timerState === 'paused'}
+          remainingSeconds={secondsRemaining}
+          powerMode={powerMode}
+          rules={webRules}
+          placement="floating"
+          topOffsetClass="top-2"
+        />
+      )}
     </>
   );
 };

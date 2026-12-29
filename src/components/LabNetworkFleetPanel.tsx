@@ -31,7 +31,6 @@ export interface LabNetworkFleetPanelProps {
   onClearConsoleLogs?: () => void;
   authToken?: string;
   masterKey?: string;
-  onOpenDeviceController?: () => void;
   onOpenMainController?: () => void;
   licenseInfo?: LicenseInfo;
   senderHwid?: string;
@@ -56,7 +55,6 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
   authToken = '',
   licenseInfo,
   onOpenCommercialLicense,
-  onOpenDeviceController,
   onOpenMainController,
   onToast,
   onPlaySound,
@@ -271,7 +269,6 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         devicesCount={devices.length}
         selectedCount={selectedIps.length}
         onRemoveSelectedHosts={handleRemoveSelectedHosts}
-        onOpenDeviceController={onOpenDeviceController}
         onOpenMainController={onOpenMainController}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}

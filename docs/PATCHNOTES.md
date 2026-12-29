@@ -5,6 +5,59 @@
 
 ---
 
+## [v3.6.0] - 2026-12-29 (C++ RPC/스텁 정리 · 미사용 패키지 제거 · 위젯/폰트 단순화 · 중복 푸터 제거 · 라이선스 고지 보완)
+
+### 🧹 1. 데드 C++ RPC 및 과장된 Eco 밝기 문구 제거
+- **미사용/위험 C++ JSON-RPC 핸들러 제거 (`webview2_rpc_router.cpp`, `win32_webview2_host.hpp`, `native_hardware_suite.cpp`, `cpp_v3_test.cpp`)**: `generate_demo_license`, `simulate_replay_test`, `set_always_on_top`, `set_display_brightness`, `set_system_mute` 핸들러와 `setHardwareBrightness` / `setMasterMute` 스텁을 제거하고, `cpp_v3_test`에서 거부 응답(`ok: false`)을 검증하도록 전환.
+- **절전(Eco) 모드 동작 투명화 (`useDesktopRulesAndEco.ts`, `DesktopSettingsInfoSections.tsx`)**: 존재하지 않는 OS 모니터 밝기 제어 호출(`set_display_brightness`) 및 "백라이트 절감" 로그 문구를 제거하고, 실제 동작(플로팅 위젯 투명도 하향 · OS 밝기 제어 미포함)만 안내하도록 정리.
+
+### 📦 2. 미사용 npm 패키지 및 중복 UI 경량화
+- **미사용 의존성 제거 (`package.json`, `vite.config.ts`)**: 코드베이스에서 참조가 없는 `@google/genai`, `dotenv`, `recharts` 및 `vendor-charts` 청크 분기 규칙을 제거.
+- **컴팩트 위젯 스킨 단순화 (5종 → 2종)**: `CompactWidget` 디자인을 `standard`, `minimal_bar` 2종으로 통합(`CompactCyberHudView`, `CompactRetroLedView`, `CompactCleanCardView` 삭제). 구버전 Backup Schema v1 백업의 `cyber`/`cyber_hud`/`retro`/`retro_led`/`minimal`/`clean_card`는 `standard`로, `slim`은 `minimal_bar`로 자동 호환 정규화(`useCompactWidgetPrefs.ts`, `backupSchema.ts`).
+- **폰트 선택지 단순화 (14종 → 4종)**: 설정 드롭다운(`WebSettingsSystemSections.tsx`)을 `font-sans`, `font-segoe`, `font-malgun`, `font-mono` 4종으로 간소화하되, `backupSchema.ts`의 `VALID_FONTS` 검증 호환성은 유지.
+- **중복 제작자/개발자 푸터 제거**: `WebTimerAuthorFooter.tsx` 및 `DesktopSettingsDeveloperCard.tsx`를 삭제하고 공식 제작자·채널 안내를 설정 모달(`DesktopSettingsInfoSections.tsx`)로 일원화.
+
+### 🔐 3. 라이선스 검증 한계 정직 고지
+- **`CommercialLicenseModal.tsx` 안내 보완**: `PCR3` 라이선스 키가 배포 환경 공유 HMAC 비밀키(`POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`) 기반으로 검증되며, PC별로 로컬 비밀키가 개별 생성된 환경에서는 외부 발급 키 검증이 불가하다는 점을 명시.
+- **이중 UI 셸 유지 안내**: 브라우저 미리보기 셸(`WebExplorerWindow`)과 데스크톱 표준 UI(`DesktopAppView`)의 분리는 크로스 플랫폼 회귀 방지를 위해 현행 유지.
+
+---
+
+## [v3.5.0] - 2026-12-29 (실효성·보안 감사 기반 대규모 정리 & 경량화 · ±300s 오프라인 LAN 허용 · 9대 핵심 DLL 정예화)
+
+### 🧹 1. 위험·중복·오해 유발 기능 제거 및 보안 강화
+- **가짜 클릭-해제 잠금 오버레이 제거 (`DesktopSessionLockOverlay.tsx` 삭제)**: `useDesktopIdleLock.ts` · `useWebSafetyMonitors.ts` · `useDesktopController.ts`의 유휴 자동 잠금을 Windows 네이티브 `lock_workstation`(`Win + L`) RPC에만 연결하고, 웹 미리보기에서는 정직한 안내 알림만 표시하도록 정리.
+- **중복 제어 창 제거 (`DesktopDeviceControllerWindow.tsx` 삭제)**: 2단계 확인 절차를 우회할 수 있던 중복 원격 제어 창을 제거하고 단일 관제 경로(`LabNetworkFleetPanel`)로 일원화.
+- **미인증 데모 키 발급 및 공격 시뮬레이션 버튼 제거**: `POST /api/license/demo-key` 엔드포인트, `issueCommercialDemoKeyServer`, `issueDemoLicenseKeyRemote`, 및 `CommercialLicenseModal`의 데모 키 발급/공격 시뮬레이션 버튼 3종(`replay`, `downgrade_v2`, `bad_hmac`) 제거.
+- **Protocol v3.0 `ReplayGuard` 시계 오차 허용 범위 확대**: 오프라인·NTP 드리프트 LAN PC 환경을 고려해 `±60s` / `120s TTL` → **`±300s` / `600s TTL`**로 완화(`protocolV3.ts`, `crypto_v3.hpp/.cpp`, `useCommercialSecurity.ts`).
+
+### 🗂️ 2. 레거시 코드·패키징 부채 제거
+- **레거시 Python/Tkinter 스택 제거**: `main.py`, `network_scheduler.py`, `ui_modern.py`, `native_bridge.py`, `installer.py`, `schedule_share_builder.py`, `build.bat`, `version_*.txt` 제거 및 CI `py_compile` 대상을 `scripts/` 유틸리티로 정리.
+- **스크립트 생성기 & 하드코딩 공유 창 제거**: `PackagerGuide.tsx`, `src/utils/scriptGenerators.ts`, `src/utils/scripts/*`, `tests/scriptGenerators.test.ts`, `DesktopSharedScheduleWindow.tsx` 제거.
+
+### 🪶 3. 경량화 및 정직한 UX 개선
+- **저가치 컴포넌트 제거 & 시뮬레이터 단순화**: `SmartAdvisorModal.tsx`, `CommandCopier.tsx`, `BatteryHistoryChart.tsx`, `PowerSimulator.tsx` 제거 및 `WebSimulatorOverlay.tsx`를 가벼운 완료 안내 모달로 교체.
+- **사운드 엔진 경량화 (`soundEngine.ts`)**: 7종 테마(외부 브랜드 문구 포함)를 `classic` · `urgent` 2종으로 축소하고, 구버전 Schema v1 백업의 기존 테마명은 자동으로 `classic`으로 호환 매핑(`normalizeBackupSoundTheme`).
+- **핵심 네이티브 DLL 정예화 (12종 → 9종)**: `DiskFlushNative`, `AudioDimmerNative`, `DisplayDdcNative` 제거 및 `preShutdownSync()`의 `RegFlushKey(HKEY_CURRENT_USER)` 안전 폴백 유지.
+
+---
+
+## [v3.4.0] - 2026-12-28 (데스크탑 상단 OS 독립 알람 시계 오버레이 전환 · C++20 Win32 Topmost Window · Backup Schema v1/프로토콜 v3.0 호환 & 111/111 테스트)
+
+### 🖥️ 1. 알람 시계를 앱 내부에서 OS 데스크탑 상단 독립 오버레이로 전환 (`TS-45`, `TS-46`, `BK-11`)
+- **네이티브 Win32 데스크탑 상단 최상위 오버레이 (`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`, `cpp/src/webview2_rpc_router.cpp`, `cpp/CMakeLists.txt`, `scripts/build_packages.py`)**:
+  - Windows 데스크톱(`PowerController.exe`) 실행 시 알람 시계를 앱 창 내부나 탭 바에 가두지 않고, OS 바탕화면/작업 표시줄 작업 영역(`SPI_GETWORKAREA`) 최상단(`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE`)에 떠 있는 **독립형 네이티브 Win32 오버레이 창**으로 전환.
+  - 메인 창을 최소화하거나 시스템 트레이로 숨겨도 데스크탑 상단에 계속 유지되며, 더블클릭으로 제어 창 복원, 드래그 이동, 우클릭 컨텍스트 메뉴(제어 창 열기·상단 좌/중앙/우 앵커·24시간제·초 표시·숨김) 및 C++20 `steady_clock` 기반 카운트다운/긴급 점멸·GDI 더블버퍼 렌더링을 지원.
+- **앱 내부 시계 제거 & WebView2 양방향 동기화 (`DesktopMainUtilityWindow.tsx`, `DesktopOverlays.tsx`, `WebExplorerModals.tsx`, `useDesktopHostSync.ts`, `useWebRuntimeSync.ts`, `useDesktopController.ts`, `App.tsx`)**:
+  - 데스크톱 상단 유틸리티 탭 바(`DesktopMainUtilityWindow.tsx`)의 앱 내부 시계 컴포넌트를 제거하고, WebView2 네이티브 호스트 환경에서는 DOM 오버레이를 숨겨 네이티브 Win32 데스크탑 상단 오버레이만 단일 표시(일반 브라우저 미리보기에서는 화면 최상단 `top-2` 기준 표시).
+  - `sync_desktop_clock` / `get_desktop_clock` JSON-RPC 및 `desktop_clock_action` 이벤트를 연결해 위치·크기·투명도·12/24시간·카운트다운·다음 예약 알람 시각을 실시간 동기화.
+- **정확한 다음 예약 시각 계산 & 기본값 갱신 (`src/utils/alarmClockHelpers.ts`, `AlarmClockOptionsCard.tsx`, `DesktopSettingsModal.tsx`, `TopRightAlarmClock.tsx`)**:
+  - 기본 배치를 `'top-center'` + `'desktop-top'`으로 승격하고 레거시 `'docked'` 저장값을 자동 호환 마이그레이션하여 **Backup Schema v1** 및 **Commercial Protocol v3.0** 100% 호환 유지.
+  - `computeNextAlarmForDesktopClock`가 웹(`PowerSchedule`)과 데스크톱(`ScheduleRuleItem`: `enabled`, `name`, 한/영 요일) 규칙을 모두 정확히 계산하도록 보완.
+- **버전 관리 & 검증**: `package.json` `3.4.0` SSOT 기준 전 스택 동기화 완료(`scripts/sync_version.py`), `npm test` **111/111**(`unit.test.ts` **89/89**, `scriptGenerators.test.ts` **11/11**, `backupHelpers.test.ts` **11/11**), `npm run test:api` **5/5**, C++20 `-Wall -Wextra -Werror` **12/12** 통과. *(Win32 GDI 오버레이 시각/창 동작은 Windows 빌드 환경에서 구동 확인 권장.)*
+
+---
+
 ## [v3.3.3] - 2026-12-28 (전수 자아성찰 Deep Audit · 매니페스트 검증·다운로드 오류 처리·모달 스택·C++20 정리/UAC 수정·docs 버전 일원화 & 108/108 테스트)
 
 ### 🛡️ 1. 매니페스트 검증 · 자동 업데이트 UI · 모달 스택 안정화 (`TS-43`, `TS-44`)

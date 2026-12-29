@@ -300,7 +300,8 @@ export const FleetHostMatrix: React.FC<FleetHostMatrixProps> = ({
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          onChange={() => {}}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => onToggleSelectIp(pc.ip)}
                           aria-label={L(`${pc.seatNo} (${pc.ip}) 선택`, `Select ${pc.seatNo} (${pc.ip})`)}
                           className="rounded cursor-pointer"
                         />

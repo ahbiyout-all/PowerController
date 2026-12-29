@@ -5,6 +5,35 @@
 
 ---
 
+## [v3.6.0] - 2026-12-29 (C++ RPC/스텁 정리 · 미사용 패키지 제거 · 위젯/폰트 단순화 · 중복 푸터 제거 · 라이선스 고지 보완)
+
+### 🧹 1. 정리 및 경량화 요약
+- **데드 C++ RPC 및 Eco 밝기 호출 제거**: `generate_demo_license`, `simulate_replay_test`, `set_always_on_top`, `set_display_brightness`, `set_system_mute` 핸들러와 `setHardwareBrightness`/`setMasterMute` 스텁을 제거하고, Eco 모드 설명/로그를 플로팅 위젯 디밍 전용(OS 밝기 제어 미포함)으로 수정.
+- **미사용 패키지 제거**: `@google/genai`, `dotenv`, `recharts` 및 `vite.config.ts`의 `vendor-charts` 청크 규칙 제거.
+- **위젯/폰트/푸터 단순화**: 컴팩트 위젯 스킨을 5종 → 2종(`standard`, `minimal_bar`, 구버전 Schema v1 자동 호환)으로, 폰트 선택지를 14종 → 4종으로 축소하고 중복 푸터(`WebTimerAuthorFooter`, `DesktopSettingsDeveloperCard`) 삭제.
+- **라이선스 한계 고지**: `CommercialLicenseModal`에 공유 HMAC 비밀키(`POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`) 환경 요구 사항 및 개별 로컬 키 환경 한계 명시.
+
+---
+
+## [v3.5.0] - 2026-12-29 (위험·중복·레거시 기능 정리 · ±300s 오프라인 LAN 허용 · 9대 핵심 DLL 정예화)
+
+### 🧹 1. 정리 및 경량화 요약
+- **위험·중복 기능 제거**: 가짜 클릭-해제 `DesktopSessionLockOverlay`, 확인 우회 중복 창 `DesktopDeviceControllerWindow`, 미인증 `POST /api/license/demo-key` 및 공격 시뮬레이션 버튼 3종 제거.
+- **LAN 시계 오차 허용**: Protocol v3.0 `ReplayGuard` 허용 범위를 `±60s / 120s TTL` → **`±300s / 600s TTL`**로 확대.
+- **레거시 제거**: Python/Tkinter 스택, `build.bat`, `version_*.txt`, `PackagerGuide`, `scriptGenerators`, `DesktopSharedScheduleWindow`, `SmartAdvisorModal`, `CommandCopier`, `BatteryHistoryChart`, `PowerSimulator`, 및 저가치 DLL 3종(`DiskFlushNative`, `AudioDimmerNative`, `DisplayDdcNative`) 제거.
+- **사운드·UX 경량화**: 사운드 테마를 `classic` · `urgent` 2종으로 축소(구버전 백업은 `classic` 자동 호환), `WebSimulatorOverlay`를 정직한 완료 안내 모달로 교체.
+
+---
+
+## [v3.4.0] - 2026-12-28 (데스크탑 상단 OS 독립 알람 시계 오버레이 · Win32 Topmost Window · Schema v1/프로토콜 v3.0 호환 & 111/111 테스트)
+
+### 🖥️ 1. 알람 시계 OS 데스크탑 상단 독립 오버레이 전환 (`TS-45`, `TS-46`, `BK-11`)
+- **네이티브 Win32 데스크탑 상단 오버레이 (`win32_webview2_host.hpp/.cpp`, `webview2_rpc_router.cpp`, `CMakeLists.txt`, `build_packages.py`)**: `PowerController.exe`에서 `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` + `SPI_GETWORKAREA` 기반 GDI 더블버퍼 오버레이 창을 구동해 트레이 상주 중에도 데스크탑 상단에 시계·카운트다운·다음 알람을 상시 표시(드래그·더블클릭 복원·우클릭 컨텍스트 메뉴 지원).
+- **앱 내부 시계 제거 & 양방향 동기화 (`DesktopMainUtilityWindow.tsx`, `DesktopOverlays.tsx`, `WebExplorerModals.tsx`, `useDesktopHostSync.ts`, `useWebRuntimeSync.ts`)**: 앱 탭 스트립 내부 시계를 제거하고 WebView2 환경에서는 DOM 오버레이를 숨기며 `sync_desktop_clock` / `get_desktop_clock` / `desktop_clock_action`으로 실시간 양방향 연동(브라우저 미리보기에서는 화면 최상단 `top-2` 기준 동작).
+- **헬퍼·설정 호환 & 검증 (`alarmClockHelpers.ts`, `AlarmClockOptionsCard.tsx`)**: 기본값 `'top-center'` / `'desktop-top'` 승격 + 레거시 `'docked'` 호환, `computeNextAlarmForDesktopClock` 데스크톱/웹 스케줄 공용 계산, 확장 시나리오(`TS-46`, `BK-11`, C++20 `testDesktopClockRpcExpanded`), Schema v1/프로토콜 v3.0 100% 호환, `npm test` **111/111**, API **5/5**, C++20 **12/12** 통과.
+
+---
+
 ## [v3.3.3] - 2026-12-28 (전수 자아성찰 Deep Audit · 매니페스트 검증·오류 분류·부분 파일 정리·이중 UAC 차단·docs 일원화 & 108/108 테스트)
 
 ### 🛡️ 1. 자동 업데이트 매니페스트 검증 · 모달/브리지/C++ 결함 수정 (`TS-43`, `TS-44`)

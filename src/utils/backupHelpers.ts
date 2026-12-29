@@ -25,8 +25,8 @@ import {
   STORAGE_KEYS,
   VALID_FONTS,
   VALID_LANGS,
-  VALID_SOUND_THEMES,
   VALID_THEMES,
+  normalizeBackupSoundTheme,
   WIDGET_DESIGN_MAP,
   clampInt,
   countBackupPreferences,
@@ -106,9 +106,9 @@ export function createBackupSnapshot(
       const lang = target.getItem(LANG_STORAGE_KEY);
       if (lang && VALID_LANGS.includes(lang as AppLang)) preferences.lang = lang as AppLang;
 
-      const soundTheme = target.getItem(STORAGE_KEYS.soundTheme);
-      if (soundTheme && VALID_SOUND_THEMES.includes(soundTheme as SoundTheme)) {
-        preferences.soundTheme = soundTheme as SoundTheme;
+      const soundTheme = normalizeBackupSoundTheme(target.getItem(STORAGE_KEYS.soundTheme));
+      if (soundTheme) {
+        preferences.soundTheme = soundTheme;
       }
 
       const rawVol = target.getItem(STORAGE_KEYS.soundVolume);
@@ -252,8 +252,9 @@ export function parseAndValidateBackup(
   if (typeof rawPrefs.lang === 'string' && VALID_LANGS.includes(rawPrefs.lang as AppLang)) {
     preferences.lang = rawPrefs.lang as AppLang;
   }
-  if (typeof rawPrefs.soundTheme === 'string' && VALID_SOUND_THEMES.includes(rawPrefs.soundTheme as SoundTheme)) {
-    preferences.soundTheme = rawPrefs.soundTheme as SoundTheme;
+  const parsedSoundTheme = normalizeBackupSoundTheme(rawPrefs.soundTheme);
+  if (parsedSoundTheme) {
+    preferences.soundTheme = parsedSoundTheme;
   }
   if (typeof rawPrefs.soundVolume === 'number' && Number.isFinite(rawPrefs.soundVolume)) {
     preferences.soundVolume = clampInt(rawPrefs.soundVolume, 0, 100);

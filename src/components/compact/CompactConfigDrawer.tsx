@@ -58,7 +58,7 @@ export const CompactConfigDrawer: React.FC<CompactConfigDrawerProps> = ({
             <span className={`block font-bold mb-1 ${lightDrawer ? 'text-slate-600' : 'text-gray-400'}`}>
               {lang === 'en' ? 'Widget Design' : '창 디자인 스타일'}
             </span>
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-2 gap-1.5">
               {COMPACT_DESIGN_OPTIONS.map((opt) => {
                 const Icon = opt.icon;
                 const active = widgetDesign === opt.id;

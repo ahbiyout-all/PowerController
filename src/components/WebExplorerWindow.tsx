@@ -70,7 +70,6 @@ interface WebExplorerWindowProps {
   licenseInfo: FleetPanelProps['licenseInfo'];
   deviceHwid: string;
   onOpenCommercialLicense: () => void;
-  onOpenDeviceController: () => void;
   logs: string[];
   onDownloadLogs: () => void;
   onClearLogs: () => void;
@@ -120,7 +119,6 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
   licenseInfo,
   deviceHwid,
   onOpenCommercialLicense,
-  onOpenDeviceController,
   logs,
   onDownloadLogs,
   onClearLogs,
@@ -175,24 +173,65 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
           );
           addLog(lang === 'en' ? 'Window minimized.' : '창을 최소화했습니다.');
         }}
-        onMenuFile={() => {
-          addLog(lang === 'en' ? 'Menu [File] triggered.' : '메뉴 [파일] 실행.');
-          triggerNotification(
-            lang === 'en'
-              ? 'File Menu Options: Settings are auto-saved.'
-              : '파일 메뉴 옵션: 설정이 자동으로 저장됩니다.',
-            'success'
-          );
-        }}
-        onMenuEdit={() => {
-          addLog(lang === 'en' ? 'Menu [Edit] triggered.' : '메뉴 [편집] 실행.');
-          triggerNotification(
-            lang === 'en'
-              ? 'Edit Menu: You can click favorites presets below to instantly select them.'
-              : '편집 메뉴: 하단 즐겨찾기 보관함을 통해 빠르고 정확한 지연 타이머를 설정할 수 있습니다.',
-            'info'
-          );
-        }}
+        onMenuFile={onOpenSettings}
+        onMenuEdit={() => setActiveFolder('favorites')}
+        fileMenuItems={[
+          {
+            id: 'settings',
+            label: lang === 'en' ? 'Settings & Backup...' : '환경설정 · 백업...',
+            onSelect: onOpenSettings,
+          },
+          {
+            id: 'export-logs',
+            label: lang === 'en' ? 'Save Activity Logs' : '동작 기록 저장 (.txt)',
+            onSelect: onDownloadLogs,
+          },
+          {
+            id: 'mini-widget',
+            label: lang === 'en' ? 'Compact Mini Widget' : '컴팩트 미니 위젯 전환',
+            onSelect: onToggleAlwaysOnTop,
+          },
+          {
+            id: 'minimize-tray',
+            label: lang === 'en' ? 'Minimize to Tray' : '트레이로 최소화',
+            onSelect: () => {
+              if (nativeRuntime) {
+                postCppHostRpc('window_action', { action: 'hide_to_tray' });
+                return;
+              }
+              triggerNotification(
+                lang === 'en'
+                  ? 'Minimized to tray view (desktop tray residency active in native Windows app).'
+                  : '트레이 최소화 동작이 요청되었습니다 (네이티브 Windows 앱에서 시스템 트레이로 상주).',
+                'info'
+              );
+              addLog(lang === 'en' ? 'Window minimized.' : '창을 최소화했습니다.');
+            },
+          },
+        ]}
+        editMenuItems={[
+          {
+            id: 'add-5m',
+            label: lang === 'en' ? 'Add +5m to Timer' : '타이머 +5분 추가',
+            onSelect: () => timerTabProps.onAddPresetTime(300),
+          },
+          {
+            id: 'reset-timer',
+            label: lang === 'en' ? 'Reset Timer' : '타이머 초기화',
+            onSelect: timerTabProps.onResetTimer,
+          },
+          {
+            id: 'open-scheduler',
+            label: lang === 'en' ? 'Manage Schedules' : '스케줄 규칙 편집',
+            onSelect: () => setActiveFolder('scheduler'),
+          },
+          {
+            id: 'clear-logs',
+            label: lang === 'en' ? 'Clear Activity Logs' : '동작 기록 비우기',
+            onSelect: onClearLogs,
+            danger: true,
+          },
+        ]}
         onMenuView={() => {
           addLog(lang === 'en' ? 'Menu [View] triggered.' : '메뉴 [보기] 실행.');
           onCycleTheme();
@@ -213,10 +252,7 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
       <div
         className={`flex-1 p-4 overflow-y-auto [scrollbar-width:thin] flex flex-col no-scrollbar transition-colors duration-300 ${themeConfig.mainAreaBg} ${themeConfig.text}`}
       >
-        {(activeFolder === 'timer' ||
-          activeFolder === 'favorites' ||
-          activeFolder === 'packager' ||
-          activeFolder === 'command') && (
+        {(activeFolder === 'timer' || activeFolder === 'favorites') && (
           <WebTimerControlTab
             {...timerTabProps}
             lang={lang}
@@ -277,7 +313,6 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
                 licenseInfo={licenseInfo}
                 senderHwid={deviceHwid}
                 onOpenCommercialLicense={onOpenCommercialLicense}
-                onOpenDeviceController={onOpenDeviceController}
                 onOpenMainController={() => setActiveFolder('timer')}
                 onToast={(msg, type) => triggerNotification(msg, type || 'info')}
                 onPlaySound={(kind) => {

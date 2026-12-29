@@ -62,19 +62,10 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
               className="w-full bg-gray-800/90 border border-gray-700 hover:border-indigo-500/70 rounded-lg px-3 py-2 text-xs font-bold text-gray-200 appearance-none focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer pr-8 shadow-inner"
             >
               <option value="standard" className="bg-gray-900">
-                {lang === 'en' ? 'Neon Ring (Circular Indicator)' : '네온 링 (Neon Ring - 미려한 원형 인디케이터)'}
-              </option>
-              <option value="cyber_hud" className="bg-gray-900">
-                {lang === 'en' ? 'Cyber HUD (Futuristic Terminal)' : '사이버 HUD (Cyber HUD - 네온 사이버펑크 디스플레이)'}
+                {lang === 'en' ? 'Neon Ring (Circular Indicator)' : '네온 링 (원형 인디케이터)'}
               </option>
               <option value="minimal_bar" className="bg-gray-900">
-                {lang === 'en' ? 'Slim Bar (Ultra Compact)' : '슬림 바 (Slim Bar - 공간 절약형 미니멀 바)'}
-              </option>
-              <option value="retro_led" className="bg-gray-900">
-                {lang === 'en' ? 'Retro LED (Digital Clock)' : '레트로 LED (Retro LED - 클래식 디지털 세그먼트)'}
-              </option>
-              <option value="clean_card" className="bg-gray-900">
-                {lang === 'en' ? 'Clean Card (Flat Simple)' : '클린 카드 (Clean Card - 정돈된 미니멀 플랫 카드)'}
+                {lang === 'en' ? 'Slim Bar (Ultra Compact)' : '슬림 바 (초소형 바)'}
               </option>
             </select>
             <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -213,17 +204,7 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
             <option value="font-sans">Inter (Sans-Serif)</option>
             <option value="font-segoe">{lang === 'en' ? 'Segoe UI (Windows System)' : 'Segoe UI (윈도우 기본)'}</option>
             <option value="font-malgun">{lang === 'en' ? 'Malgun Gothic (Windows)' : '맑은 고딕 (윈도우 기본)'}</option>
-            <option value="font-dotum">{lang === 'en' ? 'Dotum (Windows)' : '돋움 (윈도우 기본)'}</option>
-            <option value="font-gulim">{lang === 'en' ? 'Gulim (Windows)' : '굴림 (윈도우 기본)'}</option>
-            <option value="font-batang">{lang === 'en' ? 'Batang (Windows)' : '바탕 (윈도우 기본)'}</option>
-            <option value="font-gungsuh">{lang === 'en' ? 'Gungsuh (Windows)' : '궁서 (윈도우 기본)'}</option>
-            <option value="font-consolas">{lang === 'en' ? 'Consolas (Windows Mono)' : 'Consolas (윈도우 코딩용)'}</option>
-            <option value="font-display">Space Grotesk (Tech)</option>
-            <option value="font-mono">JetBrains Mono (Coding)</option>
-            <option value="font-serif">{lang === 'en' ? 'Myeongjo (Serif)' : '나눔명조 (세리프)'}</option>
-            <option value="font-arial">Arial (Standard)</option>
-            <option value="font-tahoma">Tahoma (Windows)</option>
-            <option value="font-calibri">Calibri (Windows)</option>
+            <option value="font-mono">JetBrains Mono (Mono)</option>
           </select>
         </div>
       </div>
@@ -305,8 +286,8 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
         </div>
         <p className="text-[12.5px] text-gray-400 leading-relaxed">
           {lang === 'en'
-            ? 'Automatically locks the desktop session (Win + L) if no user input (mouse/keyboard) is detected for the specified timeout while a timer is active.'
-            : '타이머 또는 전원 예약이 가동 중일 때 지정된 시간 동안 마우스/키보드 입력이 없으면(자리 비움) 윈도우 데스크톱 세션을 자동으로 안전하게 잠급니다.'}
+            ? 'Automatically locks the desktop session (Win + L) if no user input (mouse/keyboard) is detected for the specified timeout while a timer is active. Real OS locking runs in the Windows desktop app (PowerController.exe); web preview only shows a notice.'
+            : '타이머 또는 전원 예약이 가동 중일 때 지정된 시간 동안 마우스/키보드 입력이 없으면 윈도우 세션을 자동으로 잠급니다(Win + L). 실제 OS 화면 잠금은 Windows 데스크톱 앱(PowerController.exe)에서만 동작하며, 웹 미리보기에서는 안내 알림만 표시됩니다.'}
         </p>
         <div className="flex items-center justify-between gap-4 mt-1 pt-1 border-t border-gray-500/10">
           <span className="text-[13.5px] text-gray-400">{lang === 'en' ? 'Idle Timeout' : '유휴 감지 시간'}</span>

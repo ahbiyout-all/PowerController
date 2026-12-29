@@ -105,60 +105,11 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return oss.str();
     }
 
-    if (method == "generate_demo_license") {
-        std::string tier_str = jsonExtractString(rpc_json, "tier").value_or("PRO");
-        LicenseTier tier = LicenseTier::Pro;
-        uint32_t seats = 50;
-        if (tier_str == "ENTERPRISE") {
-            tier = LicenseTier::Enterprise;
-            seats = 0;
-        } else if (tier_str == "TRIAL") {
-            tier = LicenseTier::Trial;
-            seats = 5;
-        }
-        std::string key = license_.generateSignedLicenseKey(tier, seats, "20271231", license_.deviceHwid());
-        std::ostringstream oss;
-        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"license_key\": \"" << jsonEscape(key) << "\"}";
-        return oss.str();
-    }
-
     if (method == "get_replay_metrics") {
         const auto& rg = transport_.replayGuard();
         std::ostringstream oss;
         oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
             << "\"proto_ver\": \"3.0\", "
-            << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
-            << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
-            << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
-        return oss.str();
-    }
-
-    if (method == "simulate_replay_test") {
-        std::string scenario = jsonExtractString(rpc_json, "scenario").value_or("replay");
-        auto& rg = transport_.replayGuardMutable();
-        std::string secret = transport_.siteSecret();
-        int64_t now = CryptoV3::currentUtcSeconds();
-        VerifyResult res;
-
-        if (scenario == "downgrade_v2") {
-            std::string wire = "{\"proto_ver\": \"2.9.2\", \"msg_id\": \"" + CryptoV3::generateNonceHex(16) +
-                               "\", \"timestamp\": " + std::to_string(now) +
-                               ", \"cipher_payload\": \"abcd\", \"hmac\": \"" + std::string(64, 'a') + "\"}";
-            res = rg.verifyAndUnseal(wire, secret, &now);
-        } else if (scenario == "bad_hmac") {
-            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
-            env.hmac[0] = (env.hmac[0] == 'a') ? 'b' : 'a';
-            res = rg.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(env), secret, &now);
-        } else {
-            auto env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, license_.deviceHwid(), "127.0.0.1", now);
-            std::string wire = CryptoV3::serializeEnvelopeJson(env);
-            (void)rg.verifyAndUnseal(wire, secret, &now);
-            res = rg.verifyAndUnseal(wire, secret, &now);
-        }
-
-        std::ostringstream oss;
-        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": " << (!res.ok ? "true" : "false") << ", "
-            << "\"blocked_reason\": \"" << jsonEscape(res.error_message) << "\", "
             << "\"cached_nonces\": " << rg.cachedNonceCount() << ", "
             << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
             << "\"blocked_invalid_hmac\": " << rg.blockedInvalidHmacCount() << "}";
@@ -219,11 +170,6 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"fingerprint\": \"" + jsonEscape(fp) + "\", \"message\": \"Site secret updated\"}";
     }
 
-    if (method == "set_always_on_top") {
-        setAlwaysOnTop(false);
-        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"always_on_top\": false}";
-    }
-
     if (method == "get_auto_start") {
         bool enabled = getAutoStartEnabled(dataDirName());
 #ifdef _WIN32
@@ -254,20 +200,6 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
         uint64_t idle_ms = hardware_.getSystemIdleMs();
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"idle_ms\": " +
                std::to_string(idle_ms) + "}";
-    }
-
-    if (method == "set_display_brightness") {
-        int pct = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(rpc_json, "percent").value_or(50), 0, 100));
-        bool ok = hardware_.setHardwareBrightness(pct);
-        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
-               ", \"percent\": " + std::to_string(pct) + "}";
-    }
-
-    if (method == "set_system_mute") {
-        bool muted = jsonExtractBool(rpc_json, "muted").value_or(true);
-        bool ok = hardware_.setMasterMute(muted);
-        return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": " + std::string(ok ? "true" : "false") +
-               ", \"muted\": " + std::string(muted ? "true" : "false") + "}";
     }
 
     if (method == "set_sleep_prevention") {
@@ -315,6 +247,66 @@ std::string Win32WebView2Host::handleWebRpcMessage(const std::string& rpc_json) 
             showTrayNotification(title, msg, warn);
         }
         return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true}";
+    }
+
+    if (method == "sync_desktop_clock") {
+        DesktopClockConfig cfg = desktopClockSnapshot();
+        if (auto v = jsonExtractBool(rpc_json, "enabled")) cfg.enabled = *v;
+        if (auto v = jsonExtractString(rpc_json, "position")) cfg.position = *v;
+        if (auto v = jsonExtractString(rpc_json, "display_mode")) cfg.display_mode = *v;
+        if (auto v = jsonExtractBool(rpc_json, "use_24_hour")) cfg.use_24_hour = *v;
+        if (auto v = jsonExtractBool(rpc_json, "show_seconds")) cfg.show_seconds = *v;
+        if (auto v = jsonExtractBool(rpc_json, "show_date")) cfg.show_date = *v;
+        if (auto v = jsonExtractBool(rpc_json, "show_countdown")) cfg.show_countdown = *v;
+        if (auto v = jsonExtractBool(rpc_json, "show_next_alarm")) cfg.show_next_alarm = *v;
+        if (auto v = jsonExtractString(rpc_json, "size")) cfg.size = *v;
+        if (auto v = jsonExtractInt64(rpc_json, "opacity")) cfg.opacity = static_cast<int>(*v);
+        if (auto v = jsonExtractBool(rpc_json, "alarm_flash")) cfg.alarm_flash = *v;
+        if (auto v = jsonExtractBool(rpc_json, "is_light")) cfg.is_light = *v;
+        if (auto v = jsonExtractString(rpc_json, "lang")) cfg.lang = *v;
+        if (auto v = jsonExtractBool(rpc_json, "timer_running")) cfg.timer_running = *v;
+        if (auto v = jsonExtractBool(rpc_json, "timer_paused")) cfg.timer_paused = *v;
+        if (auto v = jsonExtractInt64(rpc_json, "remaining_seconds")) cfg.remaining_seconds = static_cast<int>(*v);
+        if (auto v = jsonExtractString(rpc_json, "active_mode")) cfg.active_mode = *v;
+        if (auto v = jsonExtractString(rpc_json, "next_alarm_text")) cfg.next_alarm_text = *v;
+        if (auto v = jsonExtractString(rpc_json, "next_alarm_label")) cfg.next_alarm_label = *v;
+
+        updateDesktopClock(cfg);
+        DesktopClockConfig saved = desktopClockSnapshot();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"enabled\": " << (saved.enabled ? "true" : "false") << ", "
+            << "\"position\": \"" << jsonEscape(saved.position) << "\", "
+            << "\"display_mode\": \"" << jsonEscape(saved.display_mode) << "\", "
+            << "\"size\": \"" << jsonEscape(saved.size) << "\", "
+            << "\"opacity\": " << saved.opacity << "}";
+        return oss.str();
+    }
+
+    if (method == "get_desktop_clock") {
+        DesktopClockConfig saved = desktopClockSnapshot();
+        std::ostringstream oss;
+        oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, "
+            << "\"enabled\": " << (saved.enabled ? "true" : "false") << ", "
+            << "\"position\": \"" << jsonEscape(saved.position) << "\", "
+            << "\"display_mode\": \"" << jsonEscape(saved.display_mode) << "\", "
+            << "\"use_24_hour\": " << (saved.use_24_hour ? "true" : "false") << ", "
+            << "\"show_seconds\": " << (saved.show_seconds ? "true" : "false") << ", "
+            << "\"show_date\": " << (saved.show_date ? "true" : "false") << ", "
+            << "\"show_countdown\": " << (saved.show_countdown ? "true" : "false") << ", "
+            << "\"show_next_alarm\": " << (saved.show_next_alarm ? "true" : "false") << ", "
+            << "\"size\": \"" << jsonEscape(saved.size) << "\", "
+            << "\"opacity\": " << saved.opacity << ", "
+            << "\"alarm_flash\": " << (saved.alarm_flash ? "true" : "false") << ", "
+            << "\"is_light\": " << (saved.is_light ? "true" : "false") << ", "
+            << "\"lang\": \"" << jsonEscape(saved.lang) << "\", "
+            << "\"timer_running\": " << (saved.timer_running ? "true" : "false") << ", "
+            << "\"timer_paused\": " << (saved.timer_paused ? "true" : "false") << ", "
+            << "\"remaining_seconds\": " << saved.remaining_seconds << ", "
+            << "\"active_mode\": \"" << jsonEscape(saved.active_mode) << "\", "
+            << "\"next_alarm_text\": \"" << jsonEscape(saved.next_alarm_text) << "\", "
+            << "\"next_alarm_label\": \"" << jsonEscape(saved.next_alarm_label) << "\"}";
+        return oss.str();
     }
 
     if (method == "send_v3_command") {

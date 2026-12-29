@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -34,6 +35,7 @@
 #define PC_HAS_WEBVIEW2_HEADER 0
 #endif
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -74,6 +76,34 @@ std::string fsPathToUtf8(const std::filesystem::path& p) {
     return toUtf8(p.c_str());
 }
 #endif
+
+int64_t steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+    ).count();
+}
+
+std::string sanitizeClockPosition(const std::string& raw) {
+    if (raw == "top-left" || raw == "top-right" || raw == "top-center" ||
+        raw == "bottom-left" || raw == "bottom-right") {
+        return raw;
+    }
+    return "top-center";
+}
+
+std::string sanitizeClockDisplayMode(const std::string& raw) {
+    if (raw == "desktop-top" || raw == "floating" || raw == "docked") {
+        return raw;
+    }
+    return "desktop-top";
+}
+
+std::string sanitizeClockSize(const std::string& raw) {
+    if (raw == "sm" || raw == "md" || raw == "lg") {
+        return raw;
+    }
+    return "md";
+}
 }  // namespace
 
 // NativeHardwareSuite 12-DLL dynamic loader & hardware controls live in native_hardware_suite.cpp.
@@ -89,6 +119,7 @@ constexpr UINT WM_POST_WEB_EVENT = WM_APP + 105;
 constexpr UINT WM_UPDATE_TRAY_STATUS = WM_APP + 106;
 constexpr UINT WM_SHOW_TRAY_BALLOON = WM_APP + 107;
 constexpr UINT WM_TRAY_UPDATE_EVENT = WM_APP + 108;
+constexpr UINT WM_UPDATE_DESKTOP_CLOCK = WM_APP + 109;
 constexpr UINT IDM_TRAY_STATUS = 6000;
 constexpr UINT IDM_TRAY_OPEN = 6001;
 constexpr UINT IDM_TRAY_EXIT = 6002;
@@ -102,9 +133,17 @@ constexpr UINT IDM_TRAY_HIDE = 6009;
 constexpr UINT IDM_TRAY_CHECK_UPDATE = 6010;
 constexpr UINT IDM_TRAY_SHUTDOWN_BASE = 6100; // +1..+6
 constexpr UINT IDM_TRAY_RESTART_BASE = 6200;  // +1..+6
+constexpr UINT IDM_CLOCK_OPEN_APP = 6301;
+constexpr UINT IDM_CLOCK_POS_LEFT = 6302;
+constexpr UINT IDM_CLOCK_POS_CENTER = 6303;
+constexpr UINT IDM_CLOCK_POS_RIGHT = 6304;
+constexpr UINT IDM_CLOCK_TOGGLE_24H = 6305;
+constexpr UINT IDM_CLOCK_TOGGLE_SEC = 6306;
+constexpr UINT IDM_CLOCK_HIDE = 6307;
 constexpr UINT ID_RULE_MODAL_TIMER = 5001;
 constexpr UINT ID_SELF_UPDATE_EXIT_TIMER = 5003;
 constexpr UINT ID_AUTO_UPDATE_TIMER = 5004;
+constexpr UINT ID_DESKTOP_CLOCK_TICK_TIMER = 5006;
 constexpr int IDC_RULE_CLOSE_BTN = 5002;
 constexpr int IDC_RULE_CANCEL_BTN = 5005;
 
@@ -481,6 +520,477 @@ LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd, ID_RULE_MODAL_TIMER);
             delete st;
             PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+struct DesktopClockWndState {
+    Win32WebView2Host* host = nullptr;
+    HWND main_hwnd = nullptr;
+    bool user_dragged = false;
+    std::string last_anchor_key;
+    int last_w = 0;
+    int last_h = 0;
+    bool dragging = false;
+    POINT drag_start_cursor{};
+    POINT drag_start_win{};
+    int flash_phase = 0;
+};
+
+int computeEffectiveRemainingSec(const DesktopClockConfig& cfg) {
+    if (!cfg.timer_running) return 0;
+    if (cfg.timer_paused) return std::max(0, cfg.remaining_seconds);
+    if (cfg.synced_steady_ms <= 0) return std::max(0, cfg.remaining_seconds);
+    int64_t elapsed_ms = std::max<int64_t>(0, steadyNowMs() - cfg.synced_steady_ms);
+    int elapsed_sec = static_cast<int>(elapsed_ms / 1000);
+    return std::max(0, cfg.remaining_seconds - elapsed_sec);
+}
+
+std::wstring formatClockCountdownW(int total_sec) {
+    int clamped = std::max(0, total_sec);
+    int h = clamped / 3600;
+    int m = (clamped % 3600) / 60;
+    int s = clamped % 60;
+    wchar_t buf[32]{};
+    _snwprintf(buf, 31, L"%02d:%02d:%02d", h, m, s);
+    return std::wstring(buf);
+}
+
+std::wstring localizedModeShortW(const std::string& mode, bool ko) {
+    if (mode == "reboot" || mode == "restart") return ko ? L"재시작" : L"RESTART";
+    if (mode == "sleep" || mode == "hibernate") return ko ? L"절전" : L"SLEEP";
+    if (mode == "screenoff") return ko ? L"화면끔" : L"DISPLAY OFF";
+    if (mode == "logout") return ko ? L"로그아웃" : L"LOGOUT";
+    if (mode == "alarm") return ko ? L"알람" : L"ALARM";
+    return ko ? L"종료" : L"SHUTDOWN";
+}
+
+void measureDesktopClockBarSize(const DesktopClockConfig& cfg, int& out_w, int& out_h) {
+    int scale = (cfg.size == "lg") ? 2 : (cfg.size == "sm" ? 0 : 1);
+    out_h = (scale == 2) ? 46 : (scale == 0 ? 32 : 38);
+    int w = (scale == 2) ? 148 : (scale == 0 ? 112 : 128);
+    if (!cfg.show_seconds) w -= 24;
+    if (!cfg.use_24_hour) w += 34;
+    if (cfg.show_date) w += (scale == 2 ? 92 : 76);
+    if (cfg.show_countdown && cfg.timer_running) {
+        w += (scale == 2 ? 196 : (scale == 0 ? 148 : 172));
+    } else if (cfg.show_next_alarm && !cfg.next_alarm_text.empty()) {
+        w += (scale == 2 ? 116 : 98);
+    }
+    out_w = std::clamp(w, 120, 620);
+}
+
+void applyDesktopClockLayoutAndShow(HWND clock_hwnd, DesktopClockWndState* st) {
+    if (!clock_hwnd || !IsWindow(clock_hwnd) || !st || !st->host) return;
+    DesktopClockConfig cfg = st->host->desktopClockSnapshot();
+    if (!cfg.enabled) {
+        ShowWindow(clock_hwnd, SW_HIDE);
+        return;
+    }
+
+    int target_w = 240;
+    int target_h = 38;
+    measureDesktopClockBarSize(cfg, target_w, target_h);
+
+    BYTE alpha = static_cast<BYTE>((std::clamp(cfg.opacity, 45, 100) * 255) / 100);
+    SetLayeredWindowAttributes(clock_hwnd, 0, alpha, LWA_ALPHA);
+
+    const std::string anchor_key = cfg.position + "|" + cfg.display_mode;
+    if (anchor_key != st->last_anchor_key) {
+        st->user_dragged = false;
+        st->last_anchor_key = anchor_key;
+    }
+
+    if (target_w != st->last_w || target_h != st->last_h) {
+        HRGN rgn = CreateRoundRectRgn(0, 0, target_w + 1, target_h + 1, 14, 14);
+        if (rgn && !SetWindowRgn(clock_hwnd, rgn, TRUE)) {
+            DeleteObject(rgn);
+        }
+        st->last_w = target_w;
+        st->last_h = target_h;
+    }
+
+    if (!st->user_dragged) {
+        RECT wa{};
+        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+            wa.left = 0;
+            wa.top = 0;
+            wa.right = GetSystemMetrics(SM_CXSCREEN);
+            wa.bottom = GetSystemMetrics(SM_CYSCREEN);
+        }
+        int wa_w = std::max<int>(320, wa.right - wa.left);
+        int ax = wa.left + std::max<int>(0, (wa_w - target_w) / 2);
+        int ay = wa.top + 8;
+
+        if (cfg.position == "top-left") {
+            ax = wa.left + 14;
+            ay = wa.top + 8;
+        } else if (cfg.position == "top-right") {
+            ax = std::max<int>(wa.left + 8, wa.right - target_w - 14);
+            ay = wa.top + 8;
+        } else if (cfg.position == "bottom-left") {
+            ax = wa.left + 14;
+            ay = std::max<int>(wa.top + 8, wa.bottom - target_h - 10);
+        } else if (cfg.position == "bottom-right") {
+            ax = std::max<int>(wa.left + 8, wa.right - target_w - 14);
+            ay = std::max<int>(wa.top + 8, wa.bottom - target_h - 10);
+        }
+
+        SetWindowPos(clock_hwnd, HWND_TOPMOST, ax, ay, target_w, target_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else {
+        SetWindowPos(clock_hwnd, HWND_TOPMOST, 0, 0, target_w, target_h, SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    InvalidateRect(clock_hwnd, nullptr, FALSE);
+}
+
+void paintDesktopClockOverlay(HWND hwnd, DesktopClockWndState* st) {
+    PAINTSTRUCT ps{};
+    HDC hdc = BeginPaint(hwnd, &ps);
+    if (!hdc || !st || !st->host) {
+        EndPaint(hwnd, &ps);
+        return;
+    }
+
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    int w = std::max<int>(1, rc.right - rc.left);
+    int h = std::max<int>(1, rc.bottom - rc.top);
+
+    HDC memdc = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HGDIOBJ old_bmp = SelectObject(memdc, bmp);
+
+    DesktopClockConfig cfg = st->host->desktopClockSnapshot();
+    const bool ko = (cfg.lang != "en" && cfg.lang != "EN");
+    const int rem_sec = computeEffectiveRemainingSec(cfg);
+    const bool is_paused = cfg.timer_running && cfg.timer_paused;
+    const bool is_critical = cfg.timer_running && !is_paused && rem_sec > 0 && rem_sec <= 10;
+    const bool is_warning = cfg.timer_running && !is_paused && rem_sec > 10 && rem_sec <= 60;
+    const bool flash_pulse = cfg.alarm_flash && is_critical && (st->flash_phase % 2 == 0);
+
+    COLORREF bg_col = cfg.is_light ? RGB(252, 249, 243) : RGB(17, 24, 39);
+    COLORREF border_col = cfg.is_light ? RGB(205, 193, 175) : RGB(51, 65, 85);
+    COLORREF text_col = cfg.is_light ? RGB(30, 41, 59) : RGB(241, 245, 249);
+    COLORREF muted_col = cfg.is_light ? RGB(100, 116, 139) : RGB(148, 163, 184);
+    COLORREF dot_col = RGB(16, 185, 129);
+    COLORREF pill_bg = cfg.is_light ? RGB(239, 246, 255) : RGB(30, 58, 138);
+    COLORREF pill_fg = cfg.is_light ? RGB(29, 78, 216) : RGB(191, 219, 254);
+
+    if (flash_pulse) {
+        bg_col = RGB(220, 38, 38);
+        border_col = RGB(252, 165, 165);
+        text_col = RGB(255, 255, 255);
+        muted_col = RGB(254, 226, 226);
+        dot_col = RGB(255, 255, 255);
+        pill_bg = RGB(153, 27, 27);
+        pill_fg = RGB(255, 255, 255);
+    } else if (is_critical && cfg.alarm_flash) {
+        bg_col = RGB(185, 28, 28);
+        border_col = RGB(248, 113, 113);
+        text_col = RGB(255, 255, 255);
+        muted_col = RGB(254, 202, 202);
+        dot_col = RGB(254, 240, 138);
+        pill_bg = RGB(127, 29, 29);
+        pill_fg = RGB(255, 255, 255);
+    } else if (is_warning && cfg.alarm_flash) {
+        bg_col = cfg.is_light ? RGB(255, 247, 237) : RGB(69, 26, 3);
+        border_col = RGB(245, 158, 11);
+        dot_col = RGB(245, 158, 11);
+        pill_bg = cfg.is_light ? RGB(254, 243, 199) : RGB(120, 53, 15);
+        pill_fg = cfg.is_light ? RGB(146, 64, 14) : RGB(253, 230, 138);
+    } else if (is_paused) {
+        dot_col = RGB(148, 163, 184);
+        pill_bg = cfg.is_light ? RGB(241, 245, 249) : RGB(51, 65, 85);
+        pill_fg = cfg.is_light ? RGB(71, 85, 105) : RGB(226, 232, 240);
+    } else if (cfg.timer_running) {
+        dot_col = RGB(59, 130, 246);
+    }
+
+    HBRUSH fill_brush = CreateSolidBrush(bg_col);
+    HPEN border_pen = CreatePen(PS_SOLID, 1, border_col);
+    HGDIOBJ old_brush = SelectObject(memdc, fill_brush);
+    HGDIOBJ old_pen = SelectObject(memdc, border_pen);
+    RoundRect(memdc, 0, 0, w, h, 14, 14);
+    SelectObject(memdc, old_brush);
+    SelectObject(memdc, old_pen);
+    DeleteObject(fill_brush);
+    DeleteObject(border_pen);
+
+    // Status dot on left
+    HBRUSH dot_brush = CreateSolidBrush(dot_col);
+    HPEN dot_pen = CreatePen(PS_SOLID, 1, dot_col);
+    old_brush = SelectObject(memdc, dot_brush);
+    old_pen = SelectObject(memdc, dot_pen);
+    int dot_r = (cfg.size == "sm") ? 7 : 8;
+    int dot_y = (h - dot_r) / 2;
+    Ellipse(memdc, 12, dot_y, 12 + dot_r, dot_y + dot_r);
+    SelectObject(memdc, old_brush);
+    SelectObject(memdc, old_pen);
+    DeleteObject(dot_brush);
+    DeleteObject(dot_pen);
+
+    SetBkMode(memdc, TRANSPARENT);
+
+    SYSTEMTIME lt{};
+    GetLocalTime(&lt);
+    int disp_hour = lt.wHour;
+    std::wstring meridiem;
+    if (!cfg.use_24_hour) {
+        bool pm = (lt.wHour >= 12);
+        disp_hour = lt.wHour % 12;
+        if (disp_hour == 0) disp_hour = 12;
+        meridiem = ko ? (pm ? L"오후" : L"오전") : (pm ? L"PM" : L"AM");
+    }
+
+    wchar_t time_buf[32]{};
+    if (cfg.show_seconds) {
+        _snwprintf(time_buf, 31, L"%02d:%02d:%02d", disp_hour, lt.wMinute, lt.wSecond);
+    } else {
+        _snwprintf(time_buf, 31, L"%02d:%02d", disp_hour, lt.wMinute);
+    }
+
+    static const wchar_t* kWeekKo[7] = {L"일", L"월", L"화", L"수", L"목", L"금", L"토"};
+    static const wchar_t* kWeekEn[7] = {L"Sun", L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat"};
+    int dow = (lt.wDayOfWeek < 7) ? static_cast<int>(lt.wDayOfWeek) : 0;
+    wchar_t date_buf[32]{};
+    if (ko) {
+        _snwprintf(date_buf, 31, L"%02d/%02d (%ls)", lt.wMonth, lt.wDay, kWeekKo[dow]);
+    } else {
+        _snwprintf(date_buf, 31, L"%ls %02d/%02d", kWeekEn[dow], lt.wMonth, lt.wDay);
+    }
+
+    int main_pt = (cfg.size == "lg") ? -19 : (cfg.size == "sm" ? -13 : -15);
+    int sub_pt = (cfg.size == "lg") ? -12 : (cfg.size == "sm" ? -10 : -11);
+    HFONT main_font = CreateFontW(main_pt, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                  FIXED_PITCH | FF_MODERN, L"Consolas");
+    HFONT sub_font = CreateFontW(sub_pt, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                 DEFAULT_PITCH | FF_SWISS, L"Malgun Gothic");
+
+    int cursor_x = 12 + dot_r + 8;
+
+    if (!meridiem.empty()) {
+        HGDIOBJ old_f = SelectObject(memdc, sub_font);
+        SetTextColor(memdc, muted_col);
+        RECT mr{cursor_x, 0, cursor_x + 34, h};
+        DrawTextW(memdc, meridiem.c_str(), -1, &mr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SIZE sz{};
+        GetTextExtentPoint32W(memdc, meridiem.c_str(), static_cast<int>(meridiem.size()), &sz);
+        cursor_x += sz.cx + 5;
+        SelectObject(memdc, old_f);
+    }
+
+    {
+        HGDIOBJ old_f = SelectObject(memdc, main_font);
+        SetTextColor(memdc, text_col);
+        SIZE sz{};
+        GetTextExtentPoint32W(memdc, time_buf, static_cast<int>(wcslen(time_buf)), &sz);
+        RECT tr{cursor_x, 0, cursor_x + sz.cx + 4, h};
+        DrawTextW(memdc, time_buf, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        cursor_x += sz.cx + 10;
+        SelectObject(memdc, old_f);
+    }
+
+    if (cfg.show_date && cursor_x < w - 32) {
+        HGDIOBJ old_f = SelectObject(memdc, sub_font);
+        SetTextColor(memdc, muted_col);
+        SIZE sz{};
+        GetTextExtentPoint32W(memdc, date_buf, static_cast<int>(wcslen(date_buf)), &sz);
+        RECT dr{cursor_x, 0, std::min(w - 10, cursor_x + sz.cx + 4), h};
+        DrawTextW(memdc, date_buf, -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        cursor_x += sz.cx + 10;
+        SelectObject(memdc, old_f);
+    }
+
+    std::wstring badge_txt;
+    if (cfg.show_countdown && cfg.timer_running) {
+        std::wstring mode_w = is_paused ? (ko ? L"일시정지" : L"PAUSED") : localizedModeShortW(cfg.active_mode, ko);
+        badge_txt = mode_w + L" " + formatClockCountdownW(rem_sec);
+    } else if (cfg.show_next_alarm && !cfg.next_alarm_text.empty()) {
+        badge_txt = (ko ? L"예약 " : L"Alarm ") + toWide(cfg.next_alarm_text);
+        pill_bg = cfg.is_light ? RGB(254, 243, 199) : RGB(69, 26, 3);
+        pill_fg = cfg.is_light ? RGB(146, 64, 14) : RGB(253, 230, 138);
+    }
+
+    if (!badge_txt.empty() && cursor_x + 24 < w - 8) {
+        HGDIOBJ old_f = SelectObject(memdc, sub_font);
+        SIZE bsz{};
+        GetTextExtentPoint32W(memdc, badge_txt.c_str(), static_cast<int>(badge_txt.size()), &bsz);
+        int pill_w = std::min(w - 10 - cursor_x, static_cast<int>(bsz.cx) + 14);
+        int pill_h = h - 12;
+        int pill_y = 6;
+
+        HBRUSH pb = CreateSolidBrush(pill_bg);
+        HPEN pp = CreatePen(PS_SOLID, 1, pill_bg);
+        old_brush = SelectObject(memdc, pb);
+        old_pen = SelectObject(memdc, pp);
+        RoundRect(memdc, cursor_x, pill_y, cursor_x + pill_w, pill_y + pill_h, 8, 8);
+        SelectObject(memdc, old_brush);
+        SelectObject(memdc, old_pen);
+        DeleteObject(pb);
+        DeleteObject(pp);
+
+        SetTextColor(memdc, pill_fg);
+        RECT pr{cursor_x + 4, pill_y, cursor_x + pill_w - 4, pill_y + pill_h};
+        DrawTextW(memdc, badge_txt.c_str(), -1, &pr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(memdc, old_f);
+    }
+
+    BitBlt(hdc, 0, 0, w, h, memdc, 0, 0, SRCCOPY);
+
+    DeleteObject(main_font);
+    DeleteObject(sub_font);
+    SelectObject(memdc, old_bmp);
+    DeleteObject(bmp);
+    DeleteDC(memdc);
+    EndPaint(hwnd, &ps);
+}
+
+LRESULT CALLBACK DesktopClockWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* st = reinterpret_cast<DesktopClockWndState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            st = reinterpret_cast<DesktopClockWndState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            SetTimer(hwnd, ID_DESKTOP_CLOCK_TICK_TIMER, 500, nullptr);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_TIMER:
+            if (wp == ID_DESKTOP_CLOCK_TICK_TIMER && st) {
+                st->flash_phase = (st->flash_phase + 1) & 0xFFFF;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        case WM_PAINT:
+            paintDesktopClockOverlay(hwnd, st);
+            return 0;
+        case WM_LBUTTONDOWN:
+            if (st) {
+                st->dragging = true;
+                GetCursorPos(&st->drag_start_cursor);
+                RECT wr{};
+                GetWindowRect(hwnd, &wr);
+                st->drag_start_win = {wr.left, wr.top};
+                SetCapture(hwnd);
+            }
+            return 0;
+        case WM_MOUSEMOVE:
+            if (st && st->dragging) {
+                POINT cur{};
+                GetCursorPos(&cur);
+                int dx = cur.x - st->drag_start_cursor.x;
+                int dy = cur.y - st->drag_start_cursor.y;
+                if (std::abs(dx) > 4 || std::abs(dy) > 4) {
+                    st->user_dragged = true;
+                    RECT wr{};
+                    GetWindowRect(hwnd, &wr);
+                    int ww = wr.right - wr.left;
+                    int wh = wr.bottom - wr.top;
+                    int v_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                    int v_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+                    int v_right = v_left + std::max<int>(320, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+                    int v_bottom = v_top + std::max<int>(240, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+                    int nx = std::clamp<int>(st->drag_start_win.x + dx, v_left, std::max<int>(v_left, v_right - ww));
+                    int ny = std::clamp<int>(st->drag_start_win.y + dy, v_top, std::max<int>(v_top, v_bottom - wh));
+                    SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (st && st->dragging) {
+                st->dragging = false;
+                ReleaseCapture();
+            }
+            return 0;
+        case WM_LBUTTONDBLCLK:
+            if (st && st->main_hwnd && IsWindow(st->main_hwnd)) {
+                if (IsIconic(st->main_hwnd)) {
+                    ShowWindow(st->main_hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(st->main_hwnd, SW_SHOW);
+                }
+                SetForegroundWindow(st->main_hwnd);
+            }
+            return 0;
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+            if (st && st->host) {
+                DesktopClockConfig cfg = st->host->desktopClockSnapshot();
+                const bool ko = (cfg.lang != "en" && cfg.lang != "EN");
+                POINT pt{};
+                GetCursorPos(&pt);
+                HMENU menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, IDM_CLOCK_OPEN_APP, ko ? L"제어 창 열기" : L"Open Control Window");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (cfg.position == "top-left" ? MF_CHECKED : 0),
+                            IDM_CLOCK_POS_LEFT, ko ? L"데스크탑 좌측 상단" : L"Desktop Top-Left");
+                AppendMenuW(menu, MF_STRING | (cfg.position == "top-center" ? MF_CHECKED : 0),
+                            IDM_CLOCK_POS_CENTER, ko ? L"데스크탑 상단 중앙" : L"Desktop Top-Center");
+                AppendMenuW(menu, MF_STRING | (cfg.position == "top-right" ? MF_CHECKED : 0),
+                            IDM_CLOCK_POS_RIGHT, ko ? L"데스크탑 우측 상단" : L"Desktop Top-Right");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (cfg.use_24_hour ? MF_CHECKED : 0),
+                            IDM_CLOCK_TOGGLE_24H, ko ? L"24시간제 표시" : L"24-Hour Format");
+                AppendMenuW(menu, MF_STRING | (cfg.show_seconds ? MF_CHECKED : 0),
+                            IDM_CLOCK_TOGGLE_SEC, ko ? L"초 단위 표시" : L"Show Seconds");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING, IDM_CLOCK_HIDE, ko ? L"데스크탑 상단 시계 숨기기" : L"Hide Desktop Clock");
+
+                SetForegroundWindow(hwnd);
+                TrackPopupMenu(menu, TPM_TOPALIGN | TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+                PostMessageW(hwnd, WM_NULL, 0, 0);
+                DestroyMenu(menu);
+            }
+            return 0;
+        case WM_COMMAND:
+            if (st && st->host) {
+                UINT cmd = LOWORD(wp);
+                DesktopClockConfig cfg = st->host->desktopClockSnapshot();
+                if (cmd == IDM_CLOCK_OPEN_APP) {
+                    if (st->main_hwnd && IsWindow(st->main_hwnd)) {
+                        ShowWindow(st->main_hwnd, IsIconic(st->main_hwnd) ? SW_RESTORE : SW_SHOW);
+                        SetForegroundWindow(st->main_hwnd);
+                    }
+                } else if (cmd == IDM_CLOCK_POS_LEFT || cmd == IDM_CLOCK_POS_CENTER || cmd == IDM_CLOCK_POS_RIGHT) {
+                    cfg.position = (cmd == IDM_CLOCK_POS_LEFT) ? "top-left"
+                        : (cmd == IDM_CLOCK_POS_RIGHT ? "top-right" : "top-center");
+                    cfg.display_mode = "desktop-top";
+                    st->user_dragged = false;
+                    st->host->updateDesktopClock(cfg);
+                    st->host->postEventToWebView(
+                        "{\"event\":\"desktop_clock_action\",\"position\":\"" + cfg.position +
+                        "\",\"display_mode\":\"desktop-top\"}"
+                    );
+                } else if (cmd == IDM_CLOCK_TOGGLE_24H) {
+                    cfg.use_24_hour = !cfg.use_24_hour;
+                    st->host->updateDesktopClock(cfg);
+                    st->host->postEventToWebView(
+                        std::string("{\"event\":\"desktop_clock_action\",\"use_24_hour\":") +
+                        (cfg.use_24_hour ? "true" : "false") + "}"
+                    );
+                } else if (cmd == IDM_CLOCK_TOGGLE_SEC) {
+                    cfg.show_seconds = !cfg.show_seconds;
+                    st->host->updateDesktopClock(cfg);
+                    st->host->postEventToWebView(
+                        std::string("{\"event\":\"desktop_clock_action\",\"show_seconds\":") +
+                        (cfg.show_seconds ? "true" : "false") + "}"
+                    );
+                } else if (cmd == IDM_CLOCK_HIDE) {
+                    cfg.enabled = false;
+                    st->host->updateDesktopClock(cfg);
+                    st->host->postEventToWebView("{\"event\":\"desktop_clock_action\",\"enabled\":false}");
+                }
+            }
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, ID_DESKTOP_CLOCK_TICK_TIMER);
+            delete st;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -960,6 +1470,31 @@ void Win32WebView2Host::dispatchTrayAction(const TrayActionEvent& ev) {
     }
 }
 
+void Win32WebView2Host::updateDesktopClock(const DesktopClockConfig& config) {
+    DesktopClockConfig norm = config;
+    norm.position = sanitizeClockPosition(norm.position);
+    norm.display_mode = sanitizeClockDisplayMode(norm.display_mode);
+    norm.size = sanitizeClockSize(norm.size);
+    norm.opacity = std::clamp(norm.opacity, 45, 100);
+    norm.remaining_seconds = std::max(0, norm.remaining_seconds);
+    norm.synced_steady_ms = steadyNowMs();
+    {
+        std::lock_guard<std::mutex> lk(desktop_clock_mutex_);
+        desktop_clock_cfg_ = std::move(norm);
+    }
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
+    if (hwnd && IsWindow(hwnd)) {
+        PostMessageW(hwnd, WM_UPDATE_DESKTOP_CLOCK, 0, 0);
+    }
+#endif
+}
+
+DesktopClockConfig Win32WebView2Host::desktopClockSnapshot() const {
+    std::lock_guard<std::mutex> lk(desktop_clock_mutex_);
+    return desktop_clock_cfg_;
+}
+
 void Win32WebView2Host::showTrayNotification(const std::string& title, const std::string& message, bool is_warning) {
 #ifdef _WIN32
     HWND hwnd = reinterpret_cast<HWND>(active_hwnd_);
@@ -1387,6 +1922,16 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 }
                 return 0;
             }
+            case WM_UPDATE_DESKTOP_CLOCK: {
+                if (c && c->host) {
+                    HWND clk = reinterpret_cast<HWND>(c->host->desktop_clock_hwnd_);
+                    if (clk && IsWindow(clk)) {
+                        auto* clk_st = reinterpret_cast<DesktopClockWndState*>(GetWindowLongPtrW(clk, GWLP_USERDATA));
+                        applyDesktopClockLayoutAndShow(clk, clk_st);
+                    }
+                }
+                return 0;
+            }
             case WM_TRAY_CALLBACK:
                 if (lp == NIN_BALLOONUSERCLICK) {
                     bool has_cached_update = false;
@@ -1522,6 +2067,13 @@ int Win32WebView2Host::runDesktopAppLoop() {
                 return 0;
             case WM_DESTROY:
                 KillTimer(hwnd, ID_AUTO_UPDATE_TIMER);
+                if (c && c->host && c->host->desktop_clock_hwnd_) {
+                    HWND clk = reinterpret_cast<HWND>(c->host->desktop_clock_hwnd_);
+                    c->host->desktop_clock_hwnd_ = nullptr;
+                    if (clk && IsWindow(clk)) {
+                        DestroyWindow(clk);
+                    }
+                }
 #if PC_HAS_WEBVIEW2_HEADER
                 if (c) {
                     c->wv_state.window_destroyed.store(true);
@@ -1645,6 +2197,39 @@ int Win32WebView2Host::runDesktopAppLoop() {
     // Periodic background release detection (never downloads/installs without explicit user confirmation)
     SetTimer(hwnd, ID_AUTO_UPDATE_TIMER, 6 * 60 * 60 * 1000, nullptr);
 
+    // Native OS Desktop-Top Alarm Clock Overlay (ClientAgent owns desktop bar so Control Tower does not duplicate it)
+    const wchar_t* kClockClass = L"PowerControllerDesktopClockV3Wnd";
+    bool clock_class_registered = false;
+    if (config_.role == AppRole::ClientAgent) {
+        WNDCLASSEXW cwc{};
+        cwc.cbSize = sizeof(cwc);
+        cwc.style = CS_DBLCLKS;
+        cwc.hInstance = hInst;
+        cwc.lpszClassName = kClockClass;
+        cwc.hCursor = LoadCursorW(nullptr, IDC_SIZEALL);
+        cwc.lpfnWndProc = DesktopClockWndProc;
+        if (RegisterClassExW(&cwc)) {
+            clock_class_registered = true;
+            auto* clk_st = new DesktopClockWndState();
+            clk_st->host = this;
+            clk_st->main_hwnd = hwnd;
+            HWND clk_hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                kClockClass,
+                L"PowerController Desktop Alarm Clock",
+                WS_POPUP,
+                0, 0, 260, 38,
+                nullptr, nullptr, hInst, clk_st
+            );
+            if (clk_hwnd) {
+                desktop_clock_hwnd_ = clk_hwnd;
+                applyDesktopClockLayoutAndShow(clk_hwnd, clk_st);
+            } else {
+                delete clk_st;
+            }
+        }
+    }
+
     ShowWindow(hwnd, config_.start_minimized_to_tray ? SW_HIDE : SW_SHOW);
     UpdateWindow(hwnd);
     if (config_.start_minimized_to_tray) {
@@ -1666,6 +2251,16 @@ int Win32WebView2Host::runDesktopAppLoop() {
         DispatchMessageW(&msg);
     }
 
+    if (desktop_clock_hwnd_) {
+        HWND clk = reinterpret_cast<HWND>(desktop_clock_hwnd_);
+        desktop_clock_hwnd_ = nullptr;
+        if (IsWindow(clk)) {
+            DestroyWindow(clk);
+        }
+    }
+    if (clock_class_registered) {
+        UnregisterClassW(kClockClass, hInst);
+    }
     active_hwnd_ = nullptr;
     Shell_NotifyIconW(NIM_DELETE, &nid);
     UnregisterClassW(wc.lpszClassName, hInst);

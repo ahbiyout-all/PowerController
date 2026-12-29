@@ -1,12 +1,12 @@
 # PowerController 개발 가이드 (Development Documentation)
 
-이 문서는 **PowerController v3.3.3 Commercial**의 C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어 엔진, 양방향 JSON-RPC 브리지 및 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
+이 문서는 **PowerController v3.4.0 Commercial**의 C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어 엔진, 양방향 JSON-RPC 브리지 및 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
 
 ---
 
 ## 1. 프로젝트 개요 (Overview)
 
-PowerController v3.3.3은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
+PowerController v3.4.0은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
 *   **프론트엔드**: React 19 + Vite (`^6.4.6`) + TypeScript + Tailwind CSS v4 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` (RPC·API 클라이언트) / `cppWebViewBridge.ts` / `uxHelpers.ts`. 최초 실행 기본 테마는 `beige`이며 이모지 없는 고대비 UI를 사용합니다.
 *   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`, `860×630` 일반 사용자 유틸리티) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`, 50대 LAN 관제 타워) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
 *   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `/api/fleet/rules*`, `/api/fleet/timer-control`, `/api/fleet/pending-queue`, `isAllowedLanIpv4` SSRF 가드), 5초 주기 25s stale 호스트 리퍼, RFC 6455 `/ws/fleet` 실시간 WebSocket 허브(CSWSH 검증 및 Ping/Pong 에코), CSPRNG 시크릿 저장소(`/api/fleet/security`) 및 서버 전용 `PCR3` 라이선스 검증·데모 발급(`/api/license/verify`, `/api/license/demo-key`) 제공.
@@ -21,7 +21,7 @@ PowerController v3.3.3은 초경량 네이티브 C++20 윈도우 호스트와 �
 ## 2. 프로젝트 폴더 구조 (Directory Structure)
 
 ```text
-├── cpp/                          # Commercial v3.3.3 C++20 Win32 + WebView2 네이티브 코어
+├── cpp/                          # Commercial v3.4.0 C++20 Win32 + WebView2 네이티브 코어
 │   ├── include/pc_v3/            # crypto_v3.hpp, license_engine.hpp, net_v3_transport.hpp, system_telemetry.hpp, win32_webview2_host.hpp
 │   ├── src/                      # SHA-256/HMAC/Seal/ReplayGuard, HWID 라이선스, 소켓, 실측 OS 텔레메트리(active_processes), WebView2 COM 호스트
 │   ├── apps/                     # power_controller_main.cpp (수신기), network_scheduler_main.cpp (관제 타워)
@@ -31,7 +31,7 @@ PowerController v3.3.3은 초경량 네이티브 C++20 윈도우 호스트와 �
 │   ├── components/               # UI 컴포넌트 (timer/*[PreShutdownGuardCard, AutoDeferAlertBanner 등], desktop/, compact/, update/, settings/, scheduler/, fleet/, LabNetworkFleetPanel, TopRightAlarmClock, DesktopAppView 등)
 │   ├── hooks/                    # useSystemTelemetry, usePreShutdownGuards, useCommercialSecurity, useWebSafetyMonitors, useDesktopController, useCompactWidgetPrefs, useBackupRestoreSync, useLabNetworkFleet 등
 │   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, uxHelpers.ts, quickPresets.ts, scheduleTimeline.ts, preShutdownGuards.ts, scripts/*, backup/*, scriptGenerators.ts, backupHelpers.ts
-│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.3.3', DraftSettingsState 등)
+│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.4.0', DraftSettingsState 등)
 │   ├── App.tsx                   # 메인 애플리케이션 상태 관리 및 WebView2 RPC 연동
 │   └── index.css                 # Tailwind CSS 글로벌 스타일시트
 ├── native/                       # 12대 순수 창작 저수준 C++(`extern "C"` ABI) 네이티브 DLL 소스
@@ -42,12 +42,12 @@ PowerController v3.3.3은 초경량 네이티브 C++20 윈도우 호스트와 �
 ├── PowerController.iss           # 일반 사용자용 Inno Setup 6 인스톨러 스크립트
 ├── PowerNetworkScheduler.iss     # 50대 네트워크 관제용 Inno Setup 6 인스톨러 스크립트
 ├── server.ts                     # Express v4 + Vite 개발 서버 및 실 LAN/라이선스/시스템 상태 API
-├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.3.3")
+├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.4.0")
 └── vite.config.ts                # Vite 번들러 설정 (base: './' WebView2 상대 경로)
 
 ---
 
-## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.3.3)
+## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.4.0)
 
 ```
 ┌──────────────────────────────────────────┐   WebView2 RPC    ┌──────────────────────────────────────────┐
@@ -90,7 +90,7 @@ export interface DraftSettingsState {
 *   `handleCancelSettings` 호출 시 버퍼를 폐기하여 이전 설정을 100% 안전하게 보존합니다.
 
 ### B. 상단 고정 컴팩트 위젯 렌더러 (`CompactWidget.tsx`)
-*   `widgetDesign` 속성에 따라 `standard`(네온 링), `cyber_hud`(사이버 HUD), `minimal_bar`(슬림 바), `retro_led`(레트로 LED), `clean_card`(클린 카드) 5종의 서로 다른 렌더링 파이프라인을 분기 실행합니다(구버전 ID 입력 시 자동 정규화 포함).
+*   `widgetDesign` 속성에 따라 `standard`(네온 링), `minimal_bar`(슬림 바) 2종의 렌더링 파이프라인을 분기 실행합니다(구버전 Schema v1 `cyber`/`cyber_hud`/`retro`/`retro_led`/`minimal`/`clean_card` → `standard`, `slim` → `minimal_bar` 자동 정규화 포함).
 *   `white` / `beige` 라이트 테마 활성 시 고대비 텍스트/배지 팔레트로 동적 전환되며, 모든 디자인에서 설정 드로어(`renderConfigDrawer`)가 정상 개폐됩니다.
 *   인라인 스타일을 통해 `widgetWidth`, `clockFontSize`, `timerFontSize`를 실시간으로 가변 바인딩하여 픽셀 단위 렌더링 왜곡 없는 최적의 타이포그래피 비율을 유지합니다.
 

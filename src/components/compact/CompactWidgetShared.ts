@@ -1,5 +1,4 @@
 import {
-  Activity,
   Clock,
   Laptop,
   Layers,
@@ -8,16 +7,10 @@ import {
   Power,
   RotateCw,
   Sparkles,
-  Terminal,
 } from 'lucide-react';
 import type { PowerMode } from '../../types';
 
-export type CompactWidgetDesign =
-  | 'standard'
-  | 'cyber_hud'
-  | 'minimal_bar'
-  | 'retro_led'
-  | 'clean_card';
+export type CompactWidgetDesign = 'standard' | 'minimal_bar';
 
 export interface CompactActionItem {
   id: PowerMode;
@@ -45,8 +38,5 @@ export const COMPACT_ACTION_ITEMS: ReadonlyArray<CompactActionItem> = [
 
 export const COMPACT_DESIGN_OPTIONS: ReadonlyArray<CompactDesignOption> = [
   { id: 'standard', labelKo: '네온 링', labelEn: 'Neon Ring', icon: Sparkles },
-  { id: 'cyber_hud', labelKo: '사이버 HUD', labelEn: 'Cyber HUD', icon: Terminal },
   { id: 'minimal_bar', labelKo: '슬림 바', labelEn: 'Slim Bar', icon: Layers },
-  { id: 'retro_led', labelKo: '레트로 LED', labelEn: 'Retro LED', icon: Clock },
-  { id: 'clean_card', labelKo: '클린 카드', labelEn: 'Clean Card', icon: Activity },
 ];

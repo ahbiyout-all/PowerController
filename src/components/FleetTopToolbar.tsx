@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Clock,
-  Cpu,
   Download,
   Globe,
   Grid,
@@ -49,7 +48,6 @@ export interface FleetTopToolbarProps {
   devicesCount: number;
   selectedCount: number;
   onRemoveSelectedHosts: () => void;
-  onOpenDeviceController?: () => void;
   onOpenMainController?: () => void;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
@@ -92,7 +90,6 @@ export const FleetTopToolbar: React.FC<FleetTopToolbarProps> = ({
   devicesCount,
   selectedCount,
   onRemoveSelectedHosts,
-  onOpenDeviceController,
   onOpenMainController,
   searchQuery,
   onSearchQueryChange,
@@ -211,16 +208,6 @@ export const FleetTopToolbar: React.FC<FleetTopToolbarProps> = ({
             >
               <Trash2 className="w-3.5 h-3.5 text-red-500" />
               <span>{L(`선택 삭제 (${selectedCount})`, `Remove (${selectedCount})`)}</span>
-            </button>
-          )}
-          {onOpenDeviceController && (
-            <button
-              type="button"
-              onClick={onOpenDeviceController}
-              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>{L('개별 제어', 'DeviceController')}</span>
             </button>
           )}
           {onOpenMainController && (

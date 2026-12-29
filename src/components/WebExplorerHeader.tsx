@@ -96,6 +96,13 @@ export const WebDashboardTopBanner: React.FC<WebDashboardTopBannerProps> = ({
   </div>
 );
 
+export interface WebMenuItem {
+  id: string;
+  label: string;
+  onSelect: () => void;
+  danger?: boolean;
+}
+
 export interface WebExplorerHeaderProps {
   lang: AppLang;
   theme: ThemeType;
@@ -112,6 +119,8 @@ export interface WebExplorerHeaderProps {
   onMinimizeToTray: () => void;
   onMenuFile: () => void;
   onMenuEdit: () => void;
+  fileMenuItems?: WebMenuItem[];
+  editMenuItems?: WebMenuItem[];
   onMenuView: () => void;
   onMenuLanguage: () => void;
   onMenuHelp: () => void;
@@ -133,16 +142,47 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
   onMinimizeToTray,
   onMenuFile,
   onMenuEdit,
+  fileMenuItems,
+  editMenuItems,
   onMenuView,
   onMenuLanguage,
   onMenuHelp,
 }) => {
+  const [openMenu, setOpenMenu] = React.useState<'file' | 'edit' | null>(null);
+  const menuBarRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!openMenu) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [openMenu]);
+
   const inactiveTabClass =
     theme === 'white'
       ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
       : theme === 'beige'
       ? 'bg-[#ebe2d4] hover:bg-[#ded1c0] text-[#3d3222]'
       : 'bg-black/20 hover:bg-white/5 text-gray-200';
+
+  const dropdownPanelClass = isLight
+    ? theme === 'beige'
+      ? 'bg-[#fbf7f0] border-[#c8bcaa] text-[#2c2217]'
+      : 'bg-white border-slate-200 text-slate-900'
+    : 'bg-slate-900 border-slate-700 text-slate-100';
+
+  const dropdownItemHover = isLight ? 'hover:bg-black/5' : 'hover:bg-white/10';
 
   const isControlTab =
     activeFolder === 'timer' ||
@@ -240,7 +280,8 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
 
       {/* 2. Classic File Menu Bar (MenuBar) */}
       <div
-        className={`flex items-center px-4 py-1 text-[13.5px] border-b border-gray-500/10 bg-black/10 dark:bg-white/5 gap-3 select-none ${
+        ref={menuBarRef}
+        className={`relative flex items-center px-4 py-1 text-[13.5px] border-b border-gray-500/10 bg-black/10 dark:bg-white/5 gap-3 select-none ${
           isLight
             ? theme === 'white'
               ? 'text-[#0f172a] font-semibold'
@@ -248,37 +289,112 @@ export const WebExplorerHeader: React.FC<WebExplorerHeaderProps> = ({
             : 'text-gray-200'
         }`}
       >
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup={fileMenuItems?.length ? 'menu' : undefined}
+            aria-expanded={fileMenuItems?.length ? openMenu === 'file' : undefined}
+            onClick={() => {
+              if (fileMenuItems?.length) {
+                setOpenMenu((prev) => (prev === 'file' ? null : 'file'));
+              } else {
+                onMenuFile();
+              }
+            }}
+            className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
+          >
+            {lang === 'en' ? 'File(F)' : '파일(F)'}
+          </button>
+          {openMenu === 'file' && fileMenuItems?.length ? (
+            <div
+              role="menu"
+              className={`absolute left-0 top-full mt-1 z-40 min-w-[180px] rounded-md border shadow-xl py-1 text-xs font-medium ${dropdownPanelClass}`}
+            >
+              {fileMenuItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    item.onSelect();
+                  }}
+                  className={`w-full text-left px-3 py-1.5 cursor-pointer transition-colors ${dropdownItemHover} ${
+                    item.danger ? 'text-rose-500 font-semibold' : ''
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup={editMenuItems?.length ? 'menu' : undefined}
+            aria-expanded={editMenuItems?.length ? openMenu === 'edit' : undefined}
+            onClick={() => {
+              if (editMenuItems?.length) {
+                setOpenMenu((prev) => (prev === 'edit' ? null : 'edit'));
+              } else {
+                onMenuEdit();
+              }
+            }}
+            className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
+          >
+            {lang === 'en' ? 'Edit(E)' : '편집(E)'}
+          </button>
+          {openMenu === 'edit' && editMenuItems?.length ? (
+            <div
+              role="menu"
+              className={`absolute left-0 top-full mt-1 z-40 min-w-[180px] rounded-md border shadow-xl py-1 text-xs font-medium ${dropdownPanelClass}`}
+            >
+              {editMenuItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    item.onSelect();
+                  }}
+                  className={`w-full text-left px-3 py-1.5 cursor-pointer transition-colors ${dropdownItemHover} ${
+                    item.danger ? 'text-rose-500 font-semibold' : ''
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <button
           type="button"
-          onClick={onMenuFile}
-          className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
-        >
-          {lang === 'en' ? 'File(F)' : '파일(F)'}
-        </button>
-        <button
-          type="button"
-          onClick={onMenuEdit}
-          className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
-        >
-          {lang === 'en' ? 'Edit(E)' : '편집(E)'}
-        </button>
-        <button
-          type="button"
-          onClick={onMenuView}
+          onClick={() => {
+            setOpenMenu(null);
+            onMenuView();
+          }}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'View(V)' : '보기(V)'}
         </button>
         <button
           type="button"
-          onClick={onMenuLanguage}
+          onClick={() => {
+            setOpenMenu(null);
+            onMenuLanguage();
+          }}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'Language(L)' : '한/영(L)'}
         </button>
         <button
           type="button"
-          onClick={onMenuHelp}
+          onClick={() => {
+            setOpenMenu(null);
+            onMenuHelp();
+          }}
           className={`${isLight ? 'hover:bg-black/10' : 'hover:text-white'} cursor-pointer px-1 py-0.5 rounded`}
         >
           {lang === 'en' ? 'Help(H)' : '도움말(H)'}

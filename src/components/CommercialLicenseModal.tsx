@@ -9,20 +9,16 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
 import {
   LicenseInfo,
-  LicenseTier,
   ReplayGuardStats,
   SecurityAuditEvent,
   ThemeType,
 } from '../types';
 import { AppLang } from '../utils/i18n';
-import { buildEnvelopeV3, ReplayGuardV3 } from '../utils/protocolV3';
-import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 interface CommercialLicenseModalProps {
   isOpen: boolean;
@@ -35,13 +31,11 @@ interface CommercialLicenseModalProps {
   replayStats: ReplayGuardStats;
   securityEvents: SecurityAuditEvent[];
   onActivateLicense: (key: string) => Promise<{ ok: boolean; message: string }> | { ok: boolean; message: string };
-  onIssueDemoKey: (tier: LicenseTier) => Promise<{ ok: boolean; key?: string; message: string }>;
   onResetToTrial: () => void;
   onSiteSecretChange: (
     nextSecret: string
   ) => Promise<{ ok: boolean; message: string } | void> | { ok: boolean; message: string } | void;
   onRecordAuditEvent: (evt: SecurityAuditEvent) => void;
-  onReplayGuardTest: (scenario: 'replay' | 'downgrade_v2' | 'bad_hmac') => void;
   runtimeModeLabel: string;
 }
 
@@ -56,10 +50,8 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   replayStats,
   securityEvents,
   onActivateLicense,
-  onIssueDemoKey,
   onResetToTrial,
   onSiteSecretChange,
-  onReplayGuardTest,
   runtimeModeLabel,
 }) => {
   const isEn = lang === 'en';
@@ -153,17 +145,6 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleIssueAndActivateDemo = async (tier: LicenseTier) => {
-    const issued = await onIssueDemoKey(tier);
-    if (!issued.ok || !issued.key) {
-      setFeedback({ ok: false, text: issued.message });
-      return;
-    }
-    setKeyInput(issued.key);
-    const res = await onActivateLicense(issued.key);
-    setFeedback({ ok: res.ok, text: res.message });
-  };
-
   const handleApplySecret = async () => {
     const trimmed = secretInput.trim();
     if (trimmed.length < 8) {
@@ -184,30 +165,6 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
         'Commercial v3.0 Site Secret이 저장·동기화되었습니다.',
         'Commercial v3.0 Site Secret saved and synchronized.'
       ),
-    });
-  };
-
-  // Run an instant cryptographic integrity check (native C++ when available + protocolV3 vector)
-  const handleRunVectorSelfTest = async () => {
-    const testSecret = siteSecret.trim() || `local-selftest-${deviceHwid}`;
-    const guard = new ReplayGuardV3(60, 120, 64);
-    const sample = buildEnvelopeV3(JSON.stringify({ type: 'ping' }), testSecret, deviceHwid, '127.0.0.1');
-    const first = guard.verifyAndUnseal(sample, testSecret);
-    const second = guard.verifyAndUnseal(sample, testSecret);
-    let nativeOk = true;
-    if (isCppWebView2Runtime()) {
-      const nativeRes = await invokeCppHostRpc<{ ok: boolean }>('simulate_replay_test', { scenario: 'replay' });
-      nativeOk = Boolean(nativeRes?.ok);
-    }
-    const passed = first.ok && !second.ok && second.status === 'REPLAY_DETECTED' && nativeOk;
-    setFeedback({
-      ok: passed,
-      text: passed
-        ? L(
-            '자체 무결성 통과: HMAC-SHA256 인증 + 중복 Nonce 리플레이 차단 확인',
-            'Self-test passed: HMAC-SHA256 verified + duplicate nonce replay blocked'
-          )
-        : L('자체 무결성 검증 실패', 'Self-test verification failed'),
     });
   };
 
@@ -305,7 +262,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 </div>
               </div>
               <div className={`mt-1 text-[11px] font-mono tabular-nums ${mutedText}`}>
-                Nonce Cache: {replayStats.cachedNonces} · Skew Window: ±60s
+                Nonce Cache: {replayStats.cachedNonces} · Skew Window: ±300s
               </div>
             </div>
           </div>
@@ -344,31 +301,16 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 <Lock className="w-3.5 h-3.5 text-blue-500" />
                 <span>{L('상용 라이선스 키 인증 (HWID 바인딩)', 'Commercial License Key Activation')}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleIssueAndActivateDemo('TRIAL')}
-                  className={`px-2 py-1 border rounded text-[11px] font-semibold cursor-pointer ${inputBg}`}
-                >
-                  {L('Trial (5대)', 'Trial (5 Seats)')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleIssueAndActivateDemo('PRO')}
-                  className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>{L('Pro 50대 키 발급·적용', 'Issue Pro (50 Seats)')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleIssueAndActivateDemo('ENTERPRISE')}
-                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
-                >
-                  {L('Enterprise 무제한 발급', 'Issue Enterprise (Unlimited)')}
-                </button>
-              </div>
+              <span className={`text-[11px] ${mutedText}`}>
+                {L('발급받은 정식 키를 입력하세요', 'Enter your issued license key')}
+              </span>
             </div>
+            <p className={`text-[11px] leading-relaxed rounded border px-2.5 py-2 ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-950/30 border-amber-500/30 text-amber-200/90'}`}>
+              {L(
+                '안내: 현재 PCR3 라이선스는 배포 환경변수(POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET) 공유 HMAC 서명을 사용합니다. 별도 시크릿이 지정되지 않으면 각 PC가 개별 로컬 키를 생성하므로 외부에서 발급한 키와 호환되지 않습니다.',
+                'Note: PCR3 keys currently use a shared HMAC secret (POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET). Without a shared deployment secret configured, each PC generates its own local key and cannot verify externally issued keys.'
+              )}
+            </p>
 
             <form onSubmit={handleActivate} className="flex flex-col sm:flex-row gap-2">
               <input
@@ -456,41 +398,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
               </button>
             </div>
 
-            {/* Interactive Security Verification Triggers */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleRunVectorSelfTest}
-                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer inline-flex items-center gap-1.5 ${inputBg}`}
-              >
-                <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span>{L('v3.0 자가 무결성 검증', 'Run v3.0 Vector Self-Test')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onReplayGuardTest('replay')}
-                className="px-2.5 py-1.5 rounded-md bg-rose-600/15 border border-rose-500/40 text-rose-500 hover:bg-rose-600/25 font-bold cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>{L('리플레이 공격 차단 테스트', 'Test Replay Attack Block')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onReplayGuardTest('downgrade_v2')}
-                className="px-2.5 py-1.5 rounded-md bg-amber-600/15 border border-amber-500/40 text-amber-500 hover:bg-amber-600/25 font-bold cursor-pointer inline-flex items-center gap-1.5"
-              >
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>{L('v2.9.2 다운그레이드 거부 테스트', 'Test v2.9.2 Downgrade Reject')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onReplayGuardTest('bad_hmac')}
-                className={`px-2.5 py-1.5 border rounded-md font-semibold cursor-pointer inline-flex items-center gap-1.5 ${inputBg}`}
-              >
-                <Lock className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                <span>{L('위변조 HMAC 차단 테스트', 'Test Tampered HMAC Reject')}</span>
-              </button>
-            </div>
+
 
             {/* Security Audit Log Table */}
             <div className={`border rounded-md p-2.5 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1 ${inputBg}`}>
@@ -502,13 +410,27 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 {securityEvents.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const text = securityEvents
                         .map(ev => `[${ev.timestamp}] [${ev.status}] ${ev.sourceIp} — ${ev.detail}`)
                         .join('\n');
-                      navigator.clipboard?.writeText(text);
-                      setCopiedAudit(true);
-                      setTimeout(() => setCopiedAudit(false), 1800);
+                      try {
+                        if (!navigator.clipboard?.writeText) {
+                          throw new Error('Clipboard API unavailable');
+                        }
+                        await navigator.clipboard.writeText(text);
+                        setCopiedAudit(true);
+                        setTimeout(() => setCopiedAudit(false), 1800);
+                      } catch {
+                        setCopiedAudit(false);
+                        setFeedback({
+                          ok: false,
+                          text: L(
+                            '클립보드 자동 복사가 차단되었습니다. 감사 로그를 직접 선택해 복사하세요.',
+                            'Clipboard copy was blocked. Please select and copy the audit feed manually.'
+                          ),
+                        });
+                      }
                     }}
                     className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${inputBg}`}
                     aria-label={L('감사 로그 복사', 'Copy Audit Feed')}
@@ -521,7 +443,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
               </div>
               {securityEvents.length === 0 ? (
                 <div className={mutedText}>
-                  {L('아직 보안 감사 이벤트가 없습니다. 위 테스트 버튼 또는 관제 명령을 실행해 주세요.', 'No security audit events yet. Dispatch a fleet command or run a verification test above.')}
+                  {L('아직 보안 감사 이벤트가 없습니다. 관제 명령을 실행하면 여기에 기록됩니다.', 'No security audit events yet. Fleet commands will be logged here.')}
                 </div>
               ) : (
                 securityEvents.map(ev => (

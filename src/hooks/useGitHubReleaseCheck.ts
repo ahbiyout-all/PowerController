@@ -227,8 +227,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
           ? R extends { ok: true; manifest: infer M }
             ? M
             : never
-          : never,
-        rpcUpdateAvailable?: boolean
+          : never
       ) => {
         const currentPrefs = loadAutoUpdatePrefs();
         const release: ReleaseInfo = {
@@ -247,10 +246,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
         setCheckError(null);
         setManifestWarning(m.warning);
         setLatestRelease(release);
-        const newer = Boolean(
-          (rpcUpdateAvailable && isNewerVersion(m.tagName, APP_VERSION)) ||
-            isNewerVersion(m.tagName, APP_VERSION)
-        );
+        const newer = isNewerVersion(m.tagName, APP_VERSION);
         setHasUpdate(newer);
         if (newer) {
           const skipped = !isManualCheck && isVersionSkipped(m.tagName, currentPrefs.skippedVersion);
@@ -307,7 +303,7 @@ export function useGitHubReleaseCheck(autoOpenOnDetect = false, appRole?: Native
             if (rpcCheck.ok) {
               // Dual-installer isolation flag propagated from manifest validation (sawOtherAppSha)
               void rpcCheck.manifest.sawOtherAppSha;
-              applyValidatedManifest(rpcCheck.manifest, rpc.update_available);
+              applyValidatedManifest(rpcCheck.manifest);
               return;
             }
             nativeError = (rpcCheck as { ok: false; error: string }).error;

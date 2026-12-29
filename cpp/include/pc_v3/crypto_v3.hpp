@@ -114,8 +114,8 @@ public:
 class ReplayGuard {
 public:
     explicit ReplayGuard(
-        int64_t max_clock_skew_sec = 60,
-        int64_t nonce_ttl_sec = 120,
+        int64_t max_clock_skew_sec = 300,
+        int64_t nonce_ttl_sec = 600,
         size_t max_entries = 8192
     );
 

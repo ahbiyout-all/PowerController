@@ -2,9 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, Plus, Star } from 'lucide-react';
 import type { ExplorerFolder, PowerMode, ThemeType } from '../../types';
 import type { AppLang } from '../../utils/i18n';
-import CommandCopier from '../CommandCopier';
 import FavoritesManager from '../FavoritesManager';
-import PackagerGuide from '../PackagerGuide';
 import {
   getMergedQuickPresetGroups,
   getQuickPresetCategoryMeta,
@@ -77,39 +75,13 @@ export const WebTimerSubToolsPanel: React.FC<WebTimerSubToolsPanelProps> = ({
 
   return (
     <div className={`p-2.5 rounded border space-y-3 flex-1 flex flex-col min-h-[220px] transition-colors duration-300 ${subPanelBg}`}>
-      <div className="flex border-b border-gray-500/10 pb-2 gap-1.5 select-none">
-        <button
-          type="button"
-          onClick={() => setActiveFolder('timer')}
-          className={`px-2.5 py-1 text-[13.5px] font-bold rounded cursor-pointer transition-all ${
-            activeFolder === 'timer' || activeFolder === 'favorites'
-              ? activeTabClass
-              : `${btnInactive} text-[13.5px]`
-          }`}
-        >
-          {lang === 'en' ? 'Quick Slots' : '단축 퀵 슬롯'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveFolder('packager')}
-          className={`px-2.5 py-1 text-[13.5px] font-bold rounded cursor-pointer transition-all ${
-            activeFolder === 'packager' ? activeTabClass : `${btnInactive} text-[13.5px]`
-          }`}
-        >
-          {lang === 'en' ? 'File Builder' : '단일 파일 빌더'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveFolder('command')}
-          className={`px-2.5 py-1 text-[13.5px] font-bold rounded cursor-pointer transition-all ${
-            activeFolder === 'command' ? activeTabClass : `${btnInactive} text-[13.5px]`
-          }`}
-        >
-          {lang === 'en' ? 'CLI Script' : 'CLI 명령창'}
-        </button>
+      <div className="flex items-center justify-between border-b border-gray-500/10 pb-2 gap-1.5 select-none">
+        <span className={`px-2 py-0.5 text-[13.5px] font-bold rounded ${activeTabClass}`}>
+          {lang === 'en' ? 'Quick Slots & Favorites' : '단축 퀵 슬롯 · 즐겨찾기'}
+        </span>
       </div>
 
-      {activeFolder === 'timer' && (
+      {(activeFolder === 'timer' || activeFolder === 'favorites') && (
         <>
           <div className="flex items-center justify-between px-2 py-1.5 bg-black/10 dark:bg-white/5 rounded border border-gray-500/15 text-[13.5px]">
             <label className="flex items-center gap-1.5 cursor-pointer select-none">
@@ -289,10 +261,6 @@ export const WebTimerSubToolsPanel: React.FC<WebTimerSubToolsPanelProps> = ({
           </div>
         </>
       )}
-
-      {activeFolder === 'packager' && <PackagerGuide lang={lang} />}
-
-      {activeFolder === 'command' && <CommandCopier mode={powerMode} durationSeconds={secondsRemaining} lang={lang} theme={theme} />}
 
       <CustomQuickPresetModal
         isOpen={showCustomModal}

@@ -35,10 +35,28 @@ export function useDesktopHostPrefs({
   L,
   showInAppToast,
 }: UseDesktopHostPrefsParams) {
-  const [autoStart, setAutoStart] = useState(false);
-  const [bootToTray, setBootToTray] = useState(false);
-  const [minimizeToTray, setMinimizeToTray] = useState(true);
-  const [forceClose, setForceClose] = useState(true);
+  const readPreviewBool = (key: string, fallback: boolean): boolean => {
+    if (isCppWebView2Runtime()) return fallback;
+    try {
+      const saved = localStorage.getItem(key);
+      return saved !== null ? saved === 'true' : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const writePreviewBool = (key: string, val: boolean): void => {
+    if (isCppWebView2Runtime()) return;
+    try {
+      localStorage.setItem(key, val ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const [autoStart, setAutoStart] = useState(() => readPreviewBool('power_desktop_auto_start', false));
+  const [bootToTray, setBootToTray] = useState(() => readPreviewBool('power_desktop_boot_to_tray', false));
+  const [minimizeToTray, setMinimizeToTray] = useState(() => readPreviewBool('power_desktop_minimize_to_tray', true));
+  const [forceClose, setForceClose] = useState(() => readPreviewBool('power_force_close_enabled', true));
   const [alarmClockSettings, setAlarmClockSettings] = useState<AlarmClockSettings>(() =>
     loadAlarmClockSettings()
   );
@@ -95,6 +113,7 @@ export function useDesktopHostPrefs({
       }
     } else {
       setAutoStart(enabled);
+      writePreviewBool('power_desktop_auto_start', enabled);
     }
   };
 
@@ -105,6 +124,8 @@ export function useDesktopHostPrefs({
       if (autoStart) {
         postCppHostRpc('set_auto_start', { enabled: true, start_in_tray: enabled });
       }
+    } else {
+      writePreviewBool('power_desktop_boot_to_tray', enabled);
     }
   };
 
@@ -112,6 +133,8 @@ export function useDesktopHostPrefs({
     setMinimizeToTray(enabled);
     if (isCppWebView2Runtime()) {
       postCppHostRpc('save_agent_prefs', { minimize_to_tray: enabled });
+    } else {
+      writePreviewBool('power_desktop_minimize_to_tray', enabled);
     }
   };
 
@@ -119,6 +142,8 @@ export function useDesktopHostPrefs({
     setForceClose(enabled);
     if (isCppWebView2Runtime()) {
       postCppHostRpc('save_agent_prefs', { force_close: enabled });
+    } else {
+      writePreviewBool('power_force_close_enabled', enabled);
     }
   };
 

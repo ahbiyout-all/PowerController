@@ -48,4 +48,4 @@ jobs:
         run: npm run test:cpp
 
       - name: Python Syntax Verification
-        run: python3 -m py_compile main.py network_scheduler.py native_bridge.py installer.py schedule_share_builder.py ui_modern.py scripts/sync_version.py
+        run: python3 -m py_compile scripts/sync_version.py scripts/build_packages.py scripts/clean_github_release_assets.py

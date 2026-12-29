@@ -31,6 +31,7 @@ export interface FleetSecretStatus {
   configured: boolean;
   secretLength: number;
   fingerprint: string;
+  masterKeyRequired?: boolean;
 }
 
 export interface DesktopNetworkSchedulerWindowProps {
@@ -58,7 +59,6 @@ export interface DesktopNetworkSchedulerWindowProps {
   licenseInfo?: LicenseInfo;
   deviceHwid?: string;
   onOpenCommercialLicense?: () => void;
-  onOpenDeviceController?: () => void;
   onOpenMainController?: () => void;
   onOpenLicense?: () => void;
   networkReceive: boolean;
@@ -103,7 +103,6 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
   licenseInfo,
   deviceHwid,
   onOpenCommercialLicense,
-  onOpenDeviceController,
   onOpenMainController,
   onOpenLicense,
   networkReceive,
@@ -187,7 +186,6 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
           licenseInfo={licenseInfo}
           senderHwid={deviceHwid}
           onOpenCommercialLicense={onOpenCommercialLicense}
-          onOpenDeviceController={onOpenDeviceController}
           onOpenMainController={onOpenMainController}
           onToast={(msg) => showInAppToast(msg)}
           onPlaySound={(kind) => playSoundEffect(kind)}
@@ -253,8 +251,30 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                     type="password"
                     value={masterRecoveryKey}
                     onChange={(e) => onMasterRecoveryKeyChange(e.target.value)}
-                    placeholder={L('관리자 확인 키 (선택)', 'Operator Confirm Key (Optional)')}
+                    placeholder={
+                      isCppWebView2Runtime()
+                        ? L('로컬 확인 키 (네이티브 미검증)', 'Local Key (Not checked natively)')
+                        : secretStatus?.masterKeyRequired
+                        ? L('관리자 확인 키 (필수)', 'Operator Confirm Key (Required)')
+                        : L('관리자 확인 키 (서버 미설정)', 'Operator Key (Server unset)')
+                    }
                     aria-label={L('관리자 확인 키', 'Operator confirm key')}
+                    title={
+                      isCppWebView2Runtime()
+                        ? L(
+                            '네이티브 데스크톱 호스트의 set_site_secret RPC는 관리자 확인 키를 검증하지 않습니다.',
+                            'Native desktop set_site_secret RPC does not validate an operator confirm key.'
+                          )
+                        : secretStatus?.masterKeyRequired
+                        ? L(
+                            '서버에 POWERCONTROLLER_MASTER_KEY가 설정되어 있어 보안 키 변경 시 필수입니다.',
+                            'Required to rotate the site secret because POWERCONTROLLER_MASTER_KEY is configured on the server.'
+                          )
+                        : L(
+                            '서버에 POWERCONTROLLER_MASTER_KEY가 설정되어 있지 않습니다. 비워 두고 저장하거나 서버 환경변수를 설정하세요.',
+                            'POWERCONTROLLER_MASTER_KEY is not configured on the server. Leave blank to save, or set the server env var.'
+                          )
+                    }
                     className={`md:col-span-3 border px-2.5 py-1.5 rounded font-mono text-xs ${inputFieldBg}`}
                   />
                   <input
@@ -358,6 +378,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                               configured: Boolean(data.configured),
                               secretLength: Number(data.secretLength || nextToken.length),
                               fingerprint: String(data.fingerprint || ''),
+                              masterKeyRequired: Boolean(data.masterKeyRequired),
                             });
                           }
                           onHostAuthTokenSaved(nextToken);

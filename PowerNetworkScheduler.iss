@@ -5,7 +5,7 @@
 ; ===============================================================================
 
 #ifndef MyAppVersion
-#define MyAppVersion "3.3.3"
+#define MyAppVersion "3.6.0"
 #endif
 
 #include "installer_common.ish"

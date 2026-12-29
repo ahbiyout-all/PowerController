@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Pause,
   Play,
@@ -21,11 +21,10 @@ import {
   resolveScheduleQuickTarget,
   type ScheduleQuickTargetPreset,
 } from '../utils/uxHelpers';
-import BatteryHistoryChart from './BatteryHistoryChart';
+
 import { WebTimerModeSelector } from './timer/WebTimerModeSelector';
 import { WebTimerTelemetryPanel } from './timer/WebTimerTelemetryPanel';
 import { WebTimerSubToolsPanel } from './timer/WebTimerSubToolsPanel';
-import { WebTimerAuthorFooter } from './timer/WebTimerAuthorFooter';
 import { CountdownProgressRing } from './timer/CountdownProgressRing';
 import { PreShutdownGuardCard } from './timer/PreShutdownGuardCard';
 import { AutoDeferAlertBanner } from './timer/AutoDeferAlertBanner';
@@ -99,7 +98,7 @@ export interface WebTimerControlTabProps {
   onApplyDirectPreset: (totalSec: number) => void;
   onFavoriteSelect: (selectedMode: PowerMode, durationSec: number) => void;
   onNotify: (message: string, type?: 'info' | 'error' | 'success') => void;
-  onOpenLicense: () => void;
+  onOpenLicense?: () => void;
   guardConfig?: PreShutdownGuardConfig;
   onGuardConfigChange?: (next: PreShutdownGuardConfig) => void;
   guardEvaluation?: PreShutdownGuardEvaluation | null;
@@ -146,7 +145,6 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
   onApplyDirectPreset,
   onFavoriteSelect,
   onNotify,
-  onOpenLicense,
   guardConfig,
   onGuardConfigChange,
   guardEvaluation,
@@ -163,21 +161,26 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
     }
   });
 
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowDate(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isFinalTenSeconds = isFinalTenSecondsActive(timerState, secondsRemaining);
   const isFinalMinute = isFinalMinutePulseActive(timerState, secondsRemaining);
   const idleConfiguredSeconds =
     runType === 'timer'
       ? Math.max(0, inputH * 3600 + inputM * 60 + inputS)
       : (() => {
-          const now = new Date();
-          const target = new Date(now);
+          const target = new Date(nowDate);
           const h = Math.max(0, Math.min(23, inputH));
           const m = Math.max(0, Math.min(59, inputM));
           target.setHours(h, m, 0, 0);
-          if (target.getTime() <= now.getTime()) {
+          if (target.getTime() <= nowDate.getTime()) {
             target.setDate(target.getDate() + 1);
           }
-          return Math.max(1, Math.ceil((target.getTime() - now.getTime()) / 1000));
+          return Math.max(1, Math.ceil((target.getTime() - nowDate.getTime()) / 1000));
         })();
   const ringRemainingSeconds = timerState === 'idle' ? idleConfiguredSeconds : secondsRemaining;
   const ringTotalSeconds =
@@ -213,11 +216,11 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
     : 'bg-gray-900 text-gray-100';
   const scheduleHint =
     runType === 'schedule' && timerState === 'idle'
-      ? getScheduleTargetHint(inputH, inputM, new Date(), lang)
+      ? getScheduleTargetHint(inputH, inputM, nowDate, lang)
       : null;
   const idleEtaInfo =
     runType === 'timer' && timerState === 'idle'
-      ? formatEstimatedCompletionTime(secondsRemaining, new Date(), lang)
+      ? formatEstimatedCompletionTime(secondsRemaining, nowDate, lang)
       : null;
 
   const handleApplyScheduleQuickTarget = (preset: ScheduleQuickTargetPreset) => {
@@ -322,14 +325,6 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
         panelBg={themeConfig.panelBg}
         panelBorder={themeConfig.panelBorder}
         systemStatus={systemStatus}
-      />
-
-      <BatteryHistoryChart
-        currentBattery={systemStatus?.battery}
-        timerState={timerState}
-        secondsRemaining={secondsRemaining}
-        lang={lang}
-        theme={theme}
       />
 
       {deferNotice && onDismissDeferNotice && (
@@ -548,13 +543,6 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
         onAddPresetTime={onAddPresetTime}
         onApplyDirectPreset={onApplyDirectPreset}
         onFavoriteSelect={onFavoriteSelect}
-      />
-
-      <WebTimerAuthorFooter
-        lang={lang}
-        theme={theme}
-        isLight={isLight}
-        onOpenLicense={onOpenLicense}
       />
     </div>
   );

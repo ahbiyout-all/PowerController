@@ -164,40 +164,6 @@ export async function verifyLicenseKeyRemote(
   }
 }
 
-export async function issueDemoLicenseKeyRemote(
-  tier: LicenseTier,
-  localHwid: string
-): Promise<{ ok: boolean; licenseKey?: string; message: string }> {
-  if (isCppWebView2Runtime()) {
-    const resp = await invokeCppHostRpc<{
-      id: string;
-      ok: boolean;
-      license_key?: string;
-      message?: string;
-    }>('generate_demo_license', { tier }, 4000);
-    if (resp?.ok && resp.license_key) {
-      return { ok: true, licenseKey: resp.license_key, message: 'Demo key issued via C++ native engine' };
-    }
-    return { ok: false, message: resp?.message || 'Failed issuing demo license key natively' };
-  }
-
-  try {
-    const res = await fetch('/api/license/demo-key', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tier, hwid: localHwid }),
-    });
-    const data = (await res.json()) as { ok: boolean; licenseKey?: string; message?: string };
-    return {
-      ok: Boolean(res.ok && data.ok && data.licenseKey),
-      licenseKey: data.licenseKey,
-      message: data.message || (data.ok ? 'Demo license key issued' : 'Demo key issuance failed'),
-    };
-  } catch {
-    return { ok: false, message: 'License server unreachable' };
-  }
-}
-
 export function enforceSeatQuota(license: LicenseInfo, requestedSeats: number): QuotaCheckResult {
   if (!license.valid) {
     return { allowed: false, reason: 'No active valid license', maxSeats: 0 };

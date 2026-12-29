@@ -27,6 +27,7 @@ export interface DesktopSecretStatus {
   configured: boolean;
   secretLength: number;
   fingerprint: string;
+  masterKeyRequired?: boolean;
 }
 
 export interface DesktopSettingsModalProps {
@@ -280,7 +281,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
             secondaryText={secondaryText}
             subtleDivider={subtleDivider}
             subtleBtnBg={subtleBtnBg}
-            title={L('1-1. 알람 시계 (우측 상단)', '1-1. Alarm Clock (Top-Right)')}
+            title={L('1-1. 데스크탑 상단 알람 시계', '1-1. Desktop-Top Alarm Clock')}
           />
 
           <div className={`${panelBg} p-3 rounded space-y-2 border`}>

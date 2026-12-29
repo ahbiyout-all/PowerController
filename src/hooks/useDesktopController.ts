@@ -31,7 +31,7 @@ import {
   getDesktopThemeClasses,
 } from '../utils/desktopHelpers';
 
-export type DesktopWindowType = 'main' | 'network' | 'injector' | 'devices';
+export type DesktopWindowType = 'main' | 'network';
 
 export interface UseDesktopControllerParams {
   lockedRole?: NativeAppRole | null;
@@ -318,7 +318,18 @@ export function useDesktopController({
   useEffect(() => {
     if (!remoteHandlersRef) return;
     remoteHandlersRef.current = {
-      lockDesktop: () => idleLock.setIsDesktopLocked(true),
+      lockDesktop: () => {
+        if (isCppWebView2Runtime()) {
+          postCppHostRpc('lock_workstation');
+        } else {
+          showInAppToast(
+            L(
+              '웹 미리보기에서는 실제 Windows 세션 잠금(Win+L)을 실행할 수 없습니다.',
+              'Browser preview cannot lock the Windows OS session (Win+L).'
+            )
+          );
+        }
+      },
       setPowerMode: (mode) => timerState.setPowerMode(mode),
       setTimerIdle: () => {
         timerState.targetEndMsRef.current = 0;
@@ -462,6 +473,11 @@ export function useDesktopController({
     playSoundEffect: sound.playSoundEffect,
     L,
     showInAppToast,
+    alarmClockSettings: hostPrefs.alarmClockSettings,
+    setAlarmClockSettings: hostPrefs.setAlarmClockSettings,
+    rules: rulesAndEco.rules,
+    currentLang,
+    isLight: themeClasses.isLight,
   });
 
   useEffect(() => {

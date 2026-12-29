@@ -21,6 +21,9 @@ import {
   getAlarmClockUrgency,
   getAlarmClockPositionClass,
   formatShortCountdown,
+  computeNextAlarmForDesktopClock,
+  loadAlarmClockSettings,
+  saveAlarmClockSettings,
 } from '../src/utils/alarmClockHelpers';
 import {
   BACKUP_APP_ID,
@@ -114,7 +117,6 @@ import {
   saveLicenseKey,
   getSavedLicenseKey,
   verifyLicenseKeyRemote,
-  issueDemoLicenseKeyRemote,
 } from '../src/utils/licenseV3';
 import {
   FINAL_MINUTE_PULSE_WINDOW_SECONDS,
@@ -196,13 +198,9 @@ import {
   clearLanguagePreference,
 } from '../src/utils/i18n';
 import {
-  generatePythonScript,
-  generateInnoSetupScript,
-  NATIVE_DLL_FILES,
-  FIREWALL_PORT_RULES,
-  sanitizeScriptName,
-  createScriptTemplateContext,
-} from '../src/utils/scriptGenerators';
+  SOUND_THEMES,
+  normalizeSoundTheme,
+} from '../src/utils/soundEngine';
 import {
   isCppWebView2Runtime,
   detectNativeAppRole,
@@ -301,7 +299,7 @@ test('TS-01-02: sealPayloadV3 / unsealPayloadV3 round-trip and tamper resistance
 
 test('TS-01-03: ReplayGuardV3 enforces protocol version, HMAC, clock window, and nonce uniqueness', () => {
   const secret = 'ReplayGuardSecret_v3';
-  const guard = new ReplayGuardV3(60, 120, 8192);
+  const guard = new ReplayGuardV3();
   const fixedNow = 1796100000;
 
   const validEnv = buildEnvelopeV3(
@@ -346,20 +344,31 @@ test('TS-01-03: ReplayGuardV3 enforces protocol version, HMAC, clock window, and
   assert.equal(badHmacRes.ok, false);
   assert.equal(badHmacRes.status, 'INVALID_HMAC');
 
-  // Stale timestamp (> 60s skew) rejected
+  // Moderate LAN clock drift (90s) is accepted under +/-300s window
+  const driftEnv = buildEnvelopeV3(
+    JSON.stringify({ cmd: 'sleep' }),
+    secret,
+    'PC30-1111-2222-3333',
+    '192.168.1.50',
+    fixedNow - 90
+  );
+  const driftRes = guard.verifyAndUnseal(driftEnv, secret, fixedNow);
+  assert.equal(driftRes.ok, true);
+
+  // Stale timestamp (> 300s skew) rejected
   const staleEnv = buildEnvelopeV3(
     JSON.stringify({ cmd: 'sleep' }),
     secret,
     'PC30-1111-2222-3333',
     '192.168.1.50',
-    fixedNow - 61
+    fixedNow - 360
   );
   const staleRes = guard.verifyAndUnseal(staleEnv, secret, fixedNow);
   assert.equal(staleRes.ok, false);
   assert.equal(staleRes.status, 'TIMESTAMP_OUT_OF_WINDOW');
 
   const stats = guard.getStats();
-  assert.equal(stats.verifiedCount, 1);
+  assert.equal(stats.verifiedCount, 2);
   assert.ok(stats.blockedReplays >= 2);
   assert.ok(stats.blockedInvalidHmac >= 2);
 });
@@ -495,15 +504,6 @@ test('TS-02-03: verifyLicenseKeyRemote rejects empty keys and handles backend re
     assert.equal(okRes.valid, true);
     assert.equal(okRes.tier, 'PRO');
     assert.equal(okRes.maxSeats, 50);
-
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ ok: true, licenseKey: 'PCR3-ENT-0-PERPETUAL-ANY-DEMO' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })) as typeof fetch;
-    const demoRes = await issueDemoLicenseKeyRemote('ENTERPRISE', 'PC30-1111-2222-3333');
-    assert.equal(demoRes.ok, true);
-    assert.equal(demoRes.licenseKey, 'PCR3-ENT-0-PERPETUAL-ANY-DEMO');
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -629,24 +629,19 @@ test('TS-04-01: Language auto-detection and persisted preference lifecycle', () 
   }
 });
 
-test('TS-04-02: Python and Inno Setup script generators localize, sanitize names, and include all 12 DLLs', () => {
-  const pyKo = generatePythonScript('ko', 'PowerController!!', '3.0.0');
-  assert.match(pyKo, /PowerController v3\.0\.0/);
-  assert.match(pyKo, /DEFAULT_LANG = "ko"/);
-  assert.doesNotMatch(pyKo, /PowerController!!/);
-
-  const pyEn = generatePythonScript('en', 'MyAgent', '3.0.0');
-  assert.match(pyEn, /DEFAULT_LANG = "en"/);
-  assert.match(pyEn, /Start Timer/);
-
-  const issEn = generateInnoSetupScript('en', 'PowerController', '3.0.0');
-  assert.match(issEn, /LicenseFile=docs\\LICENSE_en\.txt/);
-  assert.match(issEn, /PowerCoreNative\.dll/);
-  assert.match(issEn, /CommanderPingScannerNative\.dll/);
-  assert.match(issEn, /localport=9988/);
-  assert.match(issEn, /localport=9989/);
-  assert.match(issEn, /localport=9990/);
-  assert.match(issEn, /localport=9986/);
+test('TS-04-02: Inno Setup installers define 9 core native DLLs and required LAN firewall ports', () => {
+  const issSrc = fs.readFileSync(path.join(process.cwd(), 'PowerController.iss'), 'utf8');
+  const netIssSrc = fs.readFileSync(path.join(process.cwd(), 'PowerNetworkScheduler.iss'), 'utf8');
+  assert.match(issSrc, /PowerCoreNative\.dll/);
+  assert.match(issSrc, /CommanderPingScannerNative\.dll/);
+  assert.match(issSrc, /PowerExecNative\.dll/);
+  assert.doesNotMatch(issSrc, /DiskFlushNative\.dll/);
+  assert.doesNotMatch(issSrc, /AudioDimmerNative\.dll/);
+  assert.doesNotMatch(issSrc, /DisplayDdcNative\.dll/);
+  assert.match(issSrc, /9988/);
+  assert.match(issSrc, /9989/);
+  assert.match(issSrc, /9986/);
+  assert.match(netIssSrc, /9990/);
 });
 
 // ============================================================================
@@ -1510,10 +1505,10 @@ test('TS-17-04: isWebSettingsDirty detects unsaved draft modifications', () => {
   assert.equal(isWebSettingsDirty({ ...baseline, hostAuthToken: 'newsecret123' }, baseline), true);
 });
 
-test('TS-18-01: alarmClockHelpers defaults, normalization & clamping', () => {
+test('TS-18-01: alarmClockHelpers defaults, desktop-top normalization, Schema v1 compat & clamping', () => {
   assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.enabled, true);
-  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.position, 'top-right');
-  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.displayMode, 'docked');
+  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.position, 'top-center');
+  assert.equal(DEFAULT_ALARM_CLOCK_SETTINGS.displayMode, 'desktop-top');
   const norm = normalizeAlarmClockSettings({
     enabled: false,
     position: 'invalid-corner',
@@ -1523,15 +1518,19 @@ test('TS-18-01: alarmClockHelpers defaults, normalization & clamping', () => {
     showSeconds: false,
   });
   assert.equal(norm.enabled, false);
-  assert.equal(norm.position, 'top-right');
+  assert.equal(norm.position, 'top-center');
   assert.equal(norm.displayMode, 'floating');
   assert.equal(norm.size, 'md');
   assert.equal(norm.opacity, 45);
   assert.equal(norm.showSeconds, false);
   assert.equal(normalizeAlarmClockSettings({ opacity: 250 }).opacity, 100);
+  // Preserve Schema v1 legacy values when valid
+  const legacy = normalizeAlarmClockSettings({ position: 'top-right', displayMode: 'docked' });
+  assert.equal(legacy.position, 'top-right');
+  assert.equal(legacy.displayMode, 'docked');
 });
 
-test('TS-18-02: alarmClockHelpers formatting, urgency & position classes', () => {
+test('TS-18-02: alarmClockHelpers formatting, urgency, top-center position & Desktop/Web next-alarm parity', () => {
   const sample = new Date(2026, 11, 19, 14, 5, 9); // Sat Dec 19 2026 14:05:09
   assert.deepEqual(formatAlarmClockTime(sample, true, true, 'ko'), { main: '14:05:09', meridiem: '' });
   assert.deepEqual(formatAlarmClockTime(sample, true, false, 'en'), { main: '14:05', meridiem: '' });
@@ -1544,9 +1543,20 @@ test('TS-18-02: alarmClockHelpers formatting, urgency & position classes', () =>
   assert.equal(getAlarmClockUrgency(true, false, 10), 'critical');
   assert.equal(getAlarmClockUrgency(true, false, 45), 'warning');
   assert.equal(getAlarmClockUrgency(true, false, 120), 'running');
+  assert.equal(getAlarmClockPositionClass('top-center', 'top-2'), 'top-2 left-1/2 -translate-x-1/2');
   assert.equal(getAlarmClockPositionClass('top-right', 'top-14'), 'top-14 right-3');
   assert.equal(getAlarmClockPositionClass('bottom-left', 'top-14'), 'bottom-3 left-3');
   assert.equal(formatShortCountdown(3665), '01:01:05');
+
+  const deskNext = computeNextAlarmForDesktopClock([
+    { id: 'r1', enabled: true, name: 'Night Shutdown', time: '23:30', days: ['매일'], mode: 'shutdown' },
+  ], sample);
+  assert.ok(deskNext && deskNext.text === '23:30' && deskNext.label === 'Night Shutdown');
+
+  const webNext = computeNextAlarmForDesktopClock([
+    { id: 'w1', isActive: true, label: 'Morning Alarm', type: 'daily', time: '16:00', mode: 'alarm' },
+  ], sample);
+  assert.ok(webNext && webNext.text === '16:00' && webNext.label === 'Morning Alarm');
 });
 
 test('TS-18-03: CMakeLists and build_packages enforce UTF-8 for Korean Windows tray strings', () => {
@@ -1766,7 +1776,7 @@ test('TS-22-01: backupHelpers round-trips preferences, schedules, and favorites 
   assert.equal(snapshot.schemaVersion, BACKUP_SCHEMA_VERSION);
   assert.equal(snapshot.appId, BACKUP_APP_ID);
   assert.equal(snapshot.preferences.theme, 'dark');
-  assert.equal(snapshot.preferences.soundTheme, 'marimba');
+  assert.equal(snapshot.preferences.soundTheme, 'classic');
   assert.equal(snapshot.preferences.soundVolume, 72);
   assert.equal(snapshot.schedules.length, 1);
   assert.equal(snapshot.desktopSchedules.length, 1);
@@ -1791,7 +1801,7 @@ test('TS-22-01: backupHelpers round-trips preferences, schedules, and favorites 
   assert.equal(summary.desktopRulesCount, 1);
   assert.equal(summary.favoritesCount, 1);
   assert.equal(targetMap.get(STORAGE_KEYS.theme), 'dark');
-  assert.equal(targetMap.get(STORAGE_KEYS.soundTheme), 'marimba');
+  assert.equal(targetMap.get(STORAGE_KEYS.soundTheme), 'classic');
 });
 
 test('TS-22-02: parseAndValidateBackup rejects invalid payloads, clamps values, and strips unsafe keys', () => {
@@ -1830,7 +1840,7 @@ test('TS-22-02: parseAndValidateBackup rejects invalid payloads, clamps values, 
 test('TS-22-03: Vite manualChunks and App/DesktopNetworkSchedulerWindow lazy loading are configured', () => {
   const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
   assert.match(viteSrc, /return\s+'vendor-motion'/);
-  assert.match(viteSrc, /return\s+'vendor-charts'/);
+  assert.doesNotMatch(viteSrc, /vendor-charts/);
   assert.match(viteSrc, /return\s+'vendor-react'/);
 
   const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
@@ -1853,7 +1863,7 @@ test('TS-23-01: summarizeBackupSnapshot computes accurate counts and preview fie
     preferences: {
       theme: 'dark' as const,
       lang: 'ko' as const,
-      soundTheme: 'crystal' as const,
+      soundTheme: 'classic' as const,
       soundVolume: 65,
       hourlyChime: true,
       alarmClock: { ...DEFAULT_ALARM_CLOCK_SETTINGS, enabled: false },
@@ -1870,7 +1880,7 @@ test('TS-23-01: summarizeBackupSnapshot computes accurate counts and preview fie
   assert.equal(summary.favoritesCount, 3);
   assert.equal(summary.theme, 'dark');
   assert.equal(summary.lang, 'ko');
-  assert.equal(summary.soundTheme, 'crystal');
+  assert.equal(summary.soundTheme, 'classic');
   assert.equal(summary.soundVolume, 65);
   assert.equal(summary.alarmClockEnabled, false);
   assert.equal(BACKUP_RESTORED_EVENT, 'power:backup-restored');
@@ -1943,7 +1953,7 @@ test('TS-24-01: backupHelpers supports optional widget/timer prefs while keeping
 
   const snapshot = createBackupSnapshot('3.0.1', mockStorage);
   assert.equal(snapshot.schemaVersion, BACKUP_SCHEMA_VERSION);
-  assert.equal(snapshot.preferences.widgetDesign, 'cyber_hud');
+  assert.equal(snapshot.preferences.widgetDesign, 'standard');
   assert.equal(snapshot.preferences.widgetWidth, 380);
   assert.equal(snapshot.preferences.clockFontSize, 14);
   assert.equal(snapshot.preferences.timerFontSize, 30);
@@ -1955,7 +1965,7 @@ test('TS-24-01: backupHelpers supports optional widget/timer prefs while keeping
   assert.equal(snapshot.preferences.forceCloseEnabled, false);
 
   const summary = summarizeBackupSnapshot(snapshot);
-  assert.equal(summary.widgetDesign, 'cyber_hud');
+  assert.equal(summary.widgetDesign, 'standard');
   assert.equal(summary.graceSeconds, 45);
   assert.equal(summary.forceCloseEnabled, false);
   assert.equal(summary.preferenceCount, 10);
@@ -2267,7 +2277,10 @@ test('TS-27-01: App.tsx remaining web layout containers are extracted cleanly', 
   assert.match(frameSrc, /<AnimatePresence/);
 
   const simSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebSimulatorOverlay.tsx'), 'utf8');
-  assert.match(simSrc, /<PowerSimulator/);
+  assert.doesNotMatch(simSrc, /<PowerSimulator/);
+  assert.match(simSrc, /role="dialog"/);
+  assert.match(simSrc, /aria-modal="true"/);
+  assert.match(simSrc, /Escape/);
 
   const compactStageSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebCompactWidgetStage.tsx'), 'utf8');
   assert.match(compactStageSrc, /<Suspense/);
@@ -2279,25 +2292,25 @@ test('TS-28-01: timer, desktop, compact, and update UI modules are cleanly split
     'src/components/timer/WebTimerModeSelector.tsx',
     'src/components/timer/WebTimerTelemetryPanel.tsx',
     'src/components/timer/WebTimerSubToolsPanel.tsx',
-    'src/components/timer/WebTimerAuthorFooter.tsx',
     'src/components/timer/DesktopPowerModeSelector.tsx',
     'src/components/timer/DesktopTimeInputsPanel.tsx',
     'src/components/desktop/DesktopMainUtilityWindow.tsx',
     'src/components/desktop/DesktopSettingsSoundCard.tsx',
     'src/components/desktop/DesktopSettingsConnectionCard.tsx',
-    'src/components/desktop/DesktopSettingsDeveloperCard.tsx',
     'src/components/compact/CompactWidgetDesigns.tsx',
     'src/components/update/UpdateModalSections.tsx',
   ];
   for (const rel of expectedFiles) {
     assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted UI module: ${rel}`);
   }
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/timer/WebTimerAuthorFooter.tsx')), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/desktop/DesktopSettingsDeveloperCard.tsx')), false);
 
   const webTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebTimerControlTab.tsx'), 'utf8');
   assert.match(webTabSrc, /WebTimerModeSelector/);
   assert.match(webTabSrc, /WebTimerTelemetryPanel/);
   assert.match(webTabSrc, /WebTimerSubToolsPanel/);
-  assert.match(webTabSrc, /WebTimerAuthorFooter/);
+  assert.doesNotMatch(webTabSrc, /WebTimerAuthorFooter/);
 
   const desktopTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopControlTab.tsx'), 'utf8');
   assert.match(desktopTabSrc, /DesktopPowerModeSelector/);
@@ -2309,14 +2322,15 @@ test('TS-28-01: timer, desktop, compact, and update UI modules are cleanly split
   const desktopSettingsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSettingsTab.tsx'), 'utf8');
   assert.match(desktopSettingsSrc, /DesktopSettingsSoundCard/);
   assert.match(desktopSettingsSrc, /DesktopSettingsConnectionCard/);
-  assert.match(desktopSettingsSrc, /DesktopSettingsDeveloperCard/);
+  assert.doesNotMatch(desktopSettingsSrc, /DesktopSettingsDeveloperCard/);
   assert.match(desktopSettingsSrc, /BackupRestoreCard/);
 
   const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
   assert.match(compactSrc, /CompactStandardView/);
-  assert.match(compactSrc, /CompactCyberHudView/);
-  assert.match(compactSrc, /CompactRetroLedView/);
-  assert.match(compactSrc, /CompactCleanCardView/);
+  assert.match(compactSrc, /minimal_bar/);
+  assert.doesNotMatch(compactSrc, /CompactCyberHudView/);
+  assert.doesNotMatch(compactSrc, /CompactRetroLedView/);
+  assert.doesNotMatch(compactSrc, /CompactCleanCardView/);
   assert.match(compactSrc, /resolveCompactPrimaryAction\(timerState\)/);
 
   const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
@@ -2357,10 +2371,8 @@ test('TS-28-02: server fleetRoutes handlers are split into focused route modules
   }
 });
 
-test('TS-29-01: scriptGenerators and backupHelpers splits preserve exports with timestamped export and conflict summary', () => {
+test('TS-29-01: backupHelpers splits preserve exports with timestamped export and conflict summary', () => {
   const expectedFiles = [
-    'src/utils/scripts/pythonScriptTemplate.ts',
-    'src/utils/scripts/innoSetupTemplate.ts',
     'src/utils/backup/backupSchema.ts',
     'src/utils/backup/backupMerge.ts',
   ];
@@ -2368,11 +2380,8 @@ test('TS-29-01: scriptGenerators and backupHelpers splits preserve exports with 
     assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing extracted module: ${rel}`);
   }
 
-  const scriptBarrel = fs.readFileSync(path.join(process.cwd(), 'src/utils/scriptGenerators.ts'), 'utf8');
-  assert.match(scriptBarrel, /scripts\/pythonScriptTemplate/);
-  assert.match(scriptBarrel, /scripts\/innoSetupTemplate/);
-  assert.match(generatePythonScript('en', 'PowerController', '3.0.1'), /PowerTimerApp/);
-  assert.match(generateInnoSetupScript('ko', 'PowerController', '3.0.1'), /\[Setup\]/);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/utils/scriptGenerators.ts')), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/PackagerGuide.tsx')), false);
 
   const fixedNow = new Date(2026, 11, 22, 9, 5, 7);
   assert.equal(buildBackupFilename('3.0.1', fixedNow), 'powercontroller-backup-v3.0.1-20261222.json');
@@ -2469,7 +2478,6 @@ test('TS-29-03: useDesktopController and DesktopAppView splits plus remaining mo
   for (const modalRel of [
     'src/components/CommercialLicenseModal.tsx',
     'src/components/LicenseTermsModal.tsx',
-    'src/components/SmartAdvisorModal.tsx',
     'src/components/StartupTodayTasksModal.tsx',
     'src/components/DesktopSettingsModal.tsx',
     'src/components/WebSettingsModal.tsx',
@@ -2481,74 +2489,68 @@ test('TS-29-03: useDesktopController and DesktopAppView splits plus remaining mo
     assert.match(src, /aria-label=/, `Expected aria-label in ${modalRel}`);
   }
 
-  const lockSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSessionLockOverlay.tsx'), 'utf8');
-  assert.doesNotMatch(lockSrc, /Escape/, 'Lock screen must not dismiss on Escape');
-  assert.match(lockSrc, /role="dialog"/);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/DesktopSessionLockOverlay.tsx')), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/SmartAdvisorModal.tsx')), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/DesktopDeviceControllerWindow.tsx')), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'src/components/DesktopSharedScheduleWindow.tsx')), false);
 });
 
-test('TS-30-01: scriptGenerators sub-modules separate shared specs, Python builders, and Inno Setup builders', () => {
-  const expectedFiles = [
-    'src/utils/scripts/scriptShared.ts',
-    'src/utils/scripts/pythonRuntimeSections.ts',
-    'src/utils/scripts/pythonAppInit.ts',
-    'src/utils/scripts/pythonWidgetsBuilder.ts',
-    'src/utils/scripts/pythonTimerMethods.ts',
-    'src/utils/scripts/pythonGuiSections.ts',
-    'src/utils/scripts/innoSections.ts',
-    'src/utils/scripts/innoPascalCode.ts',
-    'src/utils/scripts/pythonScriptTemplate.ts',
-    'src/utils/scripts/innoSetupTemplate.ts',
+test('TS-30-01: v3.5.0 cleanup keeps 9 core native DLLs, 2 sound themes with legacy fallback, and removes legacy Python files', () => {
+  const cmakeSrc = fs.readFileSync(path.join(process.cwd(), 'cpp/CMakeLists.txt'), 'utf8');
+  const coreDlls = [
+    'PowerCoreNative',
+    'NetBeaconEngine',
+    'FirewallNative',
+    'SysPowerHook',
+    'ScheduleCrypto',
+    'LowLevelInputIdleNative',
+    'CommanderTcpDispatcherNative',
+    'CommanderPingScannerNative',
+    'PowerExecNative',
   ];
-  for (const rel of expectedFiles) {
-    assert.equal(fs.existsSync(path.join(process.cwd(), rel)), true, `Missing script helper module: ${rel}`);
+  for (const dll of coreDlls) {
+    assert.ok(cmakeSrc.includes(dll), `Expected core DLL target in CMakeLists.txt: ${dll}`);
+  }
+  for (const removedDll of ['DiskFlushNative', 'AudioDimmerNative', 'DisplayDdcNative']) {
+    assert.equal(cmakeSrc.includes(removedDll), false, `Removed DLL should not remain in CMakeLists.txt: ${removedDll}`);
   }
 
-  assert.equal(sanitizeScriptName('My App!@#_v3'), 'MyApp_v3');
-  assert.equal(sanitizeScriptName('!!!'), 'PowerController');
-  const ctx = createScriptTemplateContext('ko', 'PowerController!!', '3.0.1');
-  assert.deepEqual(ctx, { lang: 'ko', isEn: false, safeName: 'PowerController', appVersion: '3.0.1' });
+  for (const removedPath of [
+    'main.py',
+    'network_scheduler.py',
+    'ui_modern.py',
+    'native_bridge.py',
+    'installer.py',
+    'schedule_share_builder.py',
+    'build.bat',
+    'src/components/CommandCopier.tsx',
+    'src/components/BatteryHistoryChart.tsx',
+    'src/components/PowerSimulator.tsx',
+  ]) {
+    assert.equal(fs.existsSync(path.join(process.cwd(), removedPath)), false, `Expected legacy file removed: ${removedPath}`);
+  }
 
-  assert.equal(NATIVE_DLL_FILES.length, 12);
-  assert.ok(NATIVE_DLL_FILES.includes('PowerCoreNative.dll'));
-  assert.ok(NATIVE_DLL_FILES.includes('PowerExecNative.dll'));
   assert.deepEqual(
-    FIREWALL_PORT_RULES.map((r) => `${r.protocol}:${r.port}`),
-    ['TCP:9988', 'TCP:9989', 'TCP:9990', 'UDP:9986']
+    SOUND_THEMES.map((t) => t.id),
+    ['classic', 'urgent']
   );
-
-  const pySrc = generatePythonScript('en', 'PowerController', '3.0.1');
-  assert.match(pySrc, /def detect_system_language/);
-  assert.match(pySrc, /def create_widgets/);
-  assert.match(pySrc, /def execute_power_action/);
-
-  const issSrc = generateInnoSetupScript('ko', 'PowerController', '3.0.1');
-  assert.match(issSrc, /\[Setup\]/);
-  assert.match(issSrc, /\[Files\]/);
-  assert.match(issSrc, /\[Code\]/);
-  for (const dll of NATIVE_DLL_FILES) {
-    assert.ok(issSrc.includes(`Source: "${dll}"`), `Missing DLL in Inno Setup output: ${dll}`);
-  }
-  for (const rule of FIREWALL_PORT_RULES) {
-    assert.ok(
-      issSrc.includes(`protocol=${rule.protocol} localport=${rule.port}`),
-      `Missing firewall rule in Inno Setup output: ${rule.protocol} ${rule.port}`
-    );
-  }
+  assert.equal(normalizeSoundTheme('urgent'), 'urgent');
+  assert.equal(normalizeSoundTheme('marimba'), 'classic');
+  assert.equal(normalizeSoundTheme('crystal'), 'classic');
+  assert.equal(normalizeSoundTheme('westminster'), 'classic');
+  assert.equal(normalizeSoundTheme('bubble'), 'classic');
+  assert.equal(normalizeSoundTheme('unknown'), 'classic');
 });
 
 test('TS-31-01: comprehensive ARIA roles, live regions, labels, and keyboard semantics across modals and interactive widgets', () => {
-  // 1) UpdateModal, PowerSimulator, and all modal dialogs expose role="dialog", aria-modal, aria-label, and Escape
-  for (const rel of ['src/components/update/UpdateModal.tsx', 'src/components/PowerSimulator.tsx']) {
+  // 1) UpdateModal and WebSimulatorOverlay expose role="dialog", aria-modal, aria-label, and Escape
+  for (const rel of ['src/components/update/UpdateModal.tsx', 'src/components/WebSimulatorOverlay.tsx']) {
     const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
     assert.match(src, /role="dialog"/, `Expected role="dialog" in ${rel}`);
     assert.match(src, /aria-modal="true"/, `Expected aria-modal="true" in ${rel}`);
     assert.match(src, /aria-label=/, `Expected aria-label in ${rel}`);
     assert.match(src, /Escape/, `Expected Escape handler in ${rel}`);
   }
-  assert.match(
-    fs.readFileSync(path.join(process.cwd(), 'src/components/PowerSimulator.tsx'), 'utf8'),
-    /role="progressbar"/
-  );
 
   // 2) Live-region toasts & update banners
   const lowBat = fs.readFileSync(path.join(process.cwd(), 'src/components/LowBatteryWarningToast.tsx'), 'utf8');
@@ -2593,8 +2595,8 @@ test('TS-31-01: comprehensive ARIA roles, live regions, labels, and keyboard sem
     /aria-expanded=\{showConfigDrawer\}/
   );
   const compactDesigns = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
-  assert.equal((compactDesigns.match(/aria-expanded=\{showConfigDrawer\}/g) || []).length, 4);
-  assert.ok((compactDesigns.match(/aria-pressed=\{active\}/g) || []).length >= 3);
+  assert.equal((compactDesigns.match(/aria-expanded=\{showConfigDrawer\}/g) || []).length, 1);
+  assert.ok((compactDesigns.match(/aria-pressed=\{active\}/g) || []).length >= 1);
 
   const webHeader = fs.readFileSync(path.join(process.cwd(), 'src/components/WebExplorerHeader.tsx'), 'utf8');
   assert.match(webHeader, /role="tablist"/);
@@ -2744,9 +2746,9 @@ test('TS-32-01: computeProgressRingGeometry and CountdownProgressRing wiring acr
   assert.match(webControlTabSrc, /<CountdownProgressRing\b/);
   assert.match(webControlTabSrc, /ringTotalSeconds/);
 
-  // 5) All 4 circular compact widget designs use CountdownProgressRing without hardcoded 112/132 bug
+  // 5) Circular compact widget design uses CountdownProgressRing without hardcoded 112/132 bug
   const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
-  assert.equal((compactDesignsSrc.match(/<CountdownProgressRing\b/g) || []).length, 4);
+  assert.equal((compactDesignsSrc.match(/<CountdownProgressRing\b/g) || []).length, 1);
   assert.doesNotMatch(compactDesignsSrc, /112 \/ 132/);
 
   const compactSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/CompactWidget.tsx'), 'utf8');
@@ -2801,7 +2803,7 @@ test('TS-32-02: final 60-second smooth circular progress ring pulse helper, keyf
   assert.match(ringSrc, /animate-ring-stroke-60s/);
   assert.doesNotMatch(ringSrc, /\banimate-pulse\b/);
 
-  // 4) Web, Desktop, and all 4 circular Compact Widget designs pass isFinalMinute
+  // 4) Web, Desktop, and circular Compact Widget design pass isFinalMinute
   const webTabSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/WebTimerControlTab.tsx'), 'utf8');
   assert.match(webTabSrc, /isFinalMinutePulseActive\(timerState,\s*secondsRemaining\)/);
   assert.match(webTabSrc, /isFinalMinute=\{isFinalMinute\}/);
@@ -2815,7 +2817,7 @@ test('TS-32-02: final 60-second smooth circular progress ring pulse helper, keyf
   assert.match(compactSrc, /\bisFinalMinute,/);
 
   const compactDesignsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/compact/CompactWidgetDesigns.tsx'), 'utf8');
-  assert.equal((compactDesignsSrc.match(/isFinalMinute=\{isFinalMinute\}/g) || []).length, 4);
+  assert.equal((compactDesignsSrc.match(/isFinalMinute=\{isFinalMinute\}/g) || []).length, 1);
 });
 
 test('TS-33-01: categorized quick presets filtering, parsing, persistence, and UI wiring', () => {
@@ -2919,7 +2921,7 @@ test('TS-34-01: deep-audit regressions for compact prefs validation, desktop tim
   assert.equal(sanitizeCompactFont('font-unknown'), 'font-malgun');
   assert.equal(sanitizeCompactFont(null), 'font-malgun');
 
-  assert.equal(sanitizeCompactDesign('cyber'), 'cyber_hud');
+  assert.equal(sanitizeCompactDesign('cyber'), 'standard');
   assert.equal(sanitizeCompactDesign('slim'), 'minimal_bar');
   assert.equal(sanitizeCompactDesign('bad-design'), 'standard');
 
@@ -2980,7 +2982,6 @@ test('TS-34-02: cross-stack SemVer SSOT consistency across TS, C++, Inno Setup, 
   expectContains('scripts/build_packages.py', APP_VERSION);
   expectContains('scripts/clean_github_release_assets.py', APP_VERSION);
   expectContains('scripts/sync_version.py', APP_VERSION);
-  expectContains('build.bat', `APP_VERSION=${APP_VERSION}`);
   expectContains('build_cpp.bat', `v${APP_VERSION}`);
   expectContains('.github/workflows/release.yml', `default: 'v${APP_VERSION}'`);
 });
@@ -3958,5 +3959,145 @@ test('TS-44-01: v3.3.3 deep audit regressions (assetMissing URL guard, progress 
   assert.match(updaterSrc, /\.pc_update_write_probe_/);
   assert.match(updaterSrc, /fallback_err == ERROR_INVALID_WINDOW_HANDLE && safe_hwnd != nullptr/);
 });
+
+test('TS-45-01: desktop-top OS overlay architecture (Win32 HWND_TOPMOST overlay, WebView2 sync, no internal app-bar clock)', () => {
+  const root = process.cwd();
+
+  const mainWinSrc = fs.readFileSync(path.join(root, 'src/components/desktop/DesktopMainUtilityWindow.tsx'), 'utf8');
+  assert.doesNotMatch(mainWinSrc, /TopRightAlarmClock/);
+
+  const desktopOverlaysSrc = fs.readFileSync(path.join(root, 'src/components/desktop/DesktopOverlays.tsx'), 'utf8');
+  assert.match(desktopOverlaysSrc, /!isCppWebView2Runtime\(\) && alarmClockSettings\.enabled/);
+
+  const webModalsSrc = fs.readFileSync(path.join(root, 'src/components/WebExplorerModals.tsx'), 'utf8');
+  assert.match(webModalsSrc, /!isCppWebView2Runtime\(\)/);
+
+  const deskSyncSrc = fs.readFileSync(path.join(root, 'src/hooks/useDesktopHostSync.ts'), 'utf8');
+  assert.match(deskSyncSrc, /postCppHostRpc\('sync_desktop_clock'/);
+  assert.match(deskSyncSrc, /'desktop_clock_action'/);
+
+  const webSyncSrc = fs.readFileSync(path.join(root, 'src/hooks/useWebRuntimeSync.ts'), 'utf8');
+  assert.match(webSyncSrc, /postCppHostRpc\('sync_desktop_clock'/);
+  assert.match(webSyncSrc, /payload\.event === 'desktop_clock_action'/);
+
+  const hostCppSrc = fs.readFileSync(path.join(root, 'cpp/src/win32_webview2_host.cpp'), 'utf8');
+  assert.match(hostCppSrc, /WS_EX_TOPMOST \| WS_EX_TOOLWINDOW \| WS_EX_LAYERED \| WS_EX_NOACTIVATE/);
+  assert.match(hostCppSrc, /SPI_GETWORKAREA/);
+  assert.match(hostCppSrc, /WM_UPDATE_DESKTOP_CLOCK/);
+  assert.match(hostCppSrc, /desktop_clock_action/);
+
+  const rpcCppSrc = fs.readFileSync(path.join(root, 'cpp/src/webview2_rpc_router.cpp'), 'utf8');
+  assert.match(rpcCppSrc, /method == "sync_desktop_clock"/);
+  assert.match(rpcCppSrc, /method == "get_desktop_clock"/);
+});
+
+test('TS-46-01: expanded desktop-top alarm clock migration, multi-day scheduling, UI options & Win32 context/drag lifecycle', () => {
+  const root = process.cwd();
+
+  // 1. Storage migration & corruption fallback with isolated globalThis.localStorage mock
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const mem = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+    clear: () => {
+      mem.clear();
+    },
+  };
+  try {
+    mem.set(
+      'power_alarm_clock_settings_v1',
+      JSON.stringify({ displayMode: 'docked', position: 'top-right', opacity: 88 })
+    );
+    const migratedDefault = loadAlarmClockSettings();
+    assert.equal(migratedDefault.displayMode, 'desktop-top');
+    assert.equal(migratedDefault.position, 'top-center');
+    assert.equal(migratedDefault.opacity, 88);
+
+    mem.set(
+      'power_alarm_clock_settings_v1',
+      JSON.stringify({ displayMode: 'docked', position: 'bottom-left', use24Hour: false })
+    );
+    const migratedCustomCorner = loadAlarmClockSettings();
+    assert.equal(migratedCustomCorner.displayMode, 'desktop-top');
+    assert.equal(migratedCustomCorner.position, 'bottom-left');
+    assert.equal(migratedCustomCorner.use24Hour, false);
+
+    saveAlarmClockSettings({ ...DEFAULT_ALARM_CLOCK_SETTINGS, position: 'top-left', opacity: 120 });
+    const reloaded = loadAlarmClockSettings();
+    assert.equal(reloaded.position, 'top-left');
+    assert.equal(reloaded.opacity, 100);
+
+    mem.set('power_alarm_clock_settings_v1', '{corrupt-json');
+    assert.deepEqual(loadAlarmClockSettings(), DEFAULT_ALARM_CLOCK_SETTINGS);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    } else {
+      (globalThis as Record<string, unknown>).localStorage = prevStorage;
+    }
+  }
+
+  // 2. Expanded next-alarm calculation across disabled, weekday/weekend, overlapping, and expired once rules
+  const satAfternoon = new Date(2026, 11, 19, 14, 5, 9); // Saturday 14:05:09
+  assert.deepEqual(
+    computeNextAlarmForDesktopClock(
+      [{ id: 'off1', enabled: false, name: 'Off', time: '15:00', days: ['매일'] }],
+      satAfternoon
+    ),
+    { text: '', label: '' }
+  );
+
+  const weekdayNext = computeNextAlarmForDesktopClock(
+    [
+      { id: 'wd1', enabled: true, name: 'Office Open', time: '09:00', days: ['평일'] },
+      { id: 'wd2', enabled: true, name: 'Desk Off A', time: '18:30', days: ['매일'] },
+      { id: 'wd3', enabled: true, name: 'Desk Off B', time: '18:30', days: ['매일'] },
+    ],
+    satAfternoon
+  );
+  assert.deepEqual(weekdayNext, { text: '18:30 x2', label: 'Desk Off A' });
+
+  const weekendNext = computeNextAlarmForDesktopClock(
+    [
+      { id: 'wk1', enabled: true, name: 'Monday Morning', time: '08:00', days: ['월'] },
+      { id: 'wk2', enabled: true, name: 'Weekend Nap', time: '14:00', days: ['주말'] },
+    ],
+    satAfternoon
+  );
+  assert.deepEqual(weekendNext, { text: '14:00', label: 'Weekend Nap' });
+
+  const webSkipExpired = computeNextAlarmForDesktopClock(
+    [
+      { id: 'past1', isActive: true, label: 'Yesterday Once', type: 'once', date: '2026-12-18', time: '20:00', mode: 'shutdown' },
+      { id: 'wkd1', isActive: true, label: 'Sunday Shutdown', type: 'weekly', days: [0], time: '22:00', mode: 'shutdown' },
+    ],
+    satAfternoon
+  );
+  assert.deepEqual(webSkipExpired, { text: '22:00', label: 'Sunday Shutdown' });
+
+  // 3. UI & C++ Win32 context-menu / double-click / drag / ClientAgent ownership wiring
+  const optionsCardSrc = fs.readFileSync(path.join(root, 'src/components/AlarmClockOptionsCard.tsx'), 'utf8');
+  assert.match(optionsCardSrc, /desktop-top/);
+  assert.match(optionsCardSrc, /top-center/);
+
+  const settingsModalSrc = fs.readFileSync(path.join(root, 'src/components/DesktopSettingsModal.tsx'), 'utf8');
+  assert.match(settingsModalSrc, /1-1\. 데스크탑 상단 알람 시계/);
+
+  const hostCppSrc = fs.readFileSync(path.join(root, 'cpp/src/win32_webview2_host.cpp'), 'utf8');
+  assert.match(hostCppSrc, /IDM_CLOCK_OPEN_APP/);
+  assert.match(hostCppSrc, /IDM_CLOCK_POS_CENTER/);
+  assert.match(hostCppSrc, /IDM_CLOCK_HIDE/);
+  assert.match(hostCppSrc, /WM_LBUTTONDBLCLK/);
+  assert.match(hostCppSrc, /WM_RBUTTONUP/);
+  assert.match(hostCppSrc, /DestroyWindow\(clk\)/);
+  assert.match(hostCppSrc, /config_\.role == AppRole::ClientAgent/);
+});
+
 
 

@@ -5,8 +5,6 @@ import type { AppLang } from '../../utils/i18n';
 import type { ScheduleRuleItem } from '../../utils/desktopHelpers';
 import type { DesktopSecretStatus, DesktopSoundTrigger } from '../DesktopSettingsModal';
 import { DesktopNetworkSchedulerWindow } from '../DesktopNetworkSchedulerWindow';
-import { DesktopSharedScheduleWindow } from '../DesktopSharedScheduleWindow';
-import { DesktopDeviceControllerWindow } from '../DesktopDeviceControllerWindow';
 import type { DesktopWindowType } from '../../hooks/useDesktopController';
 
 export interface DesktopSecondaryWindowsProps {
@@ -137,7 +135,6 @@ export const DesktopSecondaryWindows: React.FC<DesktopSecondaryWindowsProps> = (
         licenseInfo={licenseInfo}
         deviceHwid={deviceHwid}
         onOpenCommercialLicense={onOpenCommercialLicense}
-        onOpenDeviceController={lockedRole ? undefined : () => setActiveApp('devices')}
         onOpenMainController={lockedRole ? undefined : () => setActiveApp('main')}
         onOpenLicense={onOpenLicense}
         networkReceive={networkReceive}
@@ -149,65 +146,6 @@ export const DesktopSecondaryWindows: React.FC<DesktopSecondaryWindowsProps> = (
         playSoundEffect={playSoundEffect}
         windowBg={windowBg}
         titleBarBg={titleBarBg}
-        cardBg={cardBg}
-        inputFieldBg={inputFieldBg}
-        primaryText={primaryText}
-        secondaryText={secondaryText}
-        subtleBtnBg={subtleBtnBg}
-        subtleDivider={subtleDivider}
-      />
-    )}
-
-    {/* WINDOW 3: ApplySharedSchedules.exe (One-Click Offline Schedule Injector) */}
-    {activeApp === 'injector' && (
-      <DesktopSharedScheduleWindow
-        isLight={isLight}
-        isEn={isEn}
-        L={L}
-        isWindowMaximized={isWindowMaximized}
-        setIsWindowMaximized={setIsWindowMaximized}
-        onClose={() => setActiveApp('main')}
-        showToast={showToast}
-        rules={rules}
-        setRules={setRules}
-        persistScheduleRules={persistScheduleRules}
-        setLogs={setLogs}
-        setLabDevices={setLabDevices}
-        playSoundEffect={playSoundEffect}
-        showInAppToast={showInAppToast}
-        windowBg={windowBg}
-        titleBarBg={titleBarBg}
-        panelBg={panelBg}
-        cardBg={cardBg}
-        primaryText={primaryText}
-        secondaryText={secondaryText}
-        subtleBtnBg={subtleBtnBg}
-      />
-    )}
-
-    {/* WINDOW 4: DeviceController.exe (Dedicated Individual Device Control Panel) */}
-    {activeApp === 'devices' && (
-      <DesktopDeviceControllerWindow
-        isLight={isLight}
-        isEn={isEn}
-        L={L}
-        isWindowMaximized={isWindowMaximized}
-        setIsWindowMaximized={setIsWindowMaximized}
-        onSwitchApp={(target) => setActiveApp(target)}
-        showToast={showToast}
-        labDevices={labDevices}
-        setLabDevices={setLabDevices}
-        networkReceive={networkReceive}
-        secretStatus={secretStatus}
-        schedulerAuthToken={schedulerAuthToken}
-        remoteControlLogs={remoteControlLogs}
-        appendRemoteLog={appendRemoteLog}
-        clearRemoteLogs={clearRemoteLogs}
-        playSoundEffect={playSoundEffect}
-        showInAppToast={showInAppToast}
-        windowBg={windowBg}
-        titleBarBg={titleBarBg}
-        panelBg={panelBg}
         cardBg={cardBg}
         inputFieldBg={inputFieldBg}
         primaryText={primaryText}

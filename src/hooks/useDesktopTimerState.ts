@@ -65,15 +65,43 @@ export function useDesktopTimerState({
     dismissDeferralBanner,
   } = usePreShutdownGuards(systemStatus, powerMode);
 
+  const computeScheduleCountdownSeconds = (hour: number, minute: number): number => {
+    const now = new Date();
+    const clampedH = Math.max(0, Math.min(23, Number.isFinite(hour) ? hour : 0));
+    const clampedM = Math.max(0, Math.min(59, Number.isFinite(minute) ? minute : 0));
+    const target = new Date(now);
+    target.setHours(clampedH, clampedM, 0, 0);
+    if (target.getTime() <= now.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    return Math.max(1, Math.floor((target.getTime() - now.getTime()) / 1000));
+  };
+
   useEffect(() => {
     const justStopped = wasTimerRunningRef.current && !isTimerRunning;
     wasTimerRunningRef.current = isTimerRunning;
-    if (!isTimerRunning && !justStopped && runType === 'timer') {
-      const configured = Math.max(0, inputH * 3600 + inputM * 60 + inputS);
-      setRemainingSeconds(configured);
-      setTotalSeconds(configured);
+    if (!isTimerRunning && !justStopped) {
+      if (runType === 'timer') {
+        const configured = Math.max(0, inputH * 3600 + inputM * 60 + inputS);
+        setRemainingSeconds(configured);
+        setTotalSeconds(configured);
+      } else {
+        const scheduled = computeScheduleCountdownSeconds(inputH, inputM);
+        setRemainingSeconds(scheduled);
+        setTotalSeconds(scheduled);
+      }
     }
   }, [inputH, inputM, inputS, runType, isTimerRunning]);
+
+  useEffect(() => {
+    if (isTimerRunning || runType !== 'schedule') return;
+    const id = window.setInterval(() => {
+      const scheduled = computeScheduleCountdownSeconds(inputH, inputM);
+      setRemainingSeconds(scheduled);
+      setTotalSeconds(scheduled);
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [inputH, inputM, runType, isTimerRunning]);
 
   useEffect(() => {
     onTimerActiveChange?.(isTimerRunning && !isTimerPaused);
@@ -397,8 +425,13 @@ export function useDesktopTimerState({
     setIsTimerRunning(false);
     setIsTimerPaused(false);
     playSoundEffect('buttonClick');
-    const total = inputH * 3600 + inputM * 60 + inputS;
-    const nextTotal = total > 0 ? total : 30 * 60;
+    const nextTotal =
+      runType === 'schedule'
+        ? computeScheduleCountdownSeconds(inputH, inputM)
+        : (() => {
+            const total = inputH * 3600 + inputM * 60 + inputS;
+            return total > 0 ? total : 30 * 60;
+          })();
     setRemainingSeconds(nextTotal);
     setTotalSeconds(nextTotal);
     showInAppToast(L('타이머가 초기화되었습니다.', 'Timer reset.'));
@@ -407,15 +440,22 @@ export function useDesktopTimerState({
   const addPresetTime = (sec: number) => {
     dismissDeferralBanner();
     playSoundEffect('buttonClick');
-    const nextRem = computeExtendedRemainingSeconds(remainingSeconds, sec);
+    const baseSec = !isTimerRunning && runType === 'timer' ? inputH * 3600 + inputM * 60 + inputS : remainingSeconds;
+    const nextRem = computeExtendedRemainingSeconds(baseSec, sec);
+    if (!isTimerRunning) {
+      setRunType('timer');
+      setInputH(Math.floor(nextRem / 3600));
+      setInputM(Math.floor((nextRem % 3600) / 60));
+      setInputS(nextRem % 60);
+    }
     setRemainingSeconds(nextRem);
     setTotalSeconds(prev => (isTimerRunning ? Math.max(prev, nextRem) : nextRem));
-    if (isTimerRunning && !isTimerPaused) {
-      targetEndMsRef.current = Date.now() + nextRem * 1000;
+    if (isTimerRunning) {
+      targetEndMsRef.current = isTimerPaused ? 0 : Date.now() + nextRem * 1000;
       if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
         postCppHostRpc('sync_timer_state', {
           timer_running: true,
-          timer_paused: false,
+          timer_paused: isTimerPaused,
           remaining_seconds: nextRem,
           active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
         });
@@ -439,12 +479,12 @@ export function useDesktopTimerState({
     setInputS(s);
     setRemainingSeconds(safeSec);
     setTotalSeconds(safeSec);
-    if (isTimerRunning && !isTimerPaused) {
-      targetEndMsRef.current = Date.now() + safeSec * 1000;
+    if (isTimerRunning) {
+      targetEndMsRef.current = isTimerPaused ? 0 : Date.now() + safeSec * 1000;
       if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
         postCppHostRpc('sync_timer_state', {
           timer_running: true,
-          timer_paused: false,
+          timer_paused: isTimerPaused,
           remaining_seconds: safeSec,
           active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
         });

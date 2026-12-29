@@ -377,7 +377,9 @@ export function useWebTimerController({
       const crossedWarning = warningTimes.find(
         (w) => w > graceSeconds && prevSec > w && secondsRemaining <= w
       );
-      if (secondsRemaining <= graceSeconds && warningTimes.includes(10)) {
+      if (secondsRemaining <= Math.min(graceSeconds, 10) && warningTimes.includes(10)) {
+        playWarningTick();
+      } else if (secondsRemaining <= graceSeconds && prevSec > graceSeconds && warningTimes.includes(10)) {
         playWarningTick();
       } else if (warningTimes.includes(secondsRemaining) || crossedWarning !== undefined) {
         const warnSec = warningTimes.includes(secondsRemaining) ? secondsRemaining : crossedWarning!;

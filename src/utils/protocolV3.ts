@@ -275,8 +275,8 @@ export class ReplayGuardV3 {
   private verifiedCount = 0;
 
   constructor(
-    private readonly maxClockSkewSec = 60,
-    private readonly nonceTtlSec = 120,
+    private readonly maxClockSkewSec = 300,
+    private readonly nonceTtlSec = 600,
     private readonly maxEntries = 8192
   ) {}
 
@@ -325,7 +325,7 @@ export class ReplayGuardV3 {
       return {
         ok: false,
         status: 'TIMESTAMP_OUT_OF_WINDOW',
-        errorMessage: 'Rejected: Timestamp outside +/-60s anti-replay window',
+        errorMessage: `Rejected: Timestamp outside +/-${this.maxClockSkewSec}s anti-replay window`,
       };
     }
 

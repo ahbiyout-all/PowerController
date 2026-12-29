@@ -833,7 +833,7 @@ VerifyResult ReplayGuard::verifyAndUnseal(
         std::lock_guard<std::mutex> lk(mutex_);
         ++blocked_replays_;
         res.status = VerifyStatus::TimestampOutOfWindow;
-        res.error_message = "Rejected: Timestamp outside +/-60s anti-replay window";
+        res.error_message = "Rejected: Timestamp outside +/-" + std::to_string(max_clock_skew_sec_) + "s anti-replay window";
         return res;
     }
 

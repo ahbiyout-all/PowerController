@@ -2,7 +2,6 @@ import React from 'react';
 import { Play, Volume2 } from 'lucide-react';
 import type { SoundTheme } from '../../types';
 import { SOUND_THEMES } from '../../utils/soundEngine';
-import { invokeCppHostRpc, isCppWebView2Runtime } from '../../utils/cppWebViewBridge';
 import type { SoundTestTrigger } from '../WebSettingsModal';
 
 export interface DesktopSettingsSoundCardProps {
@@ -85,28 +84,6 @@ export const DesktopSettingsSoundCard: React.FC<DesktopSettingsSoundCardProps> =
             onChange={(e) => handleVolumeChange(parseInt(e.target.value, 10))}
             className="flex-1 accent-emerald-500 cursor-pointer h-1.5"
           />
-          {isCppWebView2Runtime() && (
-            <button
-              type="button"
-              onClick={() => {
-                void invokeCppHostRpc<{ ok: boolean; muted?: boolean }>('set_system_mute', {
-                  muted: currentSoundVolume > 0,
-                }).then(res => {
-                  if (res?.ok) {
-                    showInAppToast(
-                      res.muted
-                        ? L('Windows OS 마스터 오디오가 음소거되었습니다.', 'Windows OS master audio muted.')
-                        : L('Windows OS 마스터 오디오 음소거가 해제되었습니다.', 'Windows OS master audio unmuted.')
-                    );
-                  }
-                });
-              }}
-              className={`px-2 py-1 rounded text-[10.5px] font-bold border cursor-pointer whitespace-nowrap ${subtleBtnBg}`}
-              title={L('AudioDimmerNative Core Audio 마스터 음소거 전환', 'Toggle Windows OS master mute via AudioDimmerNative')}
-            >
-              {L('OS 음소거', 'OS Mute')}
-            </button>
-          )}
         </div>
 
         <div className="flex items-center gap-1">

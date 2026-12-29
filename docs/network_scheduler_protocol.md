@@ -1,4 +1,4 @@
-# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.3.3 Commercial · Protocol `proto_ver: "3.0"`)
+# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.4.0 Commercial · Protocol `proto_ver: "3.0"`)
 
 > **목적 (Purpose)**
 > 본 문서는 상용 C++20 **PowerController(`PowerController.exe` 수신 에이전트)**, **PowerNetworkScheduler(`PowerNetworkScheduler.exe` 관제 타워)**, 그리고 **Win32+WebView2 / 웹 시뮬레이터 브리지(`cppWebViewBridge.ts` & `HostControlBridge`)** 간의 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 암호화 통신 규약, 리플레이 방어, HWID 라이선스 쿼터, 와이어 프레이밍(Wire Framing) 및 페이로드 스키마를 정의합니다.
@@ -138,9 +138,9 @@
 ### 3.4 `ReplayGuard` 검증 순서 (Strict Fail-Closed)
 1. `proto_ver == "3.0"` 확인 → 불일치 시 **`UnsupportedProtocolVersion`** (v2.9.x 원천 차단).
 2. `msg_id` (16~128자) 및 `hmac` (정확히 64자 Hex) 확인 → 누락/형식 불일치 시 **`MissingSignature`** / **`InvalidHmac`**.
-3. `|now_utc - timestamp| <= 60` (초) 확인 → 초과 시 **`TimestampOutOfWindow`**.
+3. `|now_utc - timestamp| <= 300` (초) 확인 → 초과 시 **`TimestampOutOfWindow`**.
 4. 상수 시간 HMAC-SHA256 검증 → 불일치 시 **`InvalidHmac`**.
-5. 논스 캐시(TTL `120s`, 최대 `8,192` 슬롯) 중복 확인 → 이미 기록된 `msg_id`면 **`ReplayDetected`**.
+5. 논스 캐시(TTL `600s`, 최대 `8,192` 슬롯) 중복 확인 → 이미 기록된 `msg_id`면 **`ReplayDetected`**.
 6. `unsealPayload(cipher_payload, site_secret)` 성공 시 `msg_id`를 논스 캐시에 기록하고 복호화된 내부 JSON 반환.
 
 ### 3.5 HWID 바인딩 상용 라이선스 (`PCR3` 포맷 · `LicenseEngine`)
@@ -151,7 +151,7 @@
   * `HWID_COMPACT`: 대상 PC HWID에서 하이픈(`-`)을 제거한 16자 (`PC30XXXXXXXXXXXX`) 또는 범용 `"ANY"`.
   * `SIG24`: `HMAC-SHA256(COMMERCIAL_SIGNING_SECRET, "PCR3-<TRL|PRO|ENT>-<SEATS>-<YYYYMMDD|PERPETUAL>-<HWID_COMPACT|ANY>")` 앞 24자 대문자 Hex.
   * 서명 비밀키 공급: 환경변수 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET` 또는 서버 런타임 CSPRNG 시크릿에서 파생(클라이언트 브라우저 번들에는 서명 비밀키를 절대 포함하지 않음).
-  * 웹 시뮬레이터/대시보드 환경에서는 Express 백엔드 엔드포인트(`POST /api/license/verify`, `POST /api/license/demo-key`)가 검증·발급을 전담합니다.
+  * 웹 시뮬레이터/대시보드 환경에서는 Express 백엔드 엔드포인트(`POST /api/license/verify`)가 검증만 전담합니다(미인증 데모 키 발급 엔드포인트는 v3.5.0에서 제거).
 
 ---
 
@@ -211,7 +211,7 @@
 | `query_device_rules` / `sync_device_rules` / `control_device_timer` | Scheduler | `ip`, `rules`, `op` / `ips_csv`, `action` | 클라이언트 규칙 조회/편집 반영, 오프라인 시 자동 대기 큐 등록(`queued: true`) |
 | `get_pending_queue` / `cancel_pending_command` | Scheduler | `queue_id` (취소 시) | 오프라인 대기 큐 항목(`items`) 조회 및 취소 |
 | `get_fleet_roster` / `upsert_fleet_host` / `dispatch_fleet_batch` / `dispatch_wol_batch` | Scheduler | 대상 IP/MAC/배치 옵션 | `hosts`, 쿼터 검증 후 24스레드 병렬 배치 및 다중 NIC 순차 WOL |
-| `send_v3_command` / `simulate_replay_test` | 공용/검증 | `target_ip`, `action` / `scenario` | 단일 v3.0 명령 송신 및 `ReplayGuard` 방어 실증 |
+| `send_v3_command` | 공용 | `target_ip`, `action` | 단일 v3.0 명령 송신 |
 
 * **실시간 푸시 채널**:
   * 네이티브 WebView2 호스트: `Win32WebView2Host::postEventToWebView()` → JS `subscribeCppHostEvents()` (`pairing_state`, `pairing_request`, `pairing_update`, `timer_control`, `rules_synced`, `pending_queue_update`, `fleet_update`, `device_rules`).

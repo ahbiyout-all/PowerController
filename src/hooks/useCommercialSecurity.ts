@@ -55,7 +55,7 @@ export function useCommercialSecurity({
   const [hostAuthToken, setHostAuthToken] = useState<string>('');
   const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>('');
   const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('');
-  const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(60, 120, 8192));
+  const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(300, 600, 8192));
   const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
   const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
 
@@ -235,7 +235,7 @@ export function useCommercialSecurity({
     setReplayStats(replayGuardRef.current.getStats());
   };
 
-  const { handleReplayGuardTest, handleExecuteHostCommand } = createHostCommandHandlers({
+  const { handleExecuteHostCommand } = createHostCommandHandlers({
     lang,
     soundEnabled,
     soundTheme,
@@ -244,10 +244,7 @@ export function useCommercialSecurity({
     masterRecoveryKey,
     deviceHwid: licenseState.deviceHwid,
     replayGuardRef,
-    setReplayStats,
-    setSecurityAuditEvents,
     recordSecurityAuditEvent,
-    appendRemoteControlLog,
     addLog,
     triggerNotification,
     getPowerModeLabel,
@@ -286,9 +283,7 @@ export function useCommercialSecurity({
     handleApplySiteSecret,
     recordSecurityAuditEvent,
     handleActivateCommercialLicense: licenseState.handleActivateCommercialLicense,
-    handleIssueDemoLicenseKey: licenseState.handleIssueDemoLicenseKey,
     handleResetToTrialLicense: licenseState.handleResetToTrialLicense,
-    handleReplayGuardTest,
     hostControlBridge,
   };
 }

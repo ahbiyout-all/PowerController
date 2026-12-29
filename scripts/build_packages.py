@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Windows Official Installer Package Builder for PowerController Commercial v3.3.3
+Windows Official Installer Package Builder for PowerController Commercial v3.6.0
 Builds two independent C++20 Win32 + Microsoft Edge WebView2 applications:
   1. PowerController.exe         -> PowerController_Setup_vX.Y.Z.exe
   2. PowerNetworkScheduler.exe   -> PowerNetworkScheduler_Setup_vX.Y.Z.exe
@@ -30,9 +30,9 @@ def get_app_version():
     try:
         with open(os.path.join(ROOT_DIR, "package.json"), "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data.get("version", "3.3.3").strip()
+            return data.get("version", "3.6.0").strip()
     except Exception:
-        return "3.3.3"
+        return "3.6.0"
 
 
 APP_VER = get_app_version()
@@ -81,7 +81,7 @@ def find_iscc():
 
 
 def build_cpp_binaries():
-    """Compile Commercial v3.3.3 C++20 Win32 + WebView2 binaries via CMake or g++."""
+    """Compile Commercial v3.6.0 C++20 Win32 + WebView2 binaries via CMake or g++."""
     cpp_dir = os.path.join(ROOT_DIR, "cpp")
     dist_dir = os.path.join(ROOT_DIR, "dist")
     pc_stage = os.path.join(dist_dir, "PowerController")
@@ -192,7 +192,7 @@ def build_cpp_binaries():
             inc_flags = ["-Icpp/include"]
             if os.path.exists(os.path.join(wv2_inc, "WebView2.h")):
                 inc_flags.append(f"-I{wv2_inc}")
-            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lshell32", "-lole32", "-lwinhttp", "-ladvapi32", "-mwindows"]
+            win_libs = ["-lws2_32", "-lbcrypt", "-liphlpapi", "-luser32", "-lgdi32", "-lshell32", "-lole32", "-lwinhttp", "-ladvapi32", "-mwindows"]
             for target_exe, app_src, stage_dir in (
                 ("PowerController.exe", "cpp/apps/power_controller_main.cpp", pc_stage),
                 ("PowerNetworkScheduler.exe", "cpp/apps/network_scheduler_main.cpp", sched_stage),
@@ -263,9 +263,6 @@ def compile_native_dlls():
         ("native/firewall_native.cpp", "FirewallNative.dll", True, ["-lole32", "-loleaut32"], ["ole32.lib", "oleaut32.lib"]),
         ("native/sys_power_hook.cpp", "SysPowerHook.dll", True, ["-lkernel32", "-luser32", "-lwtsapi32"], ["kernel32.lib", "user32.lib", "wtsapi32.lib"]),
         ("native/schedule_crypto.cpp", "ScheduleCrypto.dll", True, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
-        ("native/disk_flush_native.cpp", "DiskFlushNative.dll", True, ["-lkernel32", "-ladvapi32"], ["kernel32.lib", "advapi32.lib"]),
-        ("native/audio_dimmer_native.cpp", "AudioDimmerNative.dll", True, ["-lkernel32", "-lole32"], ["kernel32.lib", "ole32.lib"]),
-        ("native/display_ddc_native.cpp", "DisplayDdcNative.dll", True, ["-lkernel32", "-luser32", "-ldxva2"], ["kernel32.lib", "user32.lib", "dxva2.lib"]),
         ("native/low_level_input_idle_native.cpp", "LowLevelInputIdleNative.dll", True, ["-lkernel32", "-luser32"], ["kernel32.lib", "user32.lib"]),
         ("native/commander_tcp_dispatcher.cpp", "CommanderTcpDispatcherNative.dll", True, ["-lkernel32", "-lws2_32"], ["kernel32.lib", "ws2_32.lib"]),
         ("native/commander_ping_scanner.cpp", "CommanderPingScannerNative.dll", True, ["-lkernel32", "-lws2_32", "-liphlpapi"], ["kernel32.lib", "ws2_32.lib", "iphlpapi.lib"]),
@@ -393,7 +390,7 @@ def compile_inno_setup(iscc_path, iss_filename, setup_prefix, output_dir):
 
 
 def build_dual_installers():
-    """Build TWO independent Windows Inno Setup 6 Installers for Commercial C++20 v3.3.3."""
+    """Build TWO independent Windows Inno Setup 6 Installers for Commercial C++20 v3.6.0."""
     print(
         f"\n[*] 2. Building Dual Windows Official Installers:\n"
         f"    (a) PowerController_Setup_v{APP_VER}.exe\n"

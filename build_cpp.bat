@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 echo ============================================================================
-echo  PowerController Commercial v3.3.3 - C++20 Win32 + WebView2 Build Wrapper
+echo  PowerController Commercial v3.6.0 - C++20 Win32 + WebView2 Build Wrapper
 echo  (Delegates to single-source builder: scripts\build_packages.py --cpp-only)
 echo ============================================================================
 

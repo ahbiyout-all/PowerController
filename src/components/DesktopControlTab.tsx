@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Clock,
   Pause,
@@ -161,14 +161,20 @@ export const DesktopControlTab: React.FC<DesktopControlTabProps> = ({
       ? 'stroke-amber-400'
       : 'stroke-emerald-400'
     : 'stroke-blue-400';
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowDate(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const langKey = L('ko', 'en') as 'ko' | 'en';
   const scheduleHint =
     !isTimerRunning && runType === 'schedule'
-      ? getScheduleTargetHint(inputH, inputM, new Date(), langKey)
+      ? getScheduleTargetHint(inputH, inputM, nowDate, langKey)
       : null;
   const etaInfo =
     (isTimerRunning && !isTimerPaused) || (!isTimerRunning && runType === 'timer')
-      ? formatEstimatedCompletionTime(remainingSeconds, new Date(), langKey)
+      ? formatEstimatedCompletionTime(remainingSeconds, nowDate, langKey)
       : null;
 
   const handleApplyScheduleQuickTarget = (preset: ScheduleQuickTargetPreset) => {

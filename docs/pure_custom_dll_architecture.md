@@ -1,7 +1,7 @@
 # PowerController 12대 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
-**문서 버전**: v3.3.3  
+**문서 버전**: v3.4.0  
 **갱신 일자**: 2026-12-19  
 **프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
 **저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
@@ -67,9 +67,9 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 | 3 | `firewall_native.cpp` | `FirewallNative.dll` | `INetFwPolicy2`, `INetFwRules` COM + RAII | Windows 방화벽 인/아웃바운드 & 포트 규칙 0.05초 일괄 등록 |
 | 4 | `sys_power_hook.c` | `SysPowerHook.dll` | `WTSRegisterSessionNotification`, `SendMessageTimeoutW`, `GetSystemPowerStatus` | 세션 잠금/해제 훅, 배터리 텔레메트리, 즉시 잠금/모니터 오프 |
 | 5 | `schedule_crypto.c` | `ScheduleCrypto.dll` | 순수 C99 SHA-256 / HMAC-SHA256, `RtlGenRandom`, XOR-Sponge | 스케줄 무결성 서명, 암호화 봉투(Sealed Envelope) |
-| 6 | `disk_flush_native.c` | `DiskFlushNative.dll` | `FlushFileBuffers`, `RegFlushKey`, `GetLogicalDriveStringsW` | 종료/절전 직전 NTFS/FAT 볼륨 캐시 및 레지스트리 하이브 강제 동기화 |
-| 7 | `audio_dimmer_native.cpp` | `AudioDimmerNative.dll` | `IMMDeviceEnumerator`, `IAudioEndpointVolume`, QPC 타이머 | 마스터 오디오 S-커브 페이드아웃 및 음소거 |
-| 8 | `display_ddc_native.cpp` | `DisplayDdcNative.dll` | `dxva2.dll` VESA DDC/CI (`Set/GetMonitorBrightness`) | 물리 모니터 하드웨어 백라이트 밝기 제어(0~100% 정규화) |
+| 6 | *(v3.5.0 제거)* | `DiskFlushNative.dll` | - | 제거됨 (`preShutdownSync()`는 `RegFlushKey(HKEY_CURRENT_USER)` 안전 폴백 유지) |
+| 7 | *(v3.5.0 제거)* | `AudioDimmerNative.dll` | - | 제거됨 (실효성·중복 감사) |
+| 8 | *(v3.5.0 제거)* | `DisplayDdcNative.dll` | - | 제거됨 (모니터 DDC/CI 호환성 편차) |
 | 9 | `low_level_input_idle_native.c` | `LowLevelInputIdleNative.dll` | `GetLastInputInfo`, 32비트 모듈로 감산 | 사용자 무동작 유휴 시간(ms/sec) 정밀 측정 |
 | 10 | `commander_tcp_dispatcher.cpp` | `CommanderTcpDispatcherNative.dll` | Winsock2 `FIONBIO` + `select()` + `recv()` ACK | 50~500대 PC 원격 제어 JSON 페이로드 논블로킹 송수신 |
 | 11 | `commander_ping_scanner.c` | `CommanderPingScannerNative.dll` | `IcmpSendEcho`, `SendARP`, 32스레드 C 풀, WoL UDP | 컴퓨터실 50~254대 병렬 생존/MAC 스캔 및 매직 패킷 송출 |
@@ -150,12 +150,12 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 ---
 
-## 7. 12대 DLL 통합 빌드 · 인스톨러 패키징 매트릭스
+## 7. 9대 핵심 DLL 통합 빌드 · 인스톨러 패키징 매트릭스
 
 | 컴파일 방식 | 실행 스크립트 | 산출 위치 |
 | :--- | :--- | :--- |
-| **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` (`--cpp-only` 래퍼) / `build.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (12개 DLL 자동 빌드 & 복사) |
-| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 12개 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.3.3.exe` & `PowerNetworkScheduler_Setup_v3.3.3.exe` |
-| **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (12개 DLL 전체 Unpacked Multi-File 배포) |
+| **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (9개 핵심 DLL 자동 빌드 & 복사) |
+| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 9개 핵심 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.5.0.exe` & `PowerNetworkScheduler_Setup_v3.5.0.exe` |
+| **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (9개 핵심 DLL Unpacked Multi-File 배포) |
 
 > **참고**: 상세 C ABI 시그니처와 개별 파라미터 규격은 [`docs/dll_specification.md`](./dll_specification.md)를 참조하십시오.

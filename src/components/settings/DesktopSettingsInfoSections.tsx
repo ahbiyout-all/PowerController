@@ -76,8 +76,8 @@ export const DesktopSettingsInfoSections: React.FC<DesktopSettingsInfoSectionsPr
         </div>
         <div className={`text-[11px] leading-relaxed ${secondaryText}`}>
           {L(
-            '배터리 잔량이 20% 이하로 떨어지면 플로팅 위젯의 투명도를 자동으로 낮추고 배터리 방전을 지연시킵니다.',
-            'Automatically dims floating widgets when battery drops below 20%.'
+            '배터리 잔량이 20% 이하로 떨어지면 플로팅 위젯의 투명도를 자동으로 낮춥니다 (모니터 하드웨어 밝기는 변경하지 않습니다).',
+            'Automatically lowers floating widget opacity when battery drops below 20% (does not change OS monitor brightness).'
           )}
         </div>
       </div>
@@ -100,8 +100,8 @@ export const DesktopSettingsInfoSections: React.FC<DesktopSettingsInfoSectionsPr
         </div>
         <div className={`text-[11px] leading-relaxed ${secondaryText}`}>
           {L(
-            '타이머 가동 중 지정된 시간 동안 입력이 없으면 Windows 세션을 자동으로 잠급니다(Win + L).',
-            'Automatically locks Windows session (Win + L) after idle timeout while a timer is active.'
+            '타이머 가동 중 지정된 시간 동안 입력이 없으면 Windows 세션을 자동으로 잠급니다(Win + L). 실제 OS 화면 잠금은 Windows 데스크톱 앱(PowerController.exe)에서만 동작합니다.',
+            'Automatically locks the Windows session (Win + L) after idle timeout while a timer is active. Real OS locking requires the Windows desktop app (PowerController.exe).'
           )}
         </div>
         <div className={`flex items-center justify-between gap-2 pt-1 border-t ${subtleDivider}`}>

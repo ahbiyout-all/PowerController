@@ -1,8 +1,15 @@
+import type { PowerSchedule } from '../types';
+import { countOverlappingRuleTimes, summarizeScheduleRules } from './uxHelpers';
 import type { AppLang } from './i18n';
 
-export type AlarmClockPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
+export type AlarmClockPosition =
+  | 'top-center'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-right'
+  | 'bottom-left';
 export type AlarmClockSize = 'sm' | 'md' | 'lg';
-export type AlarmClockDisplayMode = 'docked' | 'floating';
+export type AlarmClockDisplayMode = 'desktop-top' | 'floating' | 'docked';
 export type AlarmClockUrgency = 'idle' | 'running' | 'paused' | 'warning' | 'critical';
 
 export interface AlarmClockSettings {
@@ -23,8 +30,8 @@ export const ALARM_CLOCK_STORAGE_KEY = 'power_alarm_clock_settings_v1';
 
 export const DEFAULT_ALARM_CLOCK_SETTINGS: AlarmClockSettings = {
   enabled: true,
-  position: 'top-right',
-  displayMode: 'docked',
+  position: 'top-center',
+  displayMode: 'desktop-top',
   use24Hour: true,
   showSeconds: true,
   showDate: true,
@@ -36,14 +43,19 @@ export const DEFAULT_ALARM_CLOCK_SETTINGS: AlarmClockSettings = {
 };
 
 const VALID_POSITIONS: ReadonlyArray<AlarmClockPosition> = [
-  'top-right',
+  'top-center',
   'top-left',
+  'top-right',
   'bottom-right',
   'bottom-left',
 ];
 
 const VALID_SIZES: ReadonlyArray<AlarmClockSize> = ['sm', 'md', 'lg'];
-const VALID_DISPLAY_MODES: ReadonlyArray<AlarmClockDisplayMode> = ['docked', 'floating'];
+const VALID_DISPLAY_MODES: ReadonlyArray<AlarmClockDisplayMode> = [
+  'desktop-top',
+  'floating',
+  'docked',
+];
 
 export function clampAlarmClockOpacity(raw: unknown, fallback = 95): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
@@ -96,7 +108,24 @@ export function loadAlarmClockSettings(): AlarmClockSettings {
   try {
     const raw = localStorage.getItem(ALARM_CLOCK_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_ALARM_CLOCK_SETTINGS };
-    return normalizeAlarmClockSettings(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    const norm = normalizeAlarmClockSettings(parsed);
+    // Migrate untouched legacy v3.0-v3.3 docked top-right default cleanly to desktop-top top-center
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      (parsed as Record<string, unknown>).displayMode === 'docked'
+    ) {
+      return {
+        ...norm,
+        displayMode: 'desktop-top',
+        position:
+          (parsed as Record<string, unknown>).position === 'top-right'
+            ? 'top-center'
+            : norm.position,
+      };
+    }
+    return norm;
   } catch {
     return { ...DEFAULT_ALARM_CLOCK_SETTINGS };
   }
@@ -168,6 +197,8 @@ export function getAlarmClockPositionClass(
   topOffsetClass = 'top-3'
 ): string {
   switch (position) {
+    case 'top-center':
+      return `${topOffsetClass} left-1/2 -translate-x-1/2`;
     case 'top-left':
       return `${topOffsetClass} left-3`;
     case 'bottom-right':
@@ -186,4 +217,111 @@ export function formatShortCountdown(totalSeconds: number): string {
   const m = Math.floor((clamped % 3600) / 60);
   const s = clamped % 60;
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+export interface ClockDesktopRuleLike {
+  name?: string;
+  label?: string;
+  time?: string;
+  days?: Array<string | number>;
+  enabled?: boolean;
+  isActive?: boolean;
+}
+
+const DAY_STR_TO_NUM: Record<string, number> = {
+  '일': 0, Sun: 0, '0': 0,
+  '월': 1, Mon: 1, '1': 1,
+  '화': 2, Tue: 2, '2': 2,
+  '수': 3, Wed: 3, '3': 3,
+  '목': 4, Thu: 4, '4': 4,
+  '금': 5, Fri: 5, '5': 5,
+  '토': 6, Sat: 6, '6': 6,
+};
+
+function resolveAllowedDaysForRule(days: Array<string | number> | undefined): Set<number> {
+  if (!Array.isArray(days) || days.length === 0) {
+    return new Set([0, 1, 2, 3, 4, 5, 6]);
+  }
+  const tokens = days.map((d) => String(d).trim());
+  if (tokens.includes('매일') || tokens.includes('Daily')) {
+    return new Set([0, 1, 2, 3, 4, 5, 6]);
+  }
+  if (tokens.includes('평일') || tokens.includes('Weekdays')) {
+    return new Set([1, 2, 3, 4, 5]);
+  }
+  if (tokens.includes('주말') || tokens.includes('Weekends')) {
+    return new Set([0, 6]);
+  }
+  const parsed = new Set<number>();
+  for (const tok of tokens) {
+    if (tok in DAY_STR_TO_NUM) {
+      parsed.add(DAY_STR_TO_NUM[tok]);
+    }
+  }
+  return parsed.size > 0 ? parsed : new Set([0, 1, 2, 3, 4, 5, 6]);
+}
+
+export function computeNextAlarmForDesktopClock(
+  rules: ReadonlyArray<PowerSchedule | ClockDesktopRuleLike>,
+  now: Date = new Date()
+): { text: string; label: string } {
+  if (!rules || rules.length === 0) {
+    return { text: '', label: '' };
+  }
+
+  // Prefer PowerSchedule calculation when rules match PowerSchedule shape
+  const looksLikePowerSchedule = rules.some(
+    (r) => typeof (r as PowerSchedule).isActive === 'boolean' && 'type' in r
+  );
+  if (looksLikePowerSchedule) {
+    const psRules = rules as PowerSchedule[];
+    const summary = summarizeScheduleRules(psRules, now);
+    if (!summary.nextRule || !summary.nextDate) {
+      return { text: '', label: '' };
+    }
+    const hh = String(summary.nextDate.getHours()).padStart(2, '0');
+    const mm = String(summary.nextDate.getMinutes()).padStart(2, '0');
+    const hhmm = `${hh}:${mm}`;
+    const overlap = countOverlappingRuleTimes(psRules).get(hhmm) || 0;
+    return {
+      text: overlap > 1 ? `${hhmm} x${overlap}` : hhmm,
+      label: summary.nextRule.label || '',
+    };
+  }
+
+  let bestDate: Date | null = null;
+  let bestLabel = '';
+  const desktopRules = rules as ClockDesktopRuleLike[];
+  for (const rule of desktopRules) {
+    const enabled = typeof rule.enabled === 'boolean' ? rule.enabled : Boolean(rule.isActive);
+    if (!enabled) continue;
+    const [rawH, rawM] = String(rule.time || '00:00').split(':').map(Number);
+    const tgtH = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 0;
+    const tgtM = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+    const allowed = resolveAllowedDaysForRule(rule.days);
+    for (let i = 0; i <= 7; i++) {
+      const cand = new Date(now.getTime());
+      cand.setDate(cand.getDate() + i);
+      cand.setHours(tgtH, tgtM, 0, 0);
+      if (allowed.has(cand.getDay()) && cand.getTime() > now.getTime()) {
+        if (!bestDate || cand.getTime() < bestDate.getTime()) {
+          bestDate = cand;
+          bestLabel = rule.name || rule.label || '';
+        }
+        break;
+      }
+    }
+  }
+
+  if (!bestDate) {
+    return { text: '', label: '' };
+  }
+  const hh = String(bestDate.getHours()).padStart(2, '0');
+  const mm = String(bestDate.getMinutes()).padStart(2, '0');
+  const hhmm = `${hh}:${mm}`;
+  const overlap = countOverlappingRuleTimes(desktopRules).get(hhmm) || 0;
+  return {
+    text: overlap > 1 ? `${hhmm} x${overlap}` : hhmm,
+    label: bestLabel,
+  };
 }

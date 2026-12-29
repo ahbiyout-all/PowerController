@@ -17,16 +17,23 @@ import {
 } from '../utils/desktopHelpers';
 import type { ReleaseInfo } from '../components/GitHubUpdateBanner';
 import type { DesktopSoundTrigger } from './useDesktopSoundPrefs';
+import {
+  computeNextAlarmForDesktopClock,
+  normalizeAlarmClockSettings,
+  saveAlarmClockSettings,
+  type AlarmClockSettings,
+} from '../utils/alarmClockHelpers';
 
 export interface DesktopSecretStatus {
   configured: boolean;
   secretLength: number;
   fingerprint: string;
+  masterKeyRequired?: boolean;
 }
 
 export interface UseDesktopHostSyncParams {
   lockedRole: NativeAppRole | null;
-  activeApp: 'main' | 'network' | 'injector' | 'devices';
+  activeApp: 'main' | 'network';
   showSettingsModal: boolean;
   isTimerRunning: boolean;
   isTimerPaused: boolean;
@@ -51,6 +58,11 @@ export interface UseDesktopHostSyncParams {
   playSoundEffect: (trigger: DesktopSoundTrigger) => void;
   L: (ko: string, en: string) => string;
   showInAppToast: (msg: string) => void;
+  alarmClockSettings: AlarmClockSettings;
+  setAlarmClockSettings: React.Dispatch<React.SetStateAction<AlarmClockSettings>>;
+  rules: ScheduleRuleItem[];
+  currentLang: AppLang;
+  isLight: boolean;
 }
 
 export function useDesktopHostSync({
@@ -80,6 +92,11 @@ export function useDesktopHostSync({
   playSoundEffect,
   L,
   showInAppToast,
+  alarmClockSettings,
+  setAlarmClockSettings,
+  rules,
+  currentLang,
+  isLight,
 }: UseDesktopHostSyncParams) {
   const [pairingState, setPairingState] = useState<PairingState | null>(null);
   const [secretStatus, setSecretStatus] = useState<DesktopSecretStatus | null>(null);
@@ -341,6 +358,19 @@ export function useDesktopHostSync({
           ...prev.slice(0, 49),
         ]);
         showInAppToast(isEnNow ? `[Schedule] ${ruleName} (${ruleCmd})` : `[예약 실행] ${ruleName} (${ruleCmd})`);
+      } else if (ev === 'desktop_clock_action') {
+        setAlarmClockSettings((prev) => {
+          const updated = normalizeAlarmClockSettings({
+            ...prev,
+            ...(typeof payload.enabled === 'boolean' ? { enabled: payload.enabled } : {}),
+            ...(typeof payload.position === 'string' ? { position: payload.position } : {}),
+            ...(typeof payload.display_mode === 'string' ? { displayMode: payload.display_mode } : {}),
+            ...(typeof payload.use_24_hour === 'boolean' ? { use24Hour: payload.use_24_hour } : {}),
+            ...(typeof payload.show_seconds === 'boolean' ? { showSeconds: payload.show_seconds } : {}),
+          });
+          saveAlarmClockSettings(updated);
+          return updated;
+        });
       } else if (ev === 'auto_update_available') {
         const latestTag = String(payload.latest_tag || '').trim();
         if (latestTag) {
@@ -393,6 +423,7 @@ export function useDesktopHostSync({
           configured: Boolean(data.configured),
           secretLength: Number(data.secretLength || 0),
           fingerprint: String(data.fingerprint || ''),
+          masterKeyRequired: Boolean(data.masterKeyRequired),
         });
         if (typeof data.receiverEnabled === 'boolean') {
           setNetworkReceive(data.receiverEnabled);
@@ -404,7 +435,7 @@ export function useDesktopHostSync({
   };
 
   useEffect(() => {
-    if (activeApp === 'network' || activeApp === 'devices' || showSettingsModal || lockedRole === 'scheduler') {
+    if (activeApp === 'network' || showSettingsModal || lockedRole === 'scheduler') {
       void refreshSecretStatus();
     }
   }, [activeApp, showSettingsModal, lockedRole]);
@@ -504,6 +535,48 @@ export function useDesktopHostSync({
     }, 5000);
     return () => clearInterval(syncId);
   }, [isTimerRunning, isTimerPaused, powerMode, lockedRole]);
+
+  useEffect(() => {
+    if (!isCppWebView2Runtime() || lockedRole === 'scheduler') return;
+    const pushDesktopClock = () => {
+      const nextAlarm = alarmClockSettings.showNextAlarm
+        ? computeNextAlarmForDesktopClock(rules)
+        : { text: '', label: '' };
+      postCppHostRpc('sync_desktop_clock', {
+        enabled: alarmClockSettings.enabled,
+        position: alarmClockSettings.position,
+        display_mode: alarmClockSettings.displayMode,
+        use_24_hour: alarmClockSettings.use24Hour,
+        show_seconds: alarmClockSettings.showSeconds,
+        show_date: alarmClockSettings.showDate,
+        show_countdown: alarmClockSettings.showCountdown,
+        show_next_alarm: alarmClockSettings.showNextAlarm,
+        size: alarmClockSettings.size,
+        opacity: alarmClockSettings.opacity,
+        alarm_flash: alarmClockSettings.alarmFlash,
+        is_light: isLight,
+        lang: currentLang,
+        timer_running: isTimerRunning,
+        timer_paused: isTimerPaused,
+        remaining_seconds: remainingSecondsRef.current,
+        active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+        next_alarm_text: nextAlarm.text,
+        next_alarm_label: nextAlarm.label,
+      });
+    };
+    pushDesktopClock();
+    const refreshId = setInterval(pushDesktopClock, isTimerRunning ? 5000 : 30000);
+    return () => clearInterval(refreshId);
+  }, [
+    lockedRole,
+    alarmClockSettings,
+    rules,
+    isTimerRunning,
+    isTimerPaused,
+    powerMode,
+    currentLang,
+    isLight,
+  ]);
 
   const handleApprovePairing = async (reqId: string) => {
     if (!isCppWebView2Runtime()) return;

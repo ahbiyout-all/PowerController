@@ -412,7 +412,7 @@ int main(int argc, char** argv) {
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
-            "AhBiYout-all", "PowerController", "3.3.3", "PowerNetworkScheduler_Setup_"
+            "AhBiYout-all", "PowerController", "3.6.0", "PowerNetworkScheduler_Setup_"
         );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
@@ -423,7 +423,7 @@ int main(int argc, char** argv) {
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
                 req.asset_prefix = "PowerNetworkScheduler_Setup_";
-                req.current_version = "3.3.3";
+                req.current_version = "3.6.0";
                 req.relaunch_app = "PowerNetworkScheduler.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
@@ -435,7 +435,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.3.3)" : rel.error_message) << std::endl;
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.6.0)" : rel.error_message) << std::endl;
         return 0;
     }
 
@@ -973,7 +973,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::NetworkScheduler;
     host_cfg.app_title = "PowerNetworkScheduler v3.0 Commercial Control Tower";
-    host_cfg.app_version = "3.3.3";
+    host_cfg.app_version = "3.6.0";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.data_dir_name = "PowerNetworkScheduler";

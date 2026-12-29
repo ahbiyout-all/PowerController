@@ -116,35 +116,20 @@ test('TS-08: Express REST API integration suite (isolated temp data dir)', async
       assert.equal(updated.receiverEnabled, false);
     });
 
-    await t.test('TS-08-03: License demo-key and verify round-trip enforces HWID and rejects tampering', async () => {
+    await t.test('TS-08-03: Demo license issuance endpoint is removed and verify rejects invalid keys', async () => {
       const testHwid = 'PC30-AABB-CCDD-EEFF';
       const issueRes = await fetch(`${baseUrl}/api/license/demo-key`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tier: 'PRO', hwid: testHwid }),
       });
-      assert.equal(issueRes.status, 200);
-      const issued = (await issueRes.json()) as { ok: boolean; licenseKey: string };
-      assert.equal(issued.ok, true);
-      assert.match(issued.licenseKey, /^PCR3-PRO-50-/);
+      assert.equal(issueRes.status, 404);
 
-      const verifyOk = await fetch(`${baseUrl}/api/license/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licenseKey: issued.licenseKey, hwid: testHwid }),
-      });
-      assert.equal(verifyOk.status, 200);
-      const verified = (await verifyOk.json()) as { ok: boolean; license: { valid: boolean; tier: string; maxSeats: number } };
-      assert.equal(verified.ok, true);
-      assert.equal(verified.license.valid, true);
-      assert.equal(verified.license.tier, 'PRO');
-      assert.equal(verified.license.maxSeats, 50);
-
-      const tamperedKey = issued.licenseKey.slice(0, -1) + (issued.licenseKey.endsWith('A') ? 'B' : 'A');
+      const forgedKey = `PCR3-PRO-50-20271231-PC30AABBCCDDEEFF-${'A'.repeat(24)}`;
       const verifyBad = await fetch(`${baseUrl}/api/license/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ licenseKey: tamperedKey, hwid: testHwid }),
+        body: JSON.stringify({ licenseKey: forgedKey, hwid: testHwid }),
       });
       assert.equal(verifyBad.status, 400);
 

@@ -106,7 +106,7 @@ static void testSharedCrossLanguageVectors() {
 
 static void testStrictProtocolV3AndAntiReplay() {
     std::string secret = "TestVectorSiteSecret_01";
-    ReplayGuard guard(60, 120, 8192);
+    ReplayGuard guard;
     int64_t now = 1796100000;
 
     // 1. Reject legacy v2.9.2 packet cleanly
@@ -122,8 +122,12 @@ static void testStrictProtocolV3AndAntiReplay() {
     auto r_unsig = guard.verifyAndUnseal(unsigned_v3, secret, &now);
     PC_REQUIRE(!r_unsig.ok && r_unsig.status == VerifyStatus::MissingSignature);
 
-    // 3. Reject stale timestamp (> 60s skew)
-    auto stale_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now - 61);
+    // 3. Accept moderate LAN clock drift (90s), reject stale timestamp (> 300s skew)
+    auto drift_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now - 90);
+    auto r_drift = guard.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(drift_env), secret, &now);
+    PC_REQUIRE(r_drift.ok && r_drift.plaintext_json == "{\"cmd\":\"alarm\"}");
+
+    auto stale_env = CryptoV3::buildEnvelope("{\"cmd\":\"alarm\"}", secret, "PC30-1111", "127.0.0.1", now - 360);
     auto r_stale = guard.verifyAndUnseal(CryptoV3::serializeEnvelopeJson(stale_env), secret, &now);
     PC_REQUIRE(!r_stale.ok && r_stale.status == VerifyStatus::TimestampOutOfWindow);
 
@@ -145,7 +149,7 @@ static void testStrictProtocolV3AndAntiReplay() {
     auto r_tamper = guard.verifyAndUnseal(tampered_wire, secret, &now);
     PC_REQUIRE(!r_tamper.ok && r_tamper.status == VerifyStatus::InvalidHmac);
 
-    std::cout << "[PASS] Protocol v3.0 / v2.9.2 rejection / +/-60s Timestamp / Nonce Anti-Replay\n";
+    std::cout << "[PASS] Protocol v3.0 / v2.9.2 rejection / +/-300s Timestamp / Nonce Anti-Replay\n";
 }
 
 static void testHwidLicensingAndQuotas() {
@@ -309,8 +313,11 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     );
     PC_REQUIRE(send_rpc.find("\"ok\": true") != std::string::npos && send_rpc.find("Executed lock") != std::string::npos);
 
+    std::string demo_rpc = host.handleWebRpcMessage("{\"id\":\"5a\",\"method\":\"generate_demo_license\",\"tier\":\"PRO\"}");
+    PC_REQUIRE(demo_rpc.find("\"ok\": false") != std::string::npos);
+
     std::string sim_v2 = host.handleWebRpcMessage("{\"id\":\"5\",\"method\":\"simulate_replay_test\",\"scenario\":\"downgrade_v2\"}");
-    PC_REQUIRE(sim_v2.find("\"ok\": true") != std::string::npos);
+    PC_REQUIRE(sim_v2.find("\"ok\": false") != std::string::npos);
 
     std::string reset_rpc = host.handleWebRpcMessage("{\"id\":\"6\",\"method\":\"reset_to_trial\"}");
     PC_REQUIRE(reset_rpc.find("\"tier\": \"TRIAL\"") != std::string::npos);
@@ -331,9 +338,7 @@ static void testLoopbackTcpUdpTransportAndRpc() {
     PC_REQUIRE(sec_status.find(secret) == std::string::npos);  // Must not leak plaintext site secret
 
     std::string pin_rpc = host.handleWebRpcMessage("{\"id\":\"9\",\"method\":\"set_always_on_top\",\"enabled\":true}");
-    PC_REQUIRE(pin_rpc.find("\"ok\": true") != std::string::npos &&
-               pin_rpc.find("\"always_on_top\": false") != std::string::npos &&
-               !host.isAlwaysOnTop());
+    PC_REQUIRE(pin_rpc.find("\"ok\": false") != std::string::npos && !host.isAlwaysOnTop());
 
     std::string astart_rpc = host.handleWebRpcMessage("{\"id\":\"10\",\"method\":\"get_auto_start\"}");
     PC_REQUIRE(astart_rpc.find("\"ok\": true") != std::string::npos && astart_rpc.find("\"enabled\"") != std::string::npos);
@@ -905,18 +910,10 @@ static void testTrayStateAndHostControls() {
     PC_REQUIRE(jsonExtractInt64(idle_resp, "idle_ms").has_value());
 
     std::string bright_resp = host.handleWebRpcMessage("{\"id\":\"t4\",\"method\":\"set_display_brightness\",\"percent\":150}");
-    PC_REQUIRE(jsonExtractBool(bright_resp, "ok").has_value());
-#ifndef _WIN32
-    PC_REQUIRE(jsonExtractBool(bright_resp, "ok").value_or(false) == true);
-#endif
-    PC_REQUIRE(jsonExtractInt64(bright_resp, "percent").value_or(-1) == 100);
+    PC_REQUIRE(jsonExtractBool(bright_resp, "ok").value_or(true) == false);
 
     std::string mute_resp = host.handleWebRpcMessage("{\"id\":\"t5\",\"method\":\"set_system_mute\",\"muted\":true}");
-    PC_REQUIRE(jsonExtractBool(mute_resp, "ok").has_value());
-#ifndef _WIN32
-    PC_REQUIRE(jsonExtractBool(mute_resp, "ok").value_or(false) == true);
-#endif
-    PC_REQUIRE(jsonExtractBool(mute_resp, "muted").value_or(false) == true);
+    PC_REQUIRE(jsonExtractBool(mute_resp, "ok").value_or(true) == false);
 
     std::string sleep_prev_resp = host.handleWebRpcMessage("{\"id\":\"t6\",\"method\":\"set_sleep_prevention\",\"prevent_sleep\":true}");
     PC_REQUIRE(jsonExtractBool(sleep_prev_resp, "ok").value_or(false) == true);
@@ -924,14 +921,9 @@ static void testTrayStateAndHostControls() {
 
     PC_REQUIRE(hw.preShutdownSync());
 #ifdef _WIN32
-    // Headless Windows CI runners may have non-zero idle time, no DDC/CI monitor, and no audio endpoint.
     (void)hw.getSystemIdleMs();
-    (void)hw.setHardwareBrightness(45);
-    (void)hw.setMasterMute(false);
 #else
     PC_REQUIRE(hw.getSystemIdleMs() == 0);
-    PC_REQUIRE(hw.setHardwareBrightness(45));
-    PC_REQUIRE(hw.setMasterMute(false));
 #endif
     PC_REQUIRE(hw.setSleepPrevention(true, false));
     PC_REQUIRE(hw.setSleepPrevention(false, false));
@@ -979,6 +971,104 @@ void testTrayFormatter() {
     std::cout << "[PASS] Portable C++20 Tray Text Formatter (KO/EN, Client/Scheduler, Unicode)\n";
 }
 
+void testDesktopClockRpc() {
+    LicenseEngine lic("TestVendorSigningVector_2026");
+    TransportConfig tcfg;
+    NetV3Transport tr(lic, "DesktopClockTestSecret_2026", tcfg);
+    NativeHardwareSuite hw;
+    WebHostConfig hcfg;
+    hcfg.role = AppRole::ClientAgent;
+    hcfg.app_title = "PowerController v3.4.0 Desktop Clock Test";
+    Win32WebView2Host host(hcfg, lic, tr, hw);
+
+    DesktopClockConfig initial = host.desktopClockSnapshot();
+    PC_REQUIRE(initial.enabled == true);
+    PC_REQUIRE(initial.position == "top-center");
+    PC_REQUIRE(initial.display_mode == "desktop-top");
+    PC_REQUIRE(initial.opacity == 95);
+
+    // Clamp low opacity (20 -> 45), normalize legacy docked mode -> desktop-top, and sync active timer/next alarm
+    std::string sync1 = host.handleWebRpcMessage(
+        "{\"id\":\"dc1\",\"method\":\"sync_desktop_clock\",\"enabled\":true,\"position\":\"top-right\","
+        "\"display_mode\":\"docked\",\"use_24_hour\":false,\"show_seconds\":false,\"show_date\":true,"
+        "\"show_countdown\":true,\"show_next_alarm\":true,\"size\":\"lg\",\"opacity\":20,"
+        "\"alarm_flash\":true,\"is_light\":true,\"lang\":\"ko\",\"timer_running\":true,"
+        "\"timer_paused\":false,\"remaining_seconds\":3665,\"active_mode\":\"screenoff\","
+        "\"next_alarm_text\":\"18:30\",\"next_alarm_label\":\"Evening Shutdown\"}");
+    PC_REQUIRE(jsonExtractBool(sync1, "ok").value_or(false) == true);
+    PC_REQUIRE(jsonExtractInt64(sync1, "opacity").value_or(-1) == 45);
+    PC_REQUIRE(jsonExtractString(sync1, "position") == "top-right");
+    PC_REQUIRE(jsonExtractString(sync1, "display_mode") == "docked");
+    PC_REQUIRE(jsonExtractString(sync1, "size") == "lg");
+
+    // Partial update preserves previous fields while clamping high opacity (250 -> 100) and invalid modes -> desktop-top
+    std::string sync2 = host.handleWebRpcMessage(
+        "{\"id\":\"dc2\",\"method\":\"sync_desktop_clock\",\"opacity\":250,\"position\":\"invalid-pos\",\"display_mode\":\"legacy-invalid\"}");
+    PC_REQUIRE(jsonExtractBool(sync2, "ok").value_or(false) == true);
+    PC_REQUIRE(jsonExtractInt64(sync2, "opacity").value_or(-1) == 100);
+    PC_REQUIRE(jsonExtractString(sync2, "position") == "top-center");
+    PC_REQUIRE(jsonExtractString(sync2, "display_mode") == "desktop-top");
+
+    std::string get_resp = host.handleWebRpcMessage("{\"id\":\"dc3\",\"method\":\"get_desktop_clock\"}");
+    PC_REQUIRE(jsonExtractBool(get_resp, "ok").value_or(false) == true);
+    PC_REQUIRE(jsonExtractBool(get_resp, "timer_running").value_or(false) == true);
+    PC_REQUIRE(jsonExtractInt64(get_resp, "remaining_seconds").value_or(-1) == 3665);
+    PC_REQUIRE(jsonExtractString(get_resp, "next_alarm_text") == "18:30");
+
+    DesktopClockConfig snap = host.desktopClockSnapshot();
+    PC_REQUIRE(snap.opacity == 100);
+    PC_REQUIRE(snap.alarm_flash == true);
+    PC_REQUIRE(snap.active_mode == "screenoff");
+    PC_REQUIRE(snap.next_alarm_label == "Evening Shutdown");
+    PC_REQUIRE(snap.synced_steady_ms > 0);
+    std::cout << "[PASS] Desktop-Top Alarm Clock Overlay RPC Sync & Clamping\n";
+}
+
+void testDesktopClockRpcExpanded() {
+    LicenseEngine lic("TestVendorSigningVector_2026");
+    TransportConfig tcfg;
+    NetV3Transport tr(lic, "DesktopClockExpandedSecret_2026", tcfg);
+    NativeHardwareSuite hw;
+    WebHostConfig hcfg;
+    hcfg.role = AppRole::ClientAgent;
+    Win32WebView2Host host(hcfg, lic, tr, hw);
+
+    // Invalid size ("xl" -> "md"), negative remaining_seconds (-42 -> 0), EN + dark theme
+    std::string sync1 = host.handleWebRpcMessage(
+        "{\"id\":\"ex1\",\"method\":\"sync_desktop_clock\",\"size\":\"xl\",\"remaining_seconds\":-42,"
+        "\"lang\":\"en\",\"is_light\":false,\"timer_running\":true,\"timer_paused\":false,\"active_mode\":\"reboot\"}");
+    PC_REQUIRE(jsonExtractBool(sync1, "ok").value_or(false) == true);
+    PC_REQUIRE(jsonExtractString(sync1, "size") == "md");
+
+    DesktopClockConfig after1 = host.desktopClockSnapshot();
+    PC_REQUIRE(after1.remaining_seconds == 0);
+    PC_REQUIRE(after1.lang == "en");
+    PC_REQUIRE(after1.is_light == false);
+    PC_REQUIRE(after1.timer_running == true);
+    PC_REQUIRE(after1.active_mode == "reboot");
+
+    // Pause -> Resume -> Stop lifecycle transitions preserve lang/is_light across partial updates
+    std::string sync2 = host.handleWebRpcMessage(
+        "{\"id\":\"ex2\",\"method\":\"sync_desktop_clock\",\"timer_paused\":true,\"remaining_seconds\":125}");
+    PC_REQUIRE(jsonExtractBool(sync2, "ok").value_or(false) == true);
+    std::string get2 = host.handleWebRpcMessage("{\"id\":\"ex3\",\"method\":\"get_desktop_clock\"}");
+    PC_REQUIRE(jsonExtractBool(get2, "timer_paused").value_or(false) == true);
+    PC_REQUIRE(jsonExtractInt64(get2, "remaining_seconds").value_or(-1) == 125);
+    PC_REQUIRE(jsonExtractString(get2, "lang") == "en");
+    PC_REQUIRE(jsonExtractBool(get2, "is_light").value_or(true) == false);
+
+    // Stop clears running flag & resets remaining seconds
+    std::string sync3 = host.handleWebRpcMessage(
+        "{\"id\":\"ex4\",\"method\":\"sync_desktop_clock\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
+    PC_REQUIRE(jsonExtractBool(sync3, "ok").value_or(false) == true);
+    DesktopClockConfig after3 = host.desktopClockSnapshot();
+    PC_REQUIRE(after3.timer_running == false);
+    PC_REQUIRE(after3.timer_paused == false);
+    PC_REQUIRE(after3.remaining_seconds == 0);
+    PC_REQUIRE(after3.lang == "en");
+    std::cout << "[PASS] Desktop-Top Alarm Clock Expanded Edge Cases & Pause/Resume/Stop Lifecycle\n";
+}
+
 int main() {
     testCryptoVectors();
     testSharedCrossLanguageVectors();
@@ -990,6 +1080,8 @@ int main() {
     testDeepAuditRegressions();
     testTrayStateAndHostControls();
     testTrayFormatter();
+    testDesktopClockRpc();
+    testDesktopClockRpcExpanded();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED." << std::endl;
     return 0;
 }

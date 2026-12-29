@@ -1,8 +1,5 @@
 import type express from 'express';
-import {
-  issueCommercialDemoKeyServer,
-  validateCommercialLicenseKeyServer,
-} from './licenseVerifier';
+import { validateCommercialLicenseKeyServer } from './licenseVerifier';
 import { sanitizeText } from './networkUtils';
 import { serverHwid } from './lanTransport';
 import type { FleetRoutesContext } from './fleetRoutes';
@@ -57,6 +54,24 @@ export function registerFleetSecurityRoutes(router: express.Router, ctx: FleetRo
     }
 
     if (hasSecret) {
+      const providedMasterKey = typeof body.masterKey === 'string' ? body.masterKey.trim() : '';
+      if (securityManager.isMasterKeyRequired()) {
+        if (!providedMasterKey || !securityManager.verifyMasterKey(providedMasterKey)) {
+          res.status(403).json({
+            ok: false,
+            message: '관리자 확인 키가 올바르지 않습니다.',
+          });
+          return;
+        }
+      } else if (providedMasterKey.length > 0) {
+        res.status(400).json({
+          ok: false,
+          message:
+            '서버에 POWERCONTROLLER_MASTER_KEY가 설정되지 않아 관리자 확인 키를 검증할 수 없습니다. 입력란을 비우거나 서버 환경변수를 설정하세요.',
+        });
+        return;
+      }
+
       const nextSecret = sanitizeText(body.siteSecret, 128, '');
       if (nextSecret.length < 8) {
         res.status(400).json({ ok: false, message: 'Site Secret은 최소 8자 이상이어야 합니다.' });
@@ -77,17 +92,5 @@ export function registerFleetSecurityRoutes(router: express.Router, ctx: FleetRo
     const hwid = sanitizeText(body.hwid, 64, serverHwid());
     const license = validateCommercialLicenseKeyServer(rawKey, hwid, getCommercialSigningSecret());
     res.status(license.valid ? 200 : 400).json({ ok: license.valid, license, message: license.statusMessage });
-  });
-
-  router.post('/api/license/demo-key', (req, res) => {
-    const body = (req.body || {}) as Record<string, unknown>;
-    const tierRaw = sanitizeText(body.tier, 24, 'PRO');
-    const hwid = sanitizeText(body.hwid, 64, serverHwid());
-    const issued = issueCommercialDemoKeyServer(tierRaw, hwid, getCommercialSigningSecret());
-    if (!issued.ok) {
-      res.status(400).json(issued);
-      return;
-    }
-    res.json(issued);
   });
 }

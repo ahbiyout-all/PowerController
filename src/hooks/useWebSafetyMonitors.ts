@@ -174,8 +174,10 @@ export function useWebSafetyMonitors({
 
   // System Idle Detection & Auto-Lock Session while Timer is Running
   useEffect(() => {
+    let lockedForCurrentIdle = false;
     const handleUserActivity = () => {
       lastUserActivityRef.current = Date.now();
+      lockedForCurrentIdle = false;
     };
 
     window.addEventListener('mousemove', handleUserActivity);
@@ -187,26 +189,34 @@ export function useWebSafetyMonitors({
     let cancelled = false;
     let idlePollInFlight = false;
     const triggerWebAutoLock = () => {
-      setIsDesktopLocked(true);
+      if (lockedForCurrentIdle) return;
+      lockedForCurrentIdle = true;
       if (isCppWebView2Runtime()) {
         postCppHostRpc('lock_workstation');
-      }
-      if (soundEnabled) {
-        soundEngine.play(soundTheme, 'warningTick');
-      }
-      if (lang === 'en') {
+        if (soundEnabled) {
+          soundEngine.play(soundTheme, 'warningTick');
+        }
         addLog(
-          `[Auto-Lock] Desktop session automatically locked due to system idle (${idleLockMinutes}m) while timer is running.`
+          lang === 'en'
+            ? `[Auto-Lock] Requested Windows OS session lock after ${idleLockMinutes}m idle.`
+            : `[자동 화면 잠금] 유휴 상태(${idleLockMinutes}분)가 감지되어 Windows OS 세션 잠금을 요청했습니다.`
         );
       } else {
+        lastUserActivityRef.current = Date.now();
+        lockedForCurrentIdle = false;
         addLog(
-          `[자동 화면 잠금] 타이머 가동 중 유휴 상태(${idleLockMinutes}분)가 감지되어 데스크톱 세션을 안전하게 잠갔습니다.`
+          lang === 'en'
+            ? `[Auto-Lock] Idle (${idleLockMinutes}m) detected — real OS lock requires the Windows desktop app.`
+            : `[자동 화면 잠금] 유휴 상태(${idleLockMinutes}분) 감지 — 실제 OS 화면 잠금은 Windows 설치형 앱에서 동작합니다.`
         );
       }
     };
 
     const idleInterval = setInterval(() => {
-      if (cancelled || isDesktopShellActive || !idleLockEnabled || timerState !== 'running' || isDesktopLocked) return;
+      if (cancelled || isDesktopShellActive || !idleLockEnabled || timerState !== 'running' || isDesktopLocked) {
+        lockedForCurrentIdle = false;
+        return;
+      }
       const threshold = idleLockMinutes * 60 * 1000;
       if (isCppWebView2Runtime()) {
         if (idlePollInFlight) return;
@@ -216,13 +226,18 @@ export function useWebSafetyMonitors({
             if (cancelled) return;
             const nativeIdleMs = typeof resp?.idle_ms === 'number' ? resp.idle_ms : null;
             const elapsed = nativeIdleMs !== null ? nativeIdleMs : Date.now() - lastUserActivityRef.current;
-            if (elapsed >= threshold) {
+            if (elapsed < threshold) {
+              lockedForCurrentIdle = false;
+            } else {
               triggerWebAutoLock();
             }
           })
           .catch(() => {
             if (cancelled) return;
-            if (Date.now() - lastUserActivityRef.current >= threshold) {
+            const elapsed = Date.now() - lastUserActivityRef.current;
+            if (elapsed < threshold) {
+              lockedForCurrentIdle = false;
+            } else {
               triggerWebAutoLock();
             }
           })
@@ -248,26 +263,11 @@ export function useWebSafetyMonitors({
     };
   }, [isDesktopShellActive, idleLockEnabled, idleLockMinutes, timerState, isDesktopLocked, soundEnabled, soundTheme, lang]);
 
-  // Keydown listener for unlocking desktop screen
+  // Clear stale lock flag since in-app lock overlay was removed in v3.5.0
   useEffect(() => {
     if (!isDesktopLocked) return;
-    const handleUnlockKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-        setIsDesktopLocked(false);
-        lastUserActivityRef.current = Date.now();
-        if (soundEnabled) {
-          soundEngine.play(soundTheme, 'actionSuccess');
-        }
-        if (lang === 'en') {
-          addLog('[Session Unlocked] Desktop session unlocked via keyboard.');
-        } else {
-          addLog('[세션 잠금 해제] 키보드 입력으로 화면 잠금이 정상 해제되었습니다.');
-        }
-      }
-    };
-    window.addEventListener('keydown', handleUnlockKey);
-    return () => window.removeEventListener('keydown', handleUnlockKey);
-  }, [isDesktopLocked, soundEnabled, soundTheme, lang]);
+    setIsDesktopLocked(false);
+  }, [isDesktopLocked]);
 
   const unlockDesktopManually = () => {
     setIsDesktopLocked(false);
