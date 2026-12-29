@@ -798,9 +798,9 @@ void paintDesktopClockOverlay(HWND hwnd, DesktopClockWndState* st) {
         SetTextColor(memdc, muted_col);
         SIZE sz{};
         GetTextExtentPoint32W(memdc, date_buf, static_cast<int>(wcslen(date_buf)), &sz);
-        RECT dr{cursor_x, 0, std::min(w - 10, cursor_x + sz.cx + 4), h};
+        RECT dr{cursor_x, 0, std::min(w - 10, cursor_x + static_cast<int>(sz.cx) + 4), h};
         DrawTextW(memdc, date_buf, -1, &dr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        cursor_x += sz.cx + 10;
+        cursor_x += static_cast<int>(sz.cx) + 10;
         SelectObject(memdc, old_f);
     }
 
