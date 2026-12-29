@@ -9,9 +9,9 @@ Propagates version from package.json to all codebase, installer, C++, and doc fi
   - cpp/include/pc_v3/win32_webview2_host.hpp, cpp/include/pc_v3/self_updater.hpp, cpp/src/self_updater.cpp
   - cpp/apps/power_controller_main.cpp, cpp/apps/network_scheduler_main.cpp
   - Register_Firewall_Rules.bat, build_cpp.bat, scripts/build_packages.py, scripts/clean_github_release_assets.py
-  - scripts/build_all_platforms.bat, push_to_github.sh, push_to_github.ps1, github_sync.py
+  - scripts/build_all_platforms.bat
   - .github/workflows/release.yml
-  - docs/PATCHNOTES.md & docs/patch_notes.md
+  - docs/PATCHNOTES.md, docs/patch_notes.md & README.md
 """
 
 import json
@@ -40,7 +40,7 @@ def sync_versions():
     pkg_path = os.path.join(ROOT_DIR, "package.json")
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg_data = json.load(f)
-    version = pkg_data.get("version", "3.6.0").strip()
+    version = pkg_data.get("version", "3.6.1").strip()
     major_minor = ".".join(version.split(".")[:2])
     print(f"[*] Base Version (package.json SSOT): v{version}")
 
@@ -148,27 +148,6 @@ def sync_versions():
         lambda s: re.sub(r'wcscpy\(ver, L"[^"]+"\);', f'wcscpy(ver, L"{version}");', s),
     )
     update_file(
-        "push_to_github.sh",
-        lambda s: re.sub(
-            r'\|\| echo "[^"]+"',
-            f'|| echo "{version}"',
-            re.sub(r'^APP_VER="[^"]+"', f'APP_VER="{version}"', s, flags=re.MULTILINE),
-        ),
-    )
-    update_file(
-        "push_to_github.ps1",
-        lambda s: re.sub(
-            r'\$appVersion\s*=\s*"[^"]+"',
-            f'$appVersion = "{version}"',
-            s,
-            count=1,
-        ),
-    )
-    update_file(
-        "github_sync.py",
-        lambda s: re.sub(r'return "\d+\.\d+\.\d+"', f'return "{version}"', s),
-    )
-    update_file(
         "build_cpp.bat",
         lambda s: re.sub(
             r'(PowerController Commercial v)\d+\.\d+\.\d+',
@@ -226,17 +205,23 @@ def sync_versions():
     update_file(
         "README.md",
         lambda s: re.sub(
-            r'PowerController_Setup_v\d+\.\d+\.\d+\.exe',
-            f'PowerController_Setup_v{version}.exe',
+            r'git tag v\d+\.\d+\.\d+ && git push origin main v\d+\.\d+\.\d+',
+            f'git tag v{version} && git push origin main v{version}',
             re.sub(
-                r'PowerNetworkScheduler_Setup_v\d+\.\d+\.\d+\.exe',
-                f'PowerNetworkScheduler_Setup_v{version}.exe',
+                r'(`package\.json`의 버전\(`)\d+\.\d+\.\d+(`\))',
+                rf'\g<1>{version}\g<2>',
                 re.sub(
-                    r'^# PowerController v\d+\.\d+\.\d+',
-                    f'# PowerController v{version}',
-                    s,
-                    count=1,
-                    flags=re.MULTILINE,
+                    r'PowerController v\d+\.\d+\.\d+',
+                    f'PowerController v{version}',
+                    re.sub(
+                        r'PowerController_Setup_v\d+\.\d+\.\d+\.exe',
+                        f'PowerController_Setup_v{version}.exe',
+                        re.sub(
+                            r'PowerNetworkScheduler_Setup_v\d+\.\d+\.\d+\.exe',
+                            f'PowerNetworkScheduler_Setup_v{version}.exe',
+                            s,
+                        ),
+                    ),
                 ),
             ),
         ),

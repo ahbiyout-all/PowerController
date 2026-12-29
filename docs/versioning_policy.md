@@ -44,7 +44,7 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 ### 2️⃣ MINOR 버전 (`x.Y.0`) - 신규 기능 및 대규모 모듈 추가
 * **정의**: 기존 기능과의 **하위 호환성을 100% 유지하면서 새로운 주요 기능(Features)이나 인터페이스 확장이 추가**되었을 때 증가합니다.
 * **증가 시점 (Triggers)**:
-  1. 새로운 사용자 인터페이스 모듈/컴포넌트 추가 (예: 상단고정 컴팩트 위젯 5종 테마 및 실시간 커스터마이저 탑재)
+  1. 새로운 사용자 인터페이스 모듈/컴포넌트 추가 (예: 상단고정 컴팩트 위젯 커스터마이저 및 데스크탑 시계 오버레이 탑재)
   2. 새로운 독립 편의 기능 추가 (예: 매 정각 알림 차임벨 기능, 부팅/시작 시 오늘 예약 작업 브리핑 모달)
   3. 새로운 전원 제어 모드 및 예약 방식 신설 (예: 알람 모드, 10대 인기 스케줄 스마트 프리셋 통합)
   4. 설정 관리 트랜잭션/버퍼링 로직 신설 (예: 환경설정 취소/적용 안전 분리)
@@ -76,19 +76,19 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
           ┌───────────────────────┼───────────────────────┐
           ▼                       ▼                       ▼
 ┌───────────────────┐   ┌───────────────────┐   ┌───────────────────┐
-│ C++20 & Python    │   │ Inno Setup & 빌더 │   │ React UI & 문서   │
+│ C++20 & 빌더      │   │ Inno Setup & CI   │   │ React UI & 문서   │
 │ - cpp/apps/*.cpp  │   │ - PowerController │   │ - src/types.ts    │
 │ - win32_host.hpp  │   │   .iss / Net.iss  │   │ - index.html      │
-│ - main/installer  │   │ - version_*.txt   │   │ - PATCHNOTES/패치 │
+│ - self_updater.*  │   │ - build_packages  │   │ - PATCHNOTES/패치 │
 └───────────────────┘   └───────────────────┘   └───────────────────┘
 ```
 
 ### 🛠️ 버전 승격 체크리스트
 1. **변경 규모 분석**: 발생한 작업이 MAJOR / MINOR / PATCH 중 어느 규모에 해당하는지 결정.
 2. **`package.json` 버전 수정**: `version` 필드를 신규 버전 번호로 갱신.
-3. **일괄 동기화 스크립트 실행**: `python scripts/sync_version.py`를 통해 모든 코드 및 메타데이터(`package.json`, `src/types.ts`, C++ 앱/`win32_webview2_host.hpp`/`self_updater.hpp`/`.cpp`, Python 앱/빌드 스크립트, `.iss`, `build.bat`/`build_cpp.bat`, `.github/workflows/release.yml`, `push_to_github.*`, 패치노트, `README.md`, 버전 리소스) 동기화.
-4. **`docs/patch_notes.md` 기록**: 신규 버전 번호, 릴리즈 일자, 변경 내역(Features, Improvements, Fixes) 작성.
-5. **GitHub 커밋 & 태그 푸시**: `push_to_github.bat`을 실행하여 `git tag -a vX.Y.Z` 자동 생성 및 GitHub Releases 배포.
+3. **일괄 동기화 스크립트 실행**: `python scripts/sync_version.py`를 통해 모든 코드 및 메타데이터(`package.json`, `src/types.ts`, C++ 앱/`win32_webview2_host.hpp`/`self_updater.hpp`/`.cpp`, `scripts/build_packages.py`/`clean_github_release_assets.py`, `.iss`, `build_cpp.bat`, `.github/workflows/release.yml`, 패치노트, `README.md`, `index.html`/`manifest.json`) 동기화.
+4. **`docs/patch_notes.md` & `docs/PATCHNOTES.md` 기록**: 신규 버전 번호, 릴리즈 일자, 변경 내역(Features, Improvements, Fixes) 작성.
+5. **GitHub 커밋 & 태그 푸시**: `git tag -a vX.Y.Z` 생성 후 `git push origin main vX.Y.Z`로 GitHub Releases 배포 트리거.
 
 ---
 
@@ -96,6 +96,9 @@ $$\text{Version} = \mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 | 버전 | 분류 (Tier) | 릴리즈 일자 | 핵심 변경 요약 |
 | :--- | :--- | :--- | :--- |
+| **v3.6.1** | **PATCH** | 2026-12-29 | 전수 자아성찰(Deep Audit) & 문서/버전 SSOT 일원화: Win32 `paintDesktopClockOverlay` `std::min(int, long)` MSVC/MinGW 컴파일 오류 수정(`static_cast<int>(sz.cx)`), `sync_timer_state` 호출 시 `DesktopClockConfig` 즉시 동기화, Web 대기(`idle`) 정시 예약 실시간 카운트다운 sync/reset, `POWERCONTROLLER_MASTER_KEY` 상수시간 검증 + Web/Desktop `masterKeyRequired` 조건부 운영자 확인 키 입력 UI, 웹 `TopRightAlarmClock` 규칙 전달, 요일 멀티 선택/빈 제목 검증/클립보드 오류 안내, `9대 핵심 DLL` 문서·패키징 메타데이터 일치화, `TS-47-01`·`TS-08-05` 회귀 테스트 추가 (`101/101` 단위 · `6/6` API · C++20 `12/12`) |
+| **v3.6.0** | **MINOR** | 2026-12-29 | 데드 C++ RPC·스텁(`set_always_on_top`, `set_display_brightness`, `set_system_mute`, `setHardwareBrightness`, `setMasterMute`) 및 Eco 밝기 오해 문구 제거, 미사용 npm 패키지(`@google/genai`, `dotenv`, `recharts`) 제거, 컴팩트 위젯(`standard`/`minimal_bar`)·폰트(4종)·중복 푸터 단순화, `PCR3` 공유 비밀키 검증 한계 정직 고지 |
+| **v3.5.0** | **MINOR** | 2026-12-29 | 실효성·보안 대규모 정리 & 경량화: 가짜 잠금 오버레이·중복 제어 창·`POST /api/license/demo-key`·공격 시뮬레이션 버튼·레거시 Python/Tkinter 스택·`scriptGenerators`·저가치 컴포넌트 및 3종 DLL(`DiskFlush`/`AudioDimmer`/`DisplayDdc`) 제거(9대 핵심 DLL 정예화), `ReplayGuard` `±300s / 600s TTL` 완화, 사운드 테마 2종 단순화 |
 | **v3.4.0** | **MINOR** | 2026-12-28 | 알람 시계 OS 데스크탑 상단 독립 오버레이 전환: Windows 데스크탑(`PowerController.exe`)용 `WS_EX_TOPMOST \| WS_EX_TOOLWINDOW \| WS_EX_LAYERED \| WS_EX_NOACTIVATE` + `SPI_GETWORKAREA` 기반 GDI 더블버퍼 오버레이(트레이 상주 유지·드래그·더블클릭 복원·우클릭 메뉴), 앱 탭 내부 시계 제거, `sync_desktop_clock`/`get_desktop_clock`/`desktop_clock_action` WebView2 양방향 동기화, Web/Desktop 공용 `computeNextAlarmForDesktopClock`, 확장 생명주기·백업 테스트, Backup Schema v1/프로토콜 v3.0 100% 호환 (`TS-18`, `TS-45`, `TS-46`, `BK-11`, `111/111` 단위 · `5/5` API · C++20 `12/12`) |
 | **v3.3.3** | **PATCH** | 2026-12-28 | 전수 자아성찰(Deep Audit) 매니페스트 검증·다운로드/모달/브리지/C++20 결함 수정 & `docs/` 일원화: `validateReleaseManifest` 및 `classifyUpdateError`, `UPDATE_STATUS_SYNC_EVENT` Web Settings 실시간 상태/오류 배너, Desktop `checkError`/`manifestWarning` 전달, `Escape` 모달 격리, `assetMissing` 404 URL 차단, 진행률 클램핑, 클립보드 예외/타이머 정리, 오류 메시지 중복 제거, 배너 URL 검증, RPC 키 보호, `self_updater.cpp` 부분 파일 정리/고유 프로브/단일 폴백 UAC 프롬프트, `docs/` 13개 가이드 `v3.3.3` 동기화 (`TS-43`~`TS-44`, `108/108` 단위 · `5/5` API · C++20 `10/10`) |
 | **v3.3.2** | **PATCH** | 2026-12-28 | 자동 업데이트 Windows 복원력 강화: Win10 TLS 1.3(`0x2000`) 강제 제거(OS 기본 협상 + TLS 1.2 폴백), `NO_PROXY` 우회 재시도, `isWritableDirectory` 실제 쓰기 프로브, `github-production-release-asset-<hex>.s3.amazonaws.com` 정밀 허용, `checkError` UI 노출 (`TS-42-02`, `106/106`) |

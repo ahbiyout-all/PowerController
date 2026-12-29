@@ -1,17 +1,17 @@
 # PowerController 개발 가이드 (Development Documentation)
 
-이 문서는 **PowerController v3.4.0 Commercial**의 C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어 엔진, 양방향 JSON-RPC 브리지 및 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
+이 문서는 **PowerController v3.6.1 Commercial**의 C++20 Win32+WebView2 하이브리드 아키텍처, `/cpp/` 코어 엔진, 양방향 JSON-RPC 브리지 및 개발 환경 구축 방법을 안내하는 기술 문서입니다. 
 
 ---
 
 ## 1. 프로젝트 개요 (Overview)
 
-PowerController v3.4.0은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
+PowerController v3.6.1은 초경량 네이티브 C++20 윈도우 호스트와 모던 웹 인터페이스를 결합한 **상용 Win32 + Microsoft Edge WebView2 하이브리드 애플리케이션**입니다.
 *   **프론트엔드**: React 19 + Vite (`^6.4.6`) + TypeScript + Tailwind CSS v4 기반 SPA (`dist/index.html`로 번들링되어 WebView2 내장 렌더링) + `src/utils/protocolV3.ts` / `licenseV3.ts` (RPC·API 클라이언트) / `cppWebViewBridge.ts` / `uxHelpers.ts`. 최초 실행 기본 테마는 `beige`이며 이모지 없는 고대비 UI를 사용합니다.
-*   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`, `860×630` 일반 사용자 유틸리티) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`, 50대 LAN 관제 타워) — Win32 COM + WebView2 환경과 12대 순수 창작 C/C++ DLL(`NativeHardwareSuite`) 직결 구동.
-*   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `/api/fleet/rules*`, `/api/fleet/timer-control`, `/api/fleet/pending-queue`, `isAllowedLanIpv4` SSRF 가드), 5초 주기 25s stale 호스트 리퍼, RFC 6455 `/ws/fleet` 실시간 WebSocket 허브(CSWSH 검증 및 Ping/Pong 에코), CSPRNG 시크릿 저장소(`/api/fleet/security`) 및 서버 전용 `PCR3` 라이선스 검증·데모 발급(`/api/license/verify`, `/api/license/demo-key`) 제공.
+*   **백그라운드 & 네이티브 데스크톱 호스트 (`C++20`)**: `PowerController.exe` (`cpp/apps/power_controller_main.cpp`, `860×630` 일반 사용자 유틸리티) 및 `PowerNetworkScheduler.exe` (`cpp/apps/network_scheduler_main.cpp`, 50대 LAN 관제 타워) — Win32 COM + WebView2 환경과 **9대 핵심 순수 창작 C++ DLL(`NativeHardwareSuite`)** 직결 구동.
+*   **Express 서버 브리지 (`server.ts`)**: Express v4 (`^4.22.3`) 기반 실 LAN 폴링/배치(`/api/fleet/poll`, `/api/fleet/dispatch`, `/api/fleet/rules*`, `/api/fleet/timer-control`, `/api/fleet/pending-queue`, `isAllowedLanIpv4` SSRF 가드), 5초 주기 25s stale 호스트 리퍼, RFC 6455 `/ws/fleet` 실시간 WebSocket 허브(CSWSH 검증 및 Ping/Pong 에코), CSPRNG 시크릿 저장소(`/api/fleet/security`, 선택적 `POWERCONTROLLER_MASTER_KEY` 상수시간 확인 키 보호) 및 서버 전용 `PCR3` 라이선스 검증(`/api/license/verify`) 제공.
 *   **데이터 지속성 아키텍처**: `Win32WebView2Host::writableDataPath()` 기반 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 경로 격리(`WebView2Cache`, `.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`)와 동일 PC 공유 앵커(`%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`)로 `Program Files` UAC 권한 오류 원천 해결 (`portable.flag` 존재 시 실행 폴더 저장).
-*   **Commercial v3.0 암호화 & 연결·라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256, 깊이 인식 JSON 파서, NIST P-256 ECDH + 4자리 SAS 페어링), `ReplayGuard` (`±60s` UTC / `8192` 논스 캐시, `v2.9.x` 차단), `NetV3Transport` (TCP `9988` 에이전트 / TCP `9989` 상시 세션 / TCP `9990` 페어링 허브 / UDP `9985`/`9986` 다중 NIC, 시크릿 회전 시 세션 즉시 종료, 오프라인 대기 큐), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
+*   **Commercial v3.0 암호화 & 연결·라이선스 파이프라인**: `CryptoV3` (`[16B Salt][32B HMAC][XOR Cipher]`, Canonical HMAC-SHA256, 깊이 인식 JSON 파서, NIST P-256 ECDH + 4자리 SAS 페어링), `ReplayGuard` (`±300s` UTC / `600s` TTL / `8192` 논스 캐시, `v2.9.x` 차단), `NetV3Transport` (TCP `9988` 에이전트 / TCP `9989` 상시 세션 / TCP `9990` 페어링 허브 / UDP `9985`/`9986` 다중 NIC, 시크릿 회전 시 세션 즉시 종료, 오프라인 대기 큐), HWID 바인딩 `LicenseEngine` (`PCR3`, Trial 5대 / Pro 50대 / Enterprise 무제한).
 *   **배포 패키징 엔진**: CMake + Visual Studio/MinGW (`scripts/build_packages.py --cpp-only` / 얇은 래퍼 `build_cpp.bat`) + `scripts/build_packages.py` + Windows 표준 Inno Setup 6 이중 인스톨러(`PowerController.iss`, `PowerNetworkScheduler.iss`).
 *   **라이선스 체계**: 한국어 및 영어 2종류 표준 약관(`docs/LICENSE_ko.txt`, `docs/LICENSE_en.txt`) 및 상용 HWID 라이선스 모델 병행.
 *   **버전 관리 표준**: Semantic Versioning 2.0.0 (MAJOR.MINOR.PATCH) 3단계 규약 준수.
@@ -21,7 +21,7 @@ PowerController v3.4.0은 초경량 네이티브 C++20 윈도우 호스트와 �
 ## 2. 프로젝트 폴더 구조 (Directory Structure)
 
 ```text
-├── cpp/                          # Commercial v3.4.0 C++20 Win32 + WebView2 네이티브 코어
+├── cpp/                          # Commercial v3.6.1 C++20 Win32 + WebView2 네이티브 코어
 │   ├── include/pc_v3/            # crypto_v3.hpp, license_engine.hpp, net_v3_transport.hpp, system_telemetry.hpp, win32_webview2_host.hpp
 │   ├── src/                      # SHA-256/HMAC/Seal/ReplayGuard, HWID 라이선스, 소켓, 실측 OS 텔레메트리(active_processes), WebView2 COM 호스트
 │   ├── apps/                     # power_controller_main.cpp (수신기), network_scheduler_main.cpp (관제 타워)
@@ -30,24 +30,25 @@ PowerController v3.4.0은 초경량 네이티브 C++20 윈도우 호스트와 �
 ├── src/                          # React + TypeScript 프론트엔드 소스코드
 │   ├── components/               # UI 컴포넌트 (timer/*[PreShutdownGuardCard, AutoDeferAlertBanner 등], desktop/, compact/, update/, settings/, scheduler/, fleet/, LabNetworkFleetPanel, TopRightAlarmClock, DesktopAppView 등)
 │   ├── hooks/                    # useSystemTelemetry, usePreShutdownGuards, useCommercialSecurity, useWebSafetyMonitors, useDesktopController, useCompactWidgetPrefs, useBackupRestoreSync, useLabNetworkFleet 등
-│   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, uxHelpers.ts, quickPresets.ts, scheduleTimeline.ts, preShutdownGuards.ts, scripts/*, backup/*, scriptGenerators.ts, backupHelpers.ts
-│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.4.0', DraftSettingsState 등)
+│   ├── utils/                    # i18n.ts, protocolV3.ts, licenseV3.ts, cppWebViewBridge.ts, uxHelpers.ts, quickPresets.ts, scheduleTimeline.ts, preShutdownGuards.ts, backup/*, backupHelpers.ts
+│   ├── types.ts                  # 전체 앱 공용 TypeScript 타입 정의 (APP_VERSION='3.6.1', DraftSettingsState 등)
 │   ├── App.tsx                   # 메인 애플리케이션 상태 관리 및 WebView2 RPC 연동
 │   └── index.css                 # Tailwind CSS 글로벌 스타일시트
-├── native/                       # 12대 순수 창작 저수준 C++(`extern "C"` ABI) 네이티브 DLL 소스
-│   └── ... (PowerCoreNative, NetBeaconEngine, FirewallNative, SysPowerHook, ScheduleCrypto, PowerExecNative 등)
+├── native/                       # 9대 핵심 순수 창작 저수준 C++(`extern "C"` ABI) 네이티브 DLL 소스
+│   └── ... (PowerCoreNative, NetBeaconEngine, FirewallNative, SysPowerHook, ScheduleCrypto, LowLevelInputIdleNative, CommanderTcpDispatcherNative, CommanderPingScannerNative, PowerExecNative)
 ├── docs/                         # 공식 기술 및 사용자 문서 폴더 (SemVer 체계)
 ├── scripts/                      # sync_version.py, build_packages.py, clean_github_release_assets.py
 ├── build_cpp.bat                 # scripts/build_packages.py --cpp-only 호출용 얇은 래퍼
 ├── PowerController.iss           # 일반 사용자용 Inno Setup 6 인스톨러 스크립트
 ├── PowerNetworkScheduler.iss     # 50대 네트워크 관제용 Inno Setup 6 인스톨러 스크립트
 ├── server.ts                     # Express v4 + Vite 개발 서버 및 실 LAN/라이선스/시스템 상태 API
-├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.4.0")
+├── package.json                  # Node.js 패키지 의존성 및 단일 버전 원천 ("version": "3.6.1")
 └── vite.config.ts                # Vite 번들러 설정 (base: './' WebView2 상대 경로)
+```
 
 ---
 
-## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.4.0)
+## 3. 핵심 아키텍처 및 연동 흐름 (System Architecture v3.6.1)
 
 ```
 ┌──────────────────────────────────────────┐   WebView2 RPC    ┌──────────────────────────────────────────┐
@@ -55,7 +56,7 @@ PowerController v3.4.0은 초경량 네이티브 C++20 윈도우 호스트와 �
 │  - real-time timer · 50대 관제 · 페어링  │  postMessage      │  - CryptoV3 (P-256 ECDH + SAS + Replay)│
 │  - 상용 HWID 라이선스 모달 (PCR3)        │  + HostEvents     │  - LicenseEngine (5 / 50 / Unlimited)    │
 │  - protocolV3.ts / licenseV3.ts          │                   │  - NetV3Transport (TCP 9988/9/90,UDP 5/6)│
-│  - cppWebViewBridge.ts                   │                   │  - 12종 Native DLL + %LOCALAPPDATA% 격리  │
+│  - cppWebViewBridge.ts                   │                   │  - 9대 핵심 Native DLL + %LOCALAPPDATA%  │
 └──────────────────────────────────────────┘                   └──────────────────────────────────────────┘
 ```
 
@@ -100,26 +101,27 @@ export interface DraftSettingsState {
     *   E5(659.25Hz) ➔ C5(523.25Hz) ➔ D5(587.33Hz) ➔ G4(392.00Hz)로 이어지는 4음계 웨스트민스터 차임 리프를 감쇠 합성하여 재생합니다.
 
 ### D. 강제 종료 플래그 (`/f`) 및 프로세스 보호 파이프라인
-*   **C++20 코어 (`power_controller_main.cpp`, `PowerExecNative.dll`)**: `state.prefs.force_close`(기본값 `true`)를 `agent_prefs.json`에 영속화하고, `DiskFlushNative::NativePreShutdownSync()` 직후 `PowerExecNative::NativeExecuteSystemShutdown(..., force=true, ...)` 및 `EWX_FORCE` 네이티브 전원 API를 호출해 서브프로세스 없이 즉시 집행합니다.
-*   **React & WebView2 동기화**: 타이머 화면 퀵 체크박스, 환경설정 모달, 가상 시뮬레이터 배지 및 `save_agent_prefs` / `sync_timer_state` RPC 간 실시간 동기화를 유지합니다. *(레거시 Python 폴백 `main.py`: `self.force_close_enabled`)*
+*   **C++20 코어 (`power_controller_main.cpp`, `PowerExecNative.dll`)**: `state.prefs.force_close`(기본값 `true`)를 `agent_prefs.json`에 영속화하고, `RegFlushKey(HKEY_CURRENT_USER)` 레지스트리 동기화(`preShutdownSync()`) 직후 `PowerExecNative::NativeExecuteSystemShutdown(..., force=true, ...)` 및 `EWX_FORCE` 네이티브 전원 API를 호출해 서브프로세스 없이 즉시 집행합니다.
+*   **React & WebView2 동기화**: 타이머 화면 퀵 체크박스, 환경설정 모달, 완료 오버레이 배지 및 `save_agent_prefs` / `sync_timer_state` RPC 간 실시간 동기화를 유지합니다.
 
 ### E. 개발 서버 포트 커스터마이징 및 충돌 방지 (`server.ts`)
 *   `process.env.CUSTOM_PORT` 환경변수를 우선 참조하여 포트 3000 충돌 시에도 4000, 5000 등 원하는 포트로 Vite 개발 서버를 즉시 기동할 수 있습니다.
 *   `package.json`의 `"dev:4000"`, `"dev:5000"` 스크립트로 원클릭 실행을 지원합니다.
+*   관제 공유 시크릿 회전 보호를 위해 서버 환경변수 `POWERCONTROLLER_MASTER_KEY`를 설정할 수 있으며, 설정 시 `GET /api/fleet/security`가 `masterKeyRequired: true`를 반환하고 웹·데스크톱 설정 모달에서 운영자 확인 키 입력란을 자동 노출합니다.
 
 ### F. 번들 최적화 및 코드 스플리팅 (`vite.config.ts`)
-*   `manualChunks` 설정을 통해 `react`/`react-dom`을 `vendor-react.js`(9.6KB)로, `lucide-react`를 `vendor-icons.js`(42KB)로 독립 분할.
+*   `manualChunks` 설정을 통해 `react`/`react-dom`을 `vendor-react.js`로, `lucide-react`를 `vendor-icons.js`로, `motion`을 `vendor-motion.js`로 독립 분할합니다.
 *   프로덕션 번들에서 디버깅 소스맵을 배제(`sourcemap: false`)하여 로딩 속도와 보안성 동시 향상.
 
 ### G. 단일 원천(Single Source of Truth) 버전 자동 동기화 (`scripts/sync_version.py`)
-*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `src/types.ts`, `cpp/` 헤더(`win32_webview2_host.hpp`, `self_updater.hpp`/`.cpp`) 및 앱, `main.py`, `installer.py`, `network_scheduler.py`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `build.bat`, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`, `version_*.txt`의 버전을 일괄 정합 동기화.
+*   `package.json`의 `"version"`을 유일한 기준 버전으로 삼아 `src/types.ts`, `cpp/` 헤더(`win32_webview2_host.hpp`, `self_updater.hpp`/`.cpp`) 및 앱, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `build_cpp.bat`, `Register_Firewall_Rules.bat`, `scripts/build_all_platforms.bat`, `.github/workflows/release.yml`, `index.html`, `public/manifest.json`, `PowerController.iss`, `PowerNetworkScheduler.iss`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`의 버전을 일괄 정합 동기화.
 
 ### H. GitHub Releases 실시간 업데이트 배너 (`GitHubUpdateBanner.tsx`)
 *   GitHub REST API(`https://api.github.com/repos/AhBiYout-all/PowerController/releases/latest`)를 비동기 호출하여 신규 릴리즈 발견 시 상단 알림 바 및 다운로드 모달 렌더링.
 
-### I. 브라우저 언어 자동 감지 & 동적 스크립트 주석 생성 (`i18n.ts` + `scriptGenerators.ts`)
+### I. 브라우저 언어 자동 감지 & 폰트 선택지 (`i18n.ts` + `WebSettingsSystemSections.tsx`)
 *   최초 진입 시 `navigator.language`를 검사해 `ko`/`en` 기본 언어를 자동 선택하며(`source: 'auto'`), 사용자가 수동 전환(`'manual'`)하거나 `Auto Reset`으로 자동 감지 상태로 되돌릴 수 있습니다.
-*   선택된 언어는 Web Dashboard, Desktop Native 4창 뷰, 그리고 `generatePythonMainScript`·`generateInnoSetupScript` 등 다운로드·복사용 스크립트 주석 및 로그 메시지까지 실시간 동기화됩니다.
+*   Web UI 폰트는 `font-sans`, `font-segoe`, `font-malgun`, `font-mono` 4종으로 단순화되어 Web Dashboard와 Desktop Native UI 전반에 즉시 반영됩니다.
 
 ---
 
@@ -133,17 +135,16 @@ npm run lint
 # 2. 프로덕션 빌드 (Vite SPA + esbuild Server)
 npm run build
 
-# 3. C++20 바이너리 + 12대 DLL + 이중 Inno Setup 인스톨러 일괄 빌드 (`build_cpp.bat`은 `--cpp-only` 래퍼)
+# 3. C++20 바이너리 + 9대 핵심 DLL + 이중 Inno Setup 인스톨러 일괄 빌드 (`build_cpp.bat`은 `--cpp-only` 래퍼)
 python scripts/build_packages.py --cpp-only
 python scripts/build_packages.py
 
-# 4. 단위 테스트 · API 통합 테스트 · C++20 코어 테스트 (`102/102` 단위, `5/5` API, `10/10` C++20)
+# 4. 단위 테스트 · API 통합 테스트 · C++20 코어 테스트 (`101/101` 단위, `6/6` API, `12/12` C++20)
 npm test && npm run test:api && npm run test:cpp
 
-# 5. GitHub Releases 원클릭 자동 업로드 및 태깅 푸시
-.\push_to_github.ps1    # Windows PowerShell
-./push_to_github.sh     # macOS / Linux
-python github_sync.py   # Python 크로스플랫폼
+# 5. 단일 버전 동기화 및 GitHub Releases 태그 푸시
+python scripts/sync_version.py
+git tag v3.6.1 && git push origin main v3.6.1
 ```
 
 ---

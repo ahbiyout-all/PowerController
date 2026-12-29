@@ -8,6 +8,7 @@ import {
   classifyUpdateError,
   type AutoUpdateStatusSnapshot,
 } from '../../utils/updateHelpers';
+import { isCppWebView2Runtime } from '../../utils/cppWebViewBridge';
 import type { DraftSettingsState } from '../WebSettingsModal';
 
 export interface WebSettingsSystemSectionsProps {
@@ -21,6 +22,9 @@ export interface WebSettingsSystemSectionsProps {
   onClearSkippedUpdate?: () => void;
   onOpenUpdateModal?: () => void;
   updateStatus?: AutoUpdateStatusSnapshot;
+  masterKeyRequired?: boolean;
+  masterRecoveryKey?: string;
+  onMasterRecoveryKeyChange?: (val: string) => void;
 }
 
 export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps> = ({
@@ -34,6 +38,9 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
   onClearSkippedUpdate,
   onOpenUpdateModal,
   updateStatus,
+  masterKeyRequired = false,
+  masterRecoveryKey = '',
+  onMasterRecoveryKeyChange,
 }) => {
   const classifiedCheckError = updateStatus?.checkError
     ? classifyUpdateError(updateStatus.checkError, lang === 'en' ? 'en' : 'ko')
@@ -340,6 +347,7 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
             type="password"
             value={draftSettings.hostAuthToken}
             onChange={(e) => setDraftSettings({ ...draftSettings, hostAuthToken: e.target.value })}
+            aria-label={lang === 'en' ? 'Update Site Secret' : '사이트 시크릿 변경'}
             placeholder={
               lang === 'en'
                 ? 'Enter 8+ chars to rotate (leave blank to keep)'
@@ -348,6 +356,25 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
             className={`w-full ${selectLightClass} text-xs font-mono rounded px-2.5 py-1.5 border focus:outline-none focus:border-cyan-500`}
           />
         </div>
+        {!isCppWebView2Runtime() && masterKeyRequired && onMasterRecoveryKeyChange && (
+          <div className="flex flex-col gap-1 pt-1">
+            <span className="text-[12px] text-amber-400 font-semibold">
+              {lang === 'en' ? 'Operator Confirm Key (Required)' : '관리자 확인 키 (필수)'}
+            </span>
+            <input
+              type="password"
+              value={masterRecoveryKey}
+              onChange={(e) => onMasterRecoveryKeyChange(e.target.value)}
+              aria-label={lang === 'en' ? 'Operator confirm key' : '관리자 확인 키'}
+              placeholder={
+                lang === 'en'
+                  ? 'Enter server POWERCONTROLLER_MASTER_KEY'
+                  : '서버 POWERCONTROLLER_MASTER_KEY 입력'
+              }
+              className={`w-full ${selectLightClass} text-xs font-mono rounded px-2.5 py-1.5 border focus:outline-none focus:border-cyan-500`}
+            />
+          </div>
+        )}
       </div>
 
       {/* 9. GitHub Live Updates & Auto-Check */}

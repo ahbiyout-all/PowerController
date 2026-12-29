@@ -55,6 +55,7 @@ export function useCommercialSecurity({
   const [hostAuthToken, setHostAuthToken] = useState<string>('');
   const [schedulerAuthToken, setSchedulerAuthToken] = useState<string>('');
   const [masterRecoveryKey, setMasterRecoveryKey] = useState<string>('');
+  const [masterKeyRequired, setMasterKeyRequired] = useState<boolean>(false);
   const replayGuardRef = useRef<ReplayGuardV3>(new ReplayGuardV3(300, 600, 8192));
   const [replayStats, setReplayStats] = useState<ReplayGuardStats>(() => replayGuardRef.current.getStats());
   const [securityAuditEvents, setSecurityAuditEvents] = useState<SecurityAuditEvent[]>([]);
@@ -89,11 +90,15 @@ export function useCommercialSecurity({
             ok?: boolean;
             configured?: boolean;
             receiverEnabled?: boolean;
+            masterKeyRequired?: boolean;
             replayStats?: ReplayGuardStats;
           };
           if (!cancelled && secData.ok) {
             if (typeof secData.receiverEnabled === 'boolean') {
               setNetworkReceiveEnabled(secData.receiverEnabled);
+            }
+            if (typeof secData.masterKeyRequired === 'boolean') {
+              setMasterKeyRequired(secData.masterKeyRequired);
             }
             if (secData.replayStats) {
               setReplayStats(secData.replayStats);
@@ -214,6 +219,9 @@ export function useCommercialSecurity({
         if (!res.ok || !data.ok) {
           throw new Error(data.message || 'Backend siteSecret update failed');
         }
+        if (typeof data.masterKeyRequired === 'boolean') {
+          setMasterKeyRequired(data.masterKeyRequired);
+        }
       }
       setHostAuthToken(trimmed);
       setSchedulerAuthToken(trimmed);
@@ -268,6 +276,7 @@ export function useCommercialSecurity({
     setSchedulerAuthToken,
     masterRecoveryKey,
     setMasterRecoveryKey,
+    masterKeyRequired,
     deviceHwid: licenseState.deviceHwid,
     licenseInfo: licenseState.licenseInfo,
     isCommercialLicenseOpen: licenseState.isCommercialLicenseOpen,

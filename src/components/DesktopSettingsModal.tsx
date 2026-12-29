@@ -70,6 +70,8 @@ export interface DesktopSettingsModalProps {
   secretStatus: DesktopSecretStatus | null;
   settingsSecretDraft: string;
   onSettingsSecretDraftChange: (val: string) => void;
+  masterRecoveryKey?: string;
+  onMasterRecoveryKeyChange?: (val: string) => void;
   onHostAuthTokenSaved: (token: string) => void;
   onRefreshSecretStatus: () => Promise<void>;
   currentSoundTheme: SoundTheme;
@@ -132,6 +134,8 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   secretStatus,
   settingsSecretDraft,
   onSettingsSecretDraftChange,
+  masterRecoveryKey = '',
+  onMasterRecoveryKeyChange,
   onHostAuthTokenSaved,
   onRefreshSecretStatus,
   currentSoundTheme,
@@ -326,6 +330,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                 type="password"
                 value={settingsSecretDraft}
                 onChange={(e) => onSettingsSecretDraftChange(e.target.value)}
+                aria-label={L('사이트 시크릿 변경', 'Update Site Secret')}
                 placeholder={
                   secretStatus?.configured
                     ? L('변경 시 새 8자+ 키 입력 (비워두면 유지)', 'Enter 8+ chars to rotate (leave blank to keep)')
@@ -334,6 +339,19 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                 className={`border px-2 py-1 rounded font-mono flex-1 text-xs ${inputFieldBg}`}
               />
             </div>
+            {!isCppWebView2Runtime() && secretStatus?.masterKeyRequired && onMasterRecoveryKeyChange && (
+              <div className="flex items-center gap-2 pt-1">
+                <span className={secondaryText}>{L('관리자 확인 키 (필수):', 'Operator Key (Required):')}</span>
+                <input
+                  type="password"
+                  value={masterRecoveryKey}
+                  onChange={(e) => onMasterRecoveryKeyChange(e.target.value)}
+                  aria-label={L('관리자 확인 키', 'Operator confirm key')}
+                  placeholder={L('POWERCONTROLLER_MASTER_KEY 입력', 'Enter POWERCONTROLLER_MASTER_KEY')}
+                  className={`border px-2 py-1 rounded font-mono flex-1 text-xs ${inputFieldBg}`}
+                />
+              </div>
+            )}
           </div>
 
           <DesktopSettingsSoundSection
@@ -408,7 +426,10 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                     const res = await fetch('/api/fleet/security', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ siteSecret: candidate }),
+                      body: JSON.stringify({
+                        siteSecret: candidate,
+                        masterKey: masterRecoveryKey.trim() || undefined,
+                      }),
                     });
                     const data = await res.json();
                     if (!res.ok || !data.ok) throw new Error(data.message || 'Failed to save site secret');

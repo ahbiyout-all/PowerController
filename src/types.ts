@@ -2,7 +2,7 @@
  * Types for the Power Shutdown & Restart Controller app
  */
 
-export const APP_VERSION = '3.6.0';
+export const APP_VERSION = '3.6.1';
 export const APP_RELEASE_DATE = '2026-12-29';
 export const COMMERCIAL_PROTOCOL_VERSION = '3.0';
 export const DEFAULT_PORT = 3032;

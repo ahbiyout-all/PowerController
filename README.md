@@ -1,4 +1,4 @@
-# PowerController v3.6.0 Commercial
+# PowerController v3.6.1 Commercial
 > **Windows 시스템 전원 자동 제어 유틸리티 & C++20 50대 사내망 원격 관제 타워**  
 > **Smart PC Auto Power Utility & 50-PC Network Remote Control Tower (Win32 + WebView2)**
 
@@ -33,9 +33,9 @@
 6. **브라우저/OS 언어 자동 감지(`KO`/`EN`) · 4대 테마 · 2종 컴팩트 위젯 · 4종 폰트**:
    - 베이지(`beige`, 초기 기본값), 다크(`dark`), 그레이(`gray`), 화이트(`white`) 4종 테마, 핵심 2종 플로팅 위젯(`standard`, `minimal_bar`, 구버전 백업 자동 호환), 4종 실용 폰트 선택지(`font-sans`, `font-segoe`, `font-malgun`, `font-mono`) 지원.
 7. **단일 출처 버전 동기화 (Single Source of Truth, SSOT)**:
-   - `package.json`의 버전(`3.6.0`)을 기준으로 TypeScript, C++20 헤더/업데이터/앱, Python 패키징·릴리스 스크립트, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), `README.md`를 자동 동기화 (`scripts/sync_version.py`).
+   - `package.json`의 버전(`3.6.1`)을 기준으로 TypeScript, C++20 헤더/업데이터/앱, Python 패키징·릴리스 스크립트, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), `README.md`를 자동 동기화 (`scripts/sync_version.py`).
 8. **Inno Setup 6 표준 6단계 설치 마법사 & 방화벽 무음 사전 등록**:
-   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.6.0`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
+   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.6.1`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
 9. **경량 Web Audio 사운드 엔진 & 원클릭 음소거**:
    - 핵심 2종 사운드 테마(`classic`, `urgent`, 구버전 백업 `classic` 자동 호환) 및 헤더/툴바 Mute All 토글 지원.
 
@@ -59,30 +59,30 @@ npm run dev
 
 ### 3. Windows 공식 설치 파일 패키징 (Build Windows Installers)
 ```bash
-# C++20 바이너리 + WebView2 UI + 12대 DLL + Inno Setup 6 이중 인스톨러 빌드
+# C++20 바이너리 + WebView2 UI + 9대 핵심 DLL + Inno Setup 6 이중 인스톨러 빌드
 npm run build
 build_cpp.bat
 python scripts/build_packages.py
 ```
 * 빌드 결과물 (`release_assets/`):
-  * `PowerController_Setup_v3.6.0.exe` (일반 사용자용 전원 제어 에이전트)
-  * `PowerNetworkScheduler_Setup_v3.6.0.exe` (관리자용 50대 네트워크 관제 타워)
+  * `PowerController_Setup_v3.6.1.exe` (일반 사용자용 전원 제어 에이전트)
+  * `PowerNetworkScheduler_Setup_v3.6.1.exe` (관리자용 50대 네트워크 관제 타워)
 
 ---
 
-## 🚀 GitHub 자동 푸시 및 릴리스 배포 (Auto Push & Release)
+## 🚀 GitHub 태그 기반 릴리스 배포 (Tag Release & CI)
 
-Windows 환경에서는 루트 경로의 `push_to_github.bat`을 더블 클릭하여 원클릭 자동 배포를 수행할 수 있습니다:
+`package.json` 버전을 기준으로 전체 파일을 동기화한 뒤 버전 태그를 푸시하면 GitHub Actions가 공식 릴리스를 자동 생성합니다:
 
-```cmd
-push_to_github.bat
+```bash
+python3 scripts/sync_version.py
+git tag v3.6.1 && git push origin main v3.6.1
 ```
 
 * **파이프라인 동작 과정**:
-  1. `package.json` (또는 `docs/PATCHNOTES.md`)에서 동적으로 앱 버전 `%APP_VER%` 추출.
+  1. `scripts/sync_version.py`가 `package.json`을 기준으로 TypeScript, C++20, Inno Setup, CI 워크플로, 패치노트, `README.md`를 일괄 동기화.
   2. 개인정보 및 개인 이메일 유출 사전 점검 (`AhBiYout-all <ahbiyout-all@users.noreply.github.com>` 규격 적용).
-  3. Git Add -> Commit (`Release v%APP_VER%`) -> Tag (`v%APP_VER%`) -> Remote Push (`main`).
-  4. GitHub Actions가 트리거되어 Node.js 22 LTS 환경에서 Inno Setup 인스톨러를 빌드하고, GitHub Releases에 **오직 공식 설치 파일만 첨부**합니다.
+  3. GitHub Actions(`.github/workflows/release.yml`)가 Node.js 22 LTS + WebView2 SDK 환경에서 C++20 바이너리·9대 핵심 DLL·Inno Setup 인스톨러를 빌드해 SHA-256 체크섬과 함께 GitHub Releases에 등록합니다.
 
 ---
 

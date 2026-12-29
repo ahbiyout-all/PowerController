@@ -5,6 +5,22 @@
 
 ---
 
+## [v3.6.1] - 2026-12-29 (전수 자아성찰 Deep Audit · Win32 MSVC 컴파일 수정 · 데스크탑 시계/정시 예약 실시간 동기화 · 마스터 키 보호 UI · 9대 DLL 문서 일원화)
+
+### 🔧 1. C++20 Win32 빌드 & 데스크탑 상단 알람 시계 실시간 동기화 (`TS-47-01`)
+- **MSVC C2672 / MinGW `std::min` 타입 불일치 수정 (`cpp/src/win32_webview2_host.cpp`)**: `paintDesktopClockOverlay`의 `std::min(int, LONG)` 호출에서 Visual Studio 2026(MSVC) 및 MinGW C++20 빌드가 실패하던 문제를 `static_cast<int>(sz.cx)`로 수정하고, 헤더 주석의 `12-DLL` 표기를 `9-DLL`로 정합화.
+- **타이머 상태 → OS 데스크탑 시계 즉시 반영 (`cpp/apps/power_controller_main.cpp`)**: `sync_timer_state` RPC 수신 시 `host.desktopClockSnapshot()`의 `timer_running`, `timer_paused`, `remaining_seconds`, `active_mode`를 즉시 갱신하고 `host.updateDesktopClock(clk)`를 호출해 WebView2 타이머 시작/일시정지/취소 변경이 데스크탑 최상단 오버레이에 지체 없이 반영되도록 개선.
+
+### ⏱️ 2. 웹·데스크톱 타이머, 정시 예약, 스케줄 & UX 결함 수정
+- **Web 대기(`idle`) 정시 예약 실시간 카운트다운·리셋 수정 (`src/hooks/useWebTimerController.ts`)**: `computeScheduleCountdownSeconds` 헬퍼를 도입해 `schedule` 모드 대기 상태에서도 목표 시각까지의 남은 초가 15초 주기로 실시간 재계산되고, `handleResetTimer()`가 `schedule` 모드에서 잘못된 수동 분×60 값 대신 정시 예약 목표까지의 초로 정확히 복원되도록 수정.
+- **웹 알람 시계 규칙 연동 & 일시정지/빈 제목/클립보드 보완**: `App.tsx`에서 `TopRightAlarmClock`에 `rules`를 정상 전달해 다음 예약 알람 시각을 표시하고, `useWebTimerController.ts`/`useDesktopTimerState.ts`의 일시정지 중 프리셋 반영, 브라우저 웹 미리보기 `localStorage` 영속화, `SchedulerRuleForm.tsx`/`DesktopSchedulerHistoryTabs.tsx` 요일 멀티 선택 필(Pill), 빈 규칙 제목 인라인 검증 및 클립보드 복사 실패 안내 토스트를 일괄 반영.
+
+### 🔐 3. `POWERCONTROLLER_MASTER_KEY` 운영자 확인 UI & 9대 DLL·문서·회귀 테스트 정비
+- **웹/데스크톱 시크릿 회전 확인 키 입력 지원 (`server/fleetSecurityRoutes.ts`, `useCommercialSecurity.ts`, `WebSettingsSystemSections.tsx`, `DesktopSettingsModal.tsx`, `DesktopOverlays.tsx`, `DesktopAppView.tsx`)**: 서버에 `POWERCONTROLLER_MASTER_KEY`가 설정된 경우 `GET/POST /api/fleet/security`가 `masterKeyRequired`를 반환하고 상수시간 비교(`constantTimeEquals`)로 검증하며, 브라우저 환경에서 `masterKeyRequired === true`일 때만 운영자 확인 키 입력란을 노출해 403 실패 없이 안전하게 시크릿을 회전할 수 있도록 개선.
+- **9대 핵심 DLL·문서 전수 정비 & 회귀 테스트 확장 (`scripts/build_packages.py`, `README.md`, `docs/*`, `tests/unit.test.ts`, `tests/api.test.ts`)**: 패키징 메타데이터(`9 Pure Custom Native Hardware DLLs`) 및 `docs/` 22개 문서 전체를 `v3.6.1`·9대 핵심 DLL·실제 테스트 기준(`npm test` **101/101** [`unit 90 + backupHelpers 11`], `npm run test:api` **6/6**, C++20 `-Wall -Wextra -Werror` **12/12**)으로 일관화하고 `TS-47-01` 및 `TS-08-05` 회귀 테스트를 추가.
+
+---
+
 ## [v3.6.0] - 2026-12-29 (C++ RPC/스텁 정리 · 미사용 패키지 제거 · 위젯/폰트 단순화 · 중복 푸터 제거 · 라이선스 고지 보완)
 
 ### 🧹 1. 데드 C++ RPC 및 과장된 Eco 밝기 문구 제거

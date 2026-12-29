@@ -184,6 +184,17 @@ test('TS-08: Express REST API integration suite (isolated temp data dir)', async
       assert.equal(afterDel.ok, true);
       assert.equal(afterDel.removed, 1);
       assert.equal(afterDel.hosts.some(h => h.ip === '192.168.50.10'), false);
+
+      // When POWERCONTROLLER_MASTER_KEY is unset, masterKeyRequired is false and stray masterKey is rejected cleanly
+      const secStatusRes = await fetch(`${baseUrl}/api/fleet/security`);
+      const secStatus = (await secStatusRes.json()) as { masterKeyRequired?: boolean };
+      assert.equal(secStatus.masterKeyRequired, false);
+      const strayMasterRes = await fetch(`${baseUrl}/api/fleet/security`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ siteSecret: 'ValidRotatedSecret#1', masterKey: 'unexpected' }),
+      });
+      assert.equal(strayMasterRes.status, 400);
     });
   } finally {
     if (child && child.exitCode === null) {
@@ -202,3 +213,75 @@ test('TS-08: Express REST API integration suite (isolated temp data dir)', async
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('TS-08-05: POWERCONTROLLER_MASTER_KEY enforces 403 rejection on missing/invalid operator confirm key', async () => {
+  assert.ok(fs.existsSync(serverBundlePath), 'dist/server.cjs must exist before running API tests');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-api-master-test-'));
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const masterKey = 'OperatorMasterConfirmKey_2026!';
+  let child: ChildProcess | null = null;
+
+  try {
+    child = spawn(process.execPath, [serverBundlePath], {
+      cwd: tmpDir,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        CUSTOM_PORT: String(port),
+        POWERCONTROLLER_SUITE_DATA_DIR: tmpDir,
+        POWERCONTROLLER_SITE_SECRET: '',
+        POWERCONTROLLER_MASTER_KEY: masterKey,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    await waitForServer(baseUrl);
+
+    const statusRes = await fetch(`${baseUrl}/api/fleet/security`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as { masterKeyRequired?: boolean; fingerprint?: string };
+    assert.equal(statusJson.masterKeyRequired, true);
+
+    const missingMasterRes = await fetch(`${baseUrl}/api/fleet/security`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteSecret: 'NewRotatedSecret_9988' }),
+    });
+    assert.equal(missingMasterRes.status, 403);
+
+    const wrongMasterRes = await fetch(`${baseUrl}/api/fleet/security`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteSecret: 'NewRotatedSecret_9988', masterKey: 'WrongMasterKey!' }),
+    });
+    assert.equal(wrongMasterRes.status, 403);
+
+    const validMasterRes = await fetch(`${baseUrl}/api/fleet/security`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteSecret: 'NewRotatedSecret_9988', masterKey }),
+    });
+    assert.equal(validMasterRes.status, 200);
+    const updatedJson = (await validMasterRes.json()) as { ok?: boolean; masterKeyRequired?: boolean; fingerprint?: string };
+    assert.equal(updatedJson.ok, true);
+    assert.equal(updatedJson.masterKeyRequired, true);
+    assert.notEqual(updatedJson.fingerprint, statusJson.fingerprint);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>(resolve => {
+        const killTimer = setTimeout(() => {
+          child?.kill('SIGKILL');
+          resolve();
+        }, 2000);
+        child!.once('exit', () => {
+          clearTimeout(killTimer);
+          resolve();
+        });
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

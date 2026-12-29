@@ -5,6 +5,15 @@
 
 ---
 
+## [v3.6.1] - 2026-12-29 (전수 자아성찰 Deep Audit · Win32 MSVC 컴파일 수정 · 데스크탑 시계/정시 예약 동기화 · 마스터 키 UI · 9대 DLL 문서 일원화)
+
+### 🔧 1. Deep Audit 수정 & 문서/버전 SSOT 일원화 (`TS-47-01`, `TS-08-05`)
+- **C++20 Win32 & 데스크탑 시계 동기화 (`cpp/src/win32_webview2_host.cpp`, `cpp/apps/power_controller_main.cpp`)**: `paintDesktopClockOverlay` `std::min(int, LONG)` → `static_cast<int>(sz.cx)` MSVC/MinGW 컴파일 오류 수정 및 `9-DLL` 주석 정합화, `sync_timer_state` RPC 수신 시 `DesktopClockConfig` 즉시 갱신·렌더링 반영.
+- **웹·데스크톱 타이머/정시 예약/스케줄러 UX 수정 (`useWebTimerController.ts`, `App.tsx`, `useDesktopTimerState.ts`, `SchedulerRuleForm.tsx`, `DesktopSchedulerHistoryTabs.tsx`)**: Web `schedule` 대기 상태 실시간 15초 카운트다운 sync/reset 추가, 웹 `TopRightAlarmClock` 규칙 전달, 일시정지 프리셋·웹 미리보기 영속화·요일 멀티 선택 필·빈 제목 인라인 검증·클립보드 오류 안내 반영.
+- **마스터 키 UI & 9대 DLL 문서·회귀 테스트 정비**: `useCommercialSecurity.ts`, `WebSettingsSystemSections.tsx`, `DesktopSettingsModal.tsx`에 조건부 `masterKeyRequired` 확인 키 입력 UI 연결, `scripts/build_packages.py`·`README.md`·`docs/` 22개 파일 `9대 핵심 DLL`·`v3.6.1` 일원화 및 `TS-47-01`/`TS-08-05` 추가 (`101/101` 단위 · `6/6` API · C++20 `12/12`).
+
+---
+
 ## [v3.6.0] - 2026-12-29 (C++ RPC/스텁 정리 · 미사용 패키지 제거 · 위젯/폰트 단순화 · 중복 푸터 제거 · 라이선스 고지 보완)
 
 ### 🧹 1. 정리 및 경량화 요약

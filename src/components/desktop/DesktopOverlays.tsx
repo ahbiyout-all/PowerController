@@ -61,6 +61,8 @@ export interface DesktopOverlaysProps {
   secretStatus: DesktopSecretStatus | null;
   settingsSecretDraft: string;
   setSettingsSecretDraft: (val: string) => void;
+  masterRecoveryKey?: string;
+  setMasterRecoveryKey?: (val: string) => void;
   setHostAuthToken: (token: string) => void;
   refreshSecretStatus: () => Promise<void>;
   currentSoundTheme: SoundTheme;
@@ -153,6 +155,8 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
   secretStatus,
   settingsSecretDraft,
   setSettingsSecretDraft,
+  masterRecoveryKey = '',
+  setMasterRecoveryKey,
   setHostAuthToken,
   refreshSecretStatus,
   currentSoundTheme,
@@ -249,6 +253,8 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       secretStatus={secretStatus}
       settingsSecretDraft={settingsSecretDraft}
       onSettingsSecretDraftChange={setSettingsSecretDraft}
+      masterRecoveryKey={masterRecoveryKey}
+      onMasterRecoveryKeyChange={setMasterRecoveryKey}
       onHostAuthTokenSaved={setHostAuthToken}
       onRefreshSecretStatus={refreshSecretStatus}
       currentSoundTheme={currentSoundTheme}

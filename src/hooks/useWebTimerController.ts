@@ -91,14 +91,42 @@ export function useWebTimerController({
     }
   }, [timerState, secondsRemaining]);
 
-  // Sync inputs with state when timer is idle in duration timer mode
+  const computeScheduleCountdownSeconds = (hour: number, minute: number): number => {
+    const now = new Date();
+    const clampedH = Math.max(0, Math.min(23, Number.isFinite(hour) ? hour : 0));
+    const clampedM = Math.max(0, Math.min(59, Number.isFinite(minute) ? minute : 0));
+    const target = new Date(now);
+    target.setHours(clampedH, clampedM, 0, 0);
+    if (target.getTime() <= now.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    return Math.max(1, Math.floor((target.getTime() - now.getTime()) / 1000));
+  };
+
+  // Sync inputs with state when timer is idle (duration timer or scheduled target clock)
   useEffect(() => {
-    if (timerState === 'idle' && runType === 'timer') {
+    if (timerState !== 'idle') return;
+    if (runType === 'timer') {
       const calculatedSec = inputH * 3600 + inputM * 60 + inputS;
       setTotalSeconds(calculatedSec);
       setSecondsRemaining(calculatedSec);
+    } else {
+      const scheduledSec = computeScheduleCountdownSeconds(inputH, inputM);
+      setTotalSeconds(scheduledSec);
+      setSecondsRemaining(scheduledSec);
     }
   }, [inputH, inputM, inputS, timerState, runType]);
+
+  // Periodically refresh idle schedule countdown so display stays current across minute ticks
+  useEffect(() => {
+    if (timerState !== 'idle' || runType !== 'schedule') return;
+    const refreshId = window.setInterval(() => {
+      const scheduledSec = computeScheduleCountdownSeconds(inputH, inputM);
+      setTotalSeconds(scheduledSec);
+      setSecondsRemaining(scheduledSec);
+    }, 15000);
+    return () => window.clearInterval(refreshId);
+  }, [inputH, inputM, timerState, runType]);
 
   // Handle wall-clock countdown tick so background throttling or sleep never drifts
   useEffect(() => {
@@ -523,7 +551,9 @@ export function useWebTimerController({
       setTotalSeconds(configured);
       setSecondsRemaining(configured);
     } else {
-      setSecondsRemaining(totalSeconds);
+      const scheduledSec = computeScheduleCountdownSeconds(inputH, inputM);
+      setTotalSeconds(scheduledSec);
+      setSecondsRemaining(scheduledSec);
     }
     addLog(lang === 'en' ? 'Timer session restored and initialized.' : '타이머 세션 복구 및 초기화 완료.');
   };

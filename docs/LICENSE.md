@@ -1,5 +1,5 @@
 # PowerController 오픈소스 라이선스 고지 및 권리 규정
-본 문서는 **PowerController v3.2.1 Commercial** (`AhBiYout` · `(주)청운정보시스템`)의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
+본 문서는 **PowerController v3.6.1 Commercial** (`AhBiYout` · `(주)청운정보시스템`)의 소유권 저작권 고지서 및 프로젝트에서 사용하고 있는 핵심 오픈소스 패키지 및 라이선스 고지 내용을 포함합니다.
 
 ---
 
@@ -14,19 +14,21 @@
 ## 2. 외부 오픈소스 및 서드파티 라이선스 고지
 PowerController는 안정적이고 고성능의 크로스 플랫폼 데스크톱 동작을 구현하기 위해 다음과 같은 훌륭한 오픈소스 라이선스를 활용하여 개발되었습니다.
 
-### A. C++20 네이티브 호스트 & 보조 백그라운드 엔진 오픈소스
+### A. C++20 네이티브 호스트 · 9대 핵심 DLL · 서버 스택
 *   **Microsoft Edge WebView2 SDK**
     *   **홈페이지**: https://developer.microsoft.com/en-us/microsoft-edge/webview2/
     *   **라이선스**: Microsoft Edge WebView2 SDK License Terms (Redistributable Runtime Loader)
-*   **Pillow (PIL)**
+*   **9대 핵심 순수 창작 C++ 네이티브 DLL (`native/*.cpp`)**
+    *   **라이선스**: **MIT License** (Copyright (c) 2026 AhBiYout)
+    *   *비고*: OS 전원 실행, 하드웨어 RTC 기상, 방화벽 COM 등록, 32스레드 ICMP/ARP 스캔, 암호화/서명 등을 외부 런타임 없이 수행합니다.
+*   **Express & Node.js 22 LTS**
+    *   **홈페이지**: https://expressjs.com/ / https://nodejs.org/
+    *   **라이선스**: **MIT License**
+    *   *비고*: 웹 관제 서버, LAN TCP/UDP 제어 브리지 및 RFC 6455 WebSocket 업그레이드 엔진 구동.
+*   **Python 3 & Pillow (PIL)** *(개발·패키징 빌드 스크립트 전용)*
     *   **홈페이지**: https://python-pillow.org/
-    *   **라이선스**: **HPND License (Historical Permission Notice and Disclaimer)**
-    *   *비고*: 고해상도 256x256 아이콘 및 보조 유틸리티 스크립트 드로잉에 사용되었습니다.
-
-*   **Pystray**
-    *   **홈페이지**: https://github.com/moses-palmer/pystray
-    *   **라이선스**: **LGPL v3 (Lesser General Public License v3)**
-    *   *비고*: 보조 Python 트레이 유틸리티 메뉴 구현에 사용되었습니다.
+    *   **라이선스**: **PSF / HPND License**
+    *   *비고*: `scripts/*.py` 버전 SSOT 동기화·로고/아이콘 asset 변환 빌드 스크립트에만 사용되며 최종 사용자 배포 바이너리에는 포함되지 않습니다.
 
 ### B. 프론트엔드 React/TypeScript 웹 스택
 *   **React**
@@ -76,12 +78,11 @@ The application source code and design are governed by the following standard di
 
 ## 2. Third-Party Open Source Disclosures
 
-### A. C++20 Native Host & Auxiliary Engine
+### A. C++20 Native Host, 9 Core DLLs & Server Stack
 *   **Microsoft Edge WebView2 SDK**: Microsoft Edge WebView2 SDK License Terms - https://developer.microsoft.com/en-us/microsoft-edge/webview2/
-*   **Pillow (PIL)**: HPND License (Historical Permission Notice and Disclaimer) - https://python-pillow.org/
-*   **Pystray**: LGPL v3 / BSD Dual License - https://github.com/moses-palmer/pystray
-*   **PyInstaller**: GPL v2 with Bootloader Exception - https://pyinstaller.org/
-*   **Tkinter**: Python Software Foundation (PSF) License (Legacy Python fallback)
+*   **9 Pure Custom Core C++ Native DLLs (`native/*.cpp`)**: MIT License (Copyright (c) 2026 AhBiYout)
+*   **Express & Node.js 22 LTS**: MIT License - https://expressjs.com/
+*   **Python 3 & Pillow (PIL)** *(Build/Packaging Scripts Only)*: PSF / HPND License - https://python-pillow.org/ (Not bundled in end-user `.exe` binaries)
 
 ### B. Frontend React/TypeScript Web Stack
 *   **React**: MIT License - https://react.dev/

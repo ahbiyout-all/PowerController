@@ -1,9 +1,9 @@
-# PowerController 12대 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
+# PowerController 9대 핵심 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
-**문서 버전**: v3.4.0  
-**갱신 일자**: 2026-12-19  
-**프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`, `ApplySharedSchedules.exe`)  
+**문서 버전**: v3.6.1  
+**갱신 일자**: 2026-12-29  
+**프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`)  
 **저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
 
 ---
@@ -11,12 +11,12 @@
 ## 📑 목차 (Table of Contents)
 
 1. [개요 및 순수 창작 DLL 아키텍처 철학](#1-개요-및-순수-창작-dll-아키텍처-철학)
-2. [12대 순수 창작 DLL 전체 계층도](#2-12대-순수-창작-dll-전체-계층도)
-3. [신규 순수 창작 DLL: `PowerExecNative.dll` 심층 동작 원리](#3-신규-순수-창작-dll-powerexecnativedll-심층-동작-원리)
-4. [12대 순수 창작 DLL별 내부 동작 원리 및 핵심 알고리즘](#4-12대-순수-창작-dll별-내부-동작-원리-및-핵심-알고리즘)
-5. [기존 11대 DLL & 브리지 전수 감사 · 오류 수정 · 개선 보고서](#5-기존-11대-dll--브리지-전수-감사--오류-수정--개선-보고서)
+2. [9대 핵심 순수 창작 DLL 전체 계층도](#2-9대-핵심-순수-창작-dll-전체-계층도)
+3. [핵심 순수 창작 DLL: `PowerExecNative.dll` 심층 동작 원리](#3-핵심-순수-창작-dll-powerexecnativedll-심층-동작-원리)
+4. [순수 창작 DLL별 내부 동작 원리 및 핵심 알고리즘](#4-순수-창작-dll별-내부-동작-원리-및-핵심-알고리즘)
+5. [전수 감사 · 오류 수정 · 개선 보고서 (아카이브 포함)](#5-전수-감사--오류-수정--개선-보고서-아카이브-포함)
 6. [C ABI 연동 및 Graceful Fallback 이중화 정책](#6-c-abi-연동-및-graceful-fallback-이중화-정책)
-7. [12대 DLL 통합 빌드 · 인스톨러 패키징 매트릭스](#7-12대-dll-통합-빌드--인스톨러-패키징-매트릭스)
+7. [9대 핵심 DLL 통합 빌드 · 인스톨러 패키징 매트릭스](#7-9대-핵심-dll-통합-빌드--인스톨러-패키징-매트릭스)
 
 ---
 
@@ -30,33 +30,33 @@ PowerController Suite는 윈도우 단일 PC 제어(`PowerController.exe`)부터
 3. **`rundll32.exe powrprof.dll,SetSuspendState` ABI 불일치 결함**: Win32 `SetSuspendState(BOOLEAN, BOOLEAN, BOOLEAN)` 함수는 `rundll32` 콜백 규격(`HWND, HINSTANCE, LPSTR, int`)과 다르기 때문에 스택 해석 오류로 환경에 따라 절전 대신 최대 절전(Hibernate)이 실행되거나 동작이 실패하는 고질적 문제 존재.
 4. **외부 런타임/의존성 리스크**: OpenSSL, Visual C++ Redistributable 등의 외부 라이브러리 설치를 강제하면 배포 신뢰성 저하.
 
-이를 근본적으로 해결하기 위해 PowerController는 **표준 C99 / C++ / Win32 API / Windows COM**만 사용하는 **12대 순수 창작 네이티브 DLL** 체계를 구축했습니다.
+이를 근본적으로 해결하기 위해 PowerController는 **표준 C++ / Win32 API / Windows COM**만 사용하는 **순수 창작 네이티브 DLL** 체계를 구축했으며, `v3.5.0` 실효성 감사를 통해 실사용 가치가 높은 **9대 핵심 DLL**로 정예화했습니다.
 
-- **Zero External Dependencies**: Windows 기본 시스템 DLL(`kernel32`, `user32`, `advapi32`, `ws2_32`, `iphlpapi`, `ole32`, `oleaut32`, `wtsapi32`, `dxva2`, `powrprof`)만 동적/정적 링크.
-- **Thread-Safe & Loader-Lock Safe**: `DllMain` 내부에서의 COM 초기화/네트워크 블로킹을 전면 금지하고, per-call RAII(`ScopedComInit`, `ScopedAudioCom`), `CRITICAL_SECTION`, `lpvReserved == NULL` 디태치 가드 적용.
-- **Graceful Fallback 100% 보장**: 대상 PC 환경이나 권한 제약으로 특정 DLL 로드가 실패하더라도 `native_bridge.py`가 즉시 표준 Python / `ctypes.windll` / CLI 폴백 경로로 투명 전환.
+- **Zero External Dependencies**: Windows 기본 시스템 DLL(`kernel32`, `user32`, `advapi32`, `ws2_32`, `iphlpapi`, `ole32`, `oleaut32`, `wtsapi32`, `powrprof`)만 동적/정적 링크.
+- **Thread-Safe & Loader-Lock Safe**: `DllMain` 내부에서의 COM 초기화/네트워크 블로킹을 전면 금지하고, per-call RAII(`ScopedComInit`), `CRITICAL_SECTION`, `lpvReserved == NULL` 디태치 가드 적용.
+- **Graceful Fallback 100% 보장**: 대상 PC 환경이나 권한 제약으로 특정 DLL 로드가 실패하더라도 C++20 `NativeHardwareSuite`가 표준 Win32 API 안전 폴백 경로로 투명 전환.
 
 ---
 
-## 2. 12대 순수 창작 DLL 전체 계층도
+## 2. 9대 핵심 순수 창작 DLL 전체 계층도
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│        PowerController Commercial Suite (C++20 Win32 + WebView2 / Python)         │
-│   power_controller_main.cpp · network_scheduler_main.cpp · main.py (Fallback)     │
+│              PowerController Commercial Suite (C++20 Win32 + WebView2)            │
+│              power_controller_main.cpp · network_scheduler_main.cpp               │
 └─────────────────────────────────────────┬─────────────────────────────────────────┘
-                                          │ C++20 LoadLibraryW / ctypes C ABI
+                                          │ C++20 LoadLibraryW / GetProcAddress C ABI
 ┌─────────────────────────────────────────▼─────────────────────────────────────────┐
-│               NativeHardwareSuite (C++20)  /  native_bridge.py (Fallback)         │
-│      Dynamic Path Locator · C Signature Validation · Graceful Fallback Engine     │
-└──┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬───┘
-   │          │          │          │          │          │          │          │
-   ▼          ▼          ▼          ▼          ▼          ▼          ▼          ▼
-[Core/OS]  [PowerExec] [Session] [DiskFlush] [IdleHook] [Firewall] [Audio/DDC] [Security]
-PowerCore  PowerExec   SysPower  DiskFlush   LowLevel   Firewall   AudioDimmer Schedule
-Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc Crypto
-   │                                                                            ▲
-   └────────── [Network & Lab Fleet 50+ Commander] ─────────────────────────────┘
+│                          NativeHardwareSuite (C++20 Core)                         │
+│      Dynamic Path Locator · C Signature Validation · Win32 Safe Fallback Engine   │
+└──┬──────────┬──────────┬──────────┬──────────┬──────────┬─────────────────────────┘
+   │          │          │          │          │          │
+   ▼          ▼          ▼          ▼          ▼          ▼
+[Core/OS]  [PowerExec] [Session] [IdleHook] [Firewall] [Security]
+PowerCore  PowerExec   SysPower  LowLevel   Firewall   Schedule
+Native     Native      Hook      InputIdle  Native     Crypto
+   │                                                      ▲
+   └────────── [Network & Lab Fleet 50+ Commander] ───────┘
               NetBeaconEngine · CommanderTcpDispatcherNative · CommanderPingScannerNative
 ```
 
@@ -77,12 +77,10 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 
 ---
 
-## 3. 신규 순수 창작 DLL: `PowerExecNative.dll` 심층 동작 원리
+## 3. 핵심 순수 창작 DLL: `PowerExecNative.dll` 심층 동작 원리
 
 ### 3.1 창작 배경 및 필요성
-기존 `main.py`에서는 시스템 종료, 재시작, 절전, 최대 절전, 로그아웃 수행 시 다음과 같이 외부 프로세스를 호출하고 있었습니다.
-- 종료/재시작/로그아웃: `os.system("shutdown /s /f /t 2")` (콘솔 스폰 + 인수 파싱 오버헤드 + 원인 코드 기록 불가)
-- 절전(Sleep): `os.system("rundll32.exe powrprof.dll,SetSuspendState 0,1,0")` (`rundll32`가 함수 인자를 잘못 파싱하여 S3 절전 대신 S4 최대 절전으로 진입하거나 실패하는 Windows 고질적 ABI 버그 노출)
+레거시 스크립트(`shutdown /s`, `rundll32.exe powrprof.dll,SetSuspendState`) 방식은 콘솔 스폰 오버헤드 및 `rundll32` 콜백 ABI 불일치로 S3 절전 대신 S4 최대 절전으로 진입하는 문제를 유발했습니다. `PowerExecNative.dll`은 C++20 호스트가 Win32 전원 API를 직접 정식 ABI로 호출할 수 있도록 제작되었습니다.
 
 ### 3.2 내부 동작 메커니즘
 1. **프로세스 토큰 권한 상승 (`NativeEnableShutdownPrivilege`)**
@@ -97,12 +95,12 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 4. **정식 C ABI 절전/최대 절전 (`NativeExecuteSuspendState`)**
    - `SetSuspendState(hibernate, force_critical, FALSE)`를 **정식 `__stdcall` 함수 포인터 C ABI**로 직접 호출.
    - 세 번째 인자 `DisableWakeEvent`를 명시적으로 `FALSE`로 전달하여, `PowerCoreNative.dll`이 예약해 둔 **하드웨어 RTC 웨이크업 타이머(`WaitableTimer`)가 절전 중에도 정상 작동하여 PC를 다시 깨울 수 있도록 보장**.
-5. **실행 직전 디스크·레지스트리 무결성 연계 (`power_controller_main.cpp` & `main.py` 통합)**
-   - C++20 `NativeHardwareSuite` 및 레거시 Python 전원 실행 워커가 `PowerExecNative` 호출 직전에 `DiskFlushNative.dll`의 `preShutdownSync()`를 먼저 실행하여 미기록 파일시스템 버퍼 및 HKCU 설정 손실을 원천 차단.
+5. **실행 직전 레지스트리 동기화 (`power_controller_main.cpp`)**
+   - C++20 `NativeHardwareSuite`가 `PowerExecNative` 호출 직전에 `preShutdownSync()`(`RegFlushKey(HKEY_CURRENT_USER)` 안전 폴백)를 실행해 사용자 설정 손실을 방지합니다.
 
 ---
 
-## 4. 12대 순수 창작 DLL별 내부 동작 원리 및 핵심 알고리즘
+## 4. 순수 창작 DLL별 내부 동작 원리 및 핵심 알고리즘
 
 1. **`PowerCoreNative.dll`**: `CreateWaitableTimerW` + `SetWaitableTimer(..., fResume=TRUE)`로 마더보드 ACPI RTC 인터럽트 기상을 예약하며, `CreateToolhelp32Snapshot` 단일 스냅샷으로 메모리 내 프로세스 트리를 구축해 BFS/DFS(사이클 가드 포함)로 `taskkill.exe` 없이 자식 프로세스까지 무음 종료합니다.
 2. **`NetBeaconEngine.dll`**: 전용 워커 스레드 + `500ms SO_RCVTIMEO` 소켓으로 UDP 9986 비콘을 수신하며, 512슬롯 고정 순환 링버퍼에 원자적으로 적재합니다. `g_hBindEvent` 동기화 핸드셰이크를 통해 포트 바인딩 실패 시 즉시 `FALSE`를 반환합니다.
@@ -118,9 +116,9 @@ Native     Native      Hook      Native      InputIdle  Native     + DisplayDdc 
 
 ---
 
-## 5. 기존 11대 DLL & 브리지 전수 감사 · 오류 수정 · 개선 보고서
+## 5. 전수 감사 · 오류 수정 · 개선 보고서 (아카이브 포함)
 
-v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.py`에서 발견한 메모리, 스레딩, 보안, 네트워크 결함을 모두 수정했습니다.
+v2.9.2 전수 감사에서 발견된 C/C++ DLL 메모리·스레딩·보안·네트워크 결함을 모두 수정한 이력입니다 (`6/7/8`번 항목은 `v3.5.0`에서 제거된 레거시 DLL의 과거 감사 기록입니다).
 
 | 모듈 | 발견된 결함 / 위험 (Audit Finding) | 적용된 수정 및 개선 내용 |
 | :--- | :--- | :--- |
@@ -141,12 +139,12 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 
 ## 6. C ABI 연동 및 Graceful Fallback 이중화 정책
 
-1. **C++20 `NativeHardwareSuite` & `native_bridge.py` 탐색 우선순위**
-   - 실행 디렉터리(`Win32WebView2Host::executableDirectory()` / `sys.executable` / `_MEIPASS`) ➔ 스크립트 루트 ➔ `native/` ➔ `dist/PowerController/` ➔ `%LOCALAPPDATA%\PowerController` 순서로 DLL 탐색.
-2. **상태 자가 진단 (`NativeHardwareSuite::loadedCount()` / `get_native_modules_status()`)**
-   - 런타임에서 12대 DLL 각각의 실제 로드 여부를 즉시 진단하고 `get_host_info` RPC로 보고.
+1. **C++20 `NativeHardwareSuite` 탐색 우선순위**
+   - 실행 디렉터리(`Win32WebView2Host::executableDirectory()`) ➔ `native/` ➔ `dist/PowerController/` 순서로 핵심 9종 DLL 탐색.
+2. **상태 자가 진단 (`NativeHardwareSuite::loadedCount()`)**
+   - 런타임에서 9대 핵심 DLL 각각의 실제 로드 여부를 즉시 진단하고 `get_host_info` RPC로 보고.
 3. **무중단 이중화 (Graceful Fallback)**
-   - 예: Linux 테스트 환경이거나 Windows에서 특정 DLL 파일이 누락된 경우에도 C++20 코어와 보조 스크립트는 즉시 표준 Win32 API / POSIX 소켓 / CLI 폴백 경로로 투명 전환되어 서비스 중단을 0%로 유지합니다.
+   - Linux 테스트 환경이거나 Windows에서 특정 DLL 파일이 누락된 경우에도 C++20 코어는 즉시 표준 Win32 API / POSIX 소켓 / 안전 폴백 경로로 투명 전환되어 서비스 중단을 0%로 유지합니다.
 
 ---
 
@@ -155,7 +153,7 @@ v2.9.2 전수 감사를 통해 기존 11개 C/C++ DLL 소스 및 `native_bridge.
 | 컴파일 방식 | 실행 스크립트 | 산출 위치 |
 | :--- | :--- | :--- |
 | **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (9개 핵심 DLL 자동 빌드 & 복사) |
-| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 9개 핵심 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.5.0.exe` & `PowerNetworkScheduler_Setup_v3.5.0.exe` |
+| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 9개 핵심 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.6.1.exe` & `PowerNetworkScheduler_Setup_v3.6.1.exe` |
 | **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (9개 핵심 DLL Unpacked Multi-File 배포) |
 
 > **참고**: 상세 C ABI 시그니처와 개별 파라미터 규격은 [`docs/dll_specification.md`](./dll_specification.md)를 참조하십시오.

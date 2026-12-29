@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.4.0 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, 12대 순수 창작 DLL 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·UX/안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.6.1 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, **9대 핵심 순수 창작 DLL** 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·경량화/보안/UX 안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -13,13 +13,13 @@
 | 순위 | DLL 명칭 | 핵심 기능 | 목표 효과 | 진행 상태 |
 | :---: | :--- | :--- | :--- | :---: |
 | **1위** | **`PowerCoreNative.dll`** | • 초정밀 하드웨어 웨이크업 타이머 (`SetWaitableTimer`, `fResume=TRUE`)<br>• 절전/화면꺼짐 방지 네이티브 락 (`SetThreadExecutionState`)<br>• 무음 다계층 프로세스 트리 킬러 (`Toolhelp32` + `TerminateProcess`) | • 절전/화면꺼짐 상태에서도 0% 오차 정각 하드웨어 자동 기상 및 전원 제어<br>• `taskkill.exe` 스폰 오버헤드 및 콘솔 깜빡임 원천 차단 (0.01초 무음 사살) | **✅ 구현·감사 완료** |
-| **2위** | **`NetBeaconEngine.dll`** | • Winsock2 기반 비동기 UDP 논블로킹 패킷 브로드캐스터 (`inet_pton`)<br>• 스레드 세이프 인메모리 링버퍼 (512 슬롯 FIFO 큐) | • 사내망 500대 이상 PC 동시 비콘 유입 시 파이썬 GIL 병목 및 CPU 점유율 0.0% 실현<br>• 소켓 버퍼 오버플로우 패킷 유실 원천 차단 | **✅ 구현·감사 완료** |
+| **2위** | **`NetBeaconEngine.dll`** | • Winsock2 기반 비동기 UDP 논블로킹 패킷 브로드캐스터 (`inet_pton`)<br>• 스레드 세이프 인메모리 링버퍼 (512 슬롯 FIFO 큐) | • 사내망 500대 이상 PC 동시 비콘 유입 시 블로킹 병목 제거<br>• 소켓 버퍼 오버플로우 패킷 유실 원천 차단 | **✅ 구현·감사 완료** |
 | **3위** | **`FirewallNative.dll`** | • Windows 방화벽 COM 인터페이스 (`INetFwPolicy2`, `INetFwRules`) 직결<br>• Per-call `ScopedComInit` RAII & 일괄 규칙 등록/삭제 | • `netsh.exe` CLI 다중 실행 지연(2~3초)을 메모리 상 0.05초로 단축<br>• UAC 무음 설치 속도 극대화 | **✅ 구현·감사 완료** |
 | **4위** | **`SysPowerHook.dll`** | • Windows 세션 알림 감지 (`WTSRegisterSessionNotification`)<br>• 하드웨어 배터리/UPS 상태 감시 & 비동기 모니터 슬립(`SendMessageTimeoutW`) | • 자리 비움 및 화면 잠금 실시간 감지<br>• 응답 없는 창에 의한 데드락 없이 즉시 화면 끄기·잠금 | **✅ 구현·감사 완료** |
 | **5위** | **`ScheduleCrypto.dll`** | • C99 SHA-256, HMAC-SHA256 상수 시간 서명 검증 (`RtlGenRandom` CSPRNG)<br>• Salt 결합 스트림 암호화 Base64 보안 봉투 | • 외부 악의적 스케줄 변조 및 전원 공격 원천 차단 | **✅ 구현·감사 완료** |
-| **6위** | **`DiskFlushNative.dll`** | • 마운트된 전체 논리 드라이브 볼륨 `FlushFileBuffers` 및 `RegFlushKey` 동기화 | • 강제 종료(`/f`) 직전 NTFS/레지스트리 Dirty Page 유실 방지 | **✅ 구현·감사 완료** |
-| **7위** | **`AudioDimmerNative.dll`** | • Core Audio COM (`IMMDeviceEnumerator`, `IAudioEndpointVolume`) 직결<br>• QPC 기반 부드러운 코사인 볼륨 페이드·즉시 음소거 | • 심야 종료 시 급작스러운 오디오 팝/스피커 노이즈 방지 | **✅ 구현·감사 완료** |
-| **8위** | **`DisplayDdcNative.dll`** | • Dxva2 VESA DDC/CI 물리 모니터 백라이트 밝기 조회·제어 | • 배터리 20% 이하 시 하드웨어 수준 모니터 소비전력 절감 | **✅ 구현·감사 완료** |
+| **6위** | **`DiskFlushNative.dll`** *(v3.5.0 제거)* | • *(아카이브)* 볼륨 `FlushFileBuffers` — `v3.5.0` 실효성 감사로 제거 | • `preShutdownSync()`는 `RegFlushKey(HKEY_CURRENT_USER)` 안전 폴백 유지 | **🗑️ v3.5.0 제거** |
+| **7위** | **`AudioDimmerNative.dll`** *(v3.5.0 제거)* | • *(아카이브)* Core Audio 페이드 — `v3.5.0` 중복/저가치 감사로 제거 | • Web Audio API 자체 알림·차임 엔진으로 경량 통합 | **🗑️ v3.5.0 제거** |
+| **8위** | **`DisplayDdcNative.dll`** *(v3.5.0 제거)* | • *(아카이브)* DDC/CI 밝기 제어 — `v3.5.0` 호환성 편차 감사로 제거 | • 관련 데드 RPC(`set_display_brightness`)도 `v3.6.0`에서 완전 제거 | **🗑️ v3.5.0 제거** |
 | **9위** | **`LowLevelInputIdleNative.dll`** | • `GetLastInputInfo` 32비트 49.7일 롤오버 보정 정밀 유휴 시간 감시 | • 무동작 자동 절전·화면 잠금 오차 0.001초 달성 | **✅ 구현·감사 완료** |
 | **10위** | **`CommanderTcpDispatcherNative.dll`** | • 논블로킹 `FIONBIO` + `select()` 타임아웃 TCP Rule/ACK 디스패처 | • 21초 SYN 행 및 워커 스레드 스택 UAF 크래시 원천 제거 | **✅ 구현·감사 완료** |
 | **11위** | **`CommanderPingScannerNative.dll`** | • 32스레드 C 풀 `IcmpSendEcho` + `SendARP` + `NativeSendWakeOnLanEx` | • 50~254대 서브넷 생존·MAC 스캔 0.05초 내 완료 및 순차 WOL 지원 | **✅ 구현·감사 완료** |
@@ -28,6 +28,33 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-29] - v3.6.1 패치 릴리즈: 전수 자아성찰(Deep Audit) · Win32 MSVC 수정 · 데스크탑 시계/정시 예약 동기화 · 마스터 키 UI · 문서/SSOT 일원화 (`TS-47-01`, `TS-08-05`)
+
+1. **C++20 Win32 MSVC 빌드 오류 & 데스크탑 시계 즉시 동기화 (`cpp/src/win32_webview2_host.cpp`, `cpp/apps/power_controller_main.cpp`)**:
+   - `paintDesktopClockOverlay`의 `std::min(w - 10, cursor_x + static_cast<int>(sz.cx) + 4)` 캐스트로 Visual Studio 2026(MSVC C2672) 및 MinGW `std::min(int, long)` 컴파일 오류를 해결하고, 주석의 `12-DLL` 표기를 `9-DLL`로 정합화.
+   - `sync_timer_state` RPC 수신 시 `host.desktopClockSnapshot()`의 실행/일시정지/남은 초/모드를 즉시 갱신하고 `host.updateDesktopClock(clk)`를 호출해 WebView2 타이머 상태가 데스크탑 최상단 오버레이에 즉시 반영되도록 수정.
+2. **웹/데스크톱 정시 예약 · 알람 시계 · 일시정지 · 스케줄 UX 정비 (`useWebTimerController.ts`, `App.tsx`, `useDesktopTimerState.ts`, `SchedulerRuleForm.tsx`, `DesktopSchedulerHistoryTabs.tsx`)**:
+   - Web `schedule` 모드 대기(`idle`) 상태 실시간 15초 재계산 및 `handleResetTimer()` 목표 시각 재계산(`computeScheduleCountdownSeconds`), 웹 `TopRightAlarmClock` `rules` 전달, 일시정지 프리셋 보정, 웹 미리보기 `localStorage` 영속화, 요일 멀티 선택 필, 빈 제목 인라인 검증, 클립보드 복사 오류 토스트 적용.
+3. **마스터 키 조건부 UI · 9대 DLL/문서 전수 정비 · SSOT `v3.6.1`**:
+   - `useCommercialSecurity.ts`, `WebSettingsSystemSections.tsx`, `DesktopSettingsModal.tsx`, `DesktopOverlays.tsx`, `DesktopAppView.tsx`에 `masterKeyRequired` 조건부 운영자 확인 키 입력란 연동.
+   - `scripts/build_packages.py`, `README.md`, `docs/` 22개 문서 전체를 `v3.6.1`·9대 핵심 DLL·실제 검증 수치(`npm test` **101/101**, `npm run test:api` **6/6**, C++20 **12/12**)로 갱신하고 `TS-47-01`·`TS-08-05` 추가.
+
+---
+
+### 📅 [2026-12-29] - v3.6.0 마이너 릴리즈: 데드 C++ RPC/스텁 제거 · 미사용 패키지/UI 경량화 · 라이선스 고지 보완
+
+1. **데드 C++ JSON-RPC 및 스텁 제거**: `generate_demo_license`, `simulate_replay_test`, `set_always_on_top`, `set_display_brightness`, `set_system_mute` 및 `setHardwareBrightness`/`setMasterMute` 제거 + `cpp_v3_test` 거부 검증; Eco 모드 문구를 플로팅 위젯 디밍 전용으로 투명화.
+2. **패키지 & UI 단순화**: `@google/genai`/`dotenv`/`recharts` 제거, 컴팩트 위젯 `standard`/`minimal_bar` 2종(구버전 Schema v1 호환) & 폰트 4종 축소, 중복 푸터 제거, `CommercialLicenseModal` `PCR3` 공유 비밀키 검증 한계 명시.
+
+---
+
+### 📅 [2026-12-29] - v3.5.0 마이너 릴리즈: 실효성·보안 대규모 정리 · ±300s 오프라인 LAN 허용 · 9대 핵심 DLL 정예화
+
+1. **위험·중복 기능 제거 & `ReplayGuard` 완화**: 가짜 클릭 잠금 오버레이, 중복 디바이스 제어 창, 미인증 `/api/license/demo-key` 및 공격 시뮬레이션 버튼 3종 제거; `ReplayGuard` 허용 오차를 `±300s / 600s TTL`로 확장.
+2. **레거시 스택 & 저가치 DLL 3종 제거**: 레거시 Python/Tkinter 스택(`main.py`, `network_scheduler.py` 등), `PackagerGuide`/`scriptGenerators`, `SmartAdvisorModal`/`CommandCopier`/`BatteryHistoryChart`/`PowerSimulator`, DLL 3종(`DiskFlushNative`/`AudioDimmerNative`/`DisplayDdcNative`) 제거 및 사운드 테마 `classic`/`urgent` 단순화.
+
+---
 
 ### 📅 [2026-12-28] - v3.4.0 마이너 릴리즈: OS 데스크탑 상단 독립 알람 시계 오버레이 & 확장 테스트 (`TS-45`, `TS-46`, `BK-11`, `111/111`)
 

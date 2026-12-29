@@ -1,16 +1,17 @@
-# PowerController 12대 순수 창작 DLL 명세서 (DLL C ABI Specification)
+# PowerController 9대 핵심 순수 창작 DLL 명세서 (DLL C ABI Specification)
 
-**버전**: v3.4.0  
-**갱신 일자**: 2026-12-19  
+**버전**: v3.6.1  
+**갱신 일자**: 2026-12-29  
 
 ---
 
 ## 📌 문서 개요
-본 문서는 PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`)의 저수준 Windows OS 제어, 암호화, 방화벽 COM 제어, 50~500대 LAN 관제 및 직접 전원 실행을 담당하는 **12대 순수 창작 네이티브 DLL**의 C ABI 익스포트 함수, 파라미터 규격, 반환값, C++20 `NativeHardwareSuite` 및 `native_bridge.py` 바인딩 인터페이스를 정의합니다.
+본 문서는 PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`)의 저수준 Windows OS 제어, 암호화, 방화벽 COM 제어, 50~500대 LAN 관제 및 직접 전원 실행을 담당하는 **9대 핵심 순수 창작 네이티브 DLL**의 C ABI 익스포트 함수, 파라미터 규격, 반환값, C++20 `NativeHardwareSuite` 바인딩 인터페이스를 정의합니다.  
+*(참고: 기존 `DiskFlushNative.dll`, `AudioDimmerNative.dll`, `DisplayDdcNative.dll` 및 레거시 `native_bridge.py`는 실효성 감사에 따라 `v3.5.0`에서 제거되었으며, `preShutdownSync()`는 `RegFlushKey(HKEY_CURRENT_USER)` 안전 폴백을 내장 유지합니다.)*
 
 ---
 
-## 📜 C ABI 함수 명세 (12대 Pure Custom DLLs)
+## 📜 C ABI 함수 명세 (9대 핵심 Pure Custom DLLs)
 
 ### [A] `PowerCoreNative.dll` (`native/power_core_native.cpp`)
 하드웨어 RTC 웨이크업, 절전 방지 및 무음 프로세스 트리 제어 엔진
@@ -74,31 +75,18 @@ Windows 세션 변경 알림 훅, 하드웨어 배터리 감시 및 비차단 �
 
 ---
 
-### [F] `DiskFlushNative.dll` (`native/disk_flush_native.cpp`)
-시스템 전원 차단 직전 파일시스템 버퍼 및 레지스트리 하이브 물리 동기화 엔진
-
-* `BOOL NativeFlushSingleDrive(wchar_t drive_letter)`: 지정 논리 드라이브(예: `L'C'`) raw 볼륨 캐시 플러시.
-* `BOOL NativeFlushFilePath(const wchar_t* file_path)`: 비관리자 환경에서도 특정 설정 파일 핸들의 버퍼를 물리 디스크로 커밋.
-* `int NativeFlushAllVolumes(void)`: 고정/이동식/RAM 드라이브 전체 `FlushFileBuffers` 실행(성공 볼륨 수 반환).
-* `BOOL NativePreShutdownSync(void)`: `RegFlushKey(HKEY_CURRENT_USER / HKEY_LOCAL_MACHINE)` + `NativeFlushAllVolumes()` 일괄 실행.
+### *(아카이브 / v3.5.0 제거)* [F] `DiskFlushNative.dll`
+- 실효성·권한 감사(`v3.5.0`)에 따라 독립 DLL 빌드 대상에서 제거되었습니다. `NativeHardwareSuite::preShutdownSync()`는 Win32 `RegFlushKey(HKEY_CURRENT_USER)`를 직접 호출하여 비관리자 환경에서도 사용자 설정을 안전하게 플러시합니다.
 
 ---
 
-### [G] `AudioDimmerNative.dll` (`native/audio_dimmer_native.cpp`)
-Windows Core Audio (`IMMDeviceEnumerator`, `IAudioEndpointVolume`) 직결 음량 페이드/음소거 엔진
-
-* `float NativeGetMasterVolume(void)`: 현재 기본 출력 장치 마스터 볼륨 스칼라(`0.0~1.0`, 실패 시 `-1.0`).
-* `BOOL NativeSetMasterVolume(float level_scalar)`: 즉시 볼륨 설정(`0.0~1.0` 클램핑).
-* `BOOL NativeSetMasterMute(BOOL mute)`: 즉시 음소거/해제 토글.
-* `BOOL NativeFadeMasterVolume(float target_scalar, int fade_ms)`: 단일 엔드포인트 COM 재사용 + `QueryPerformanceCounter` 기반 코사인 커브 부드러운 페이드 전환.
+### *(아카이브 / v3.5.0 제거)* [G] `AudioDimmerNative.dll`
+- Web Audio API 및 OS 볼륨 관리 정책 단순화(`v3.5.0`)에 따라 제거되었습니다.
 
 ---
 
-### [H] `DisplayDdcNative.dll` (`native/display_ddc_native.cpp`)
-Dxva2.dll VESA DDC/CI 물리 모니터 백라이트 밝기 제어기
-
-* `int NativeSetHardwareBrightness(int brightness_percent)`: 연결된 모든 물리 모니터의 VESA min/max 범위에 맞추어 백라이트 밝기(`0~100%`) 설정(성공 모니터 수 반환).
-* `int NativeGetHardwareBrightness(void)`: 첫 번째 물리 모니터의 현재 하드웨어 밝기(`0~100%`, 미지원 시 `-1`) 조회.
+### *(아카이브 / v3.5.0 제거)* [H] `DisplayDdcNative.dll`
+- 물리 모니터 DDC/CI 벤더별 호환성 편차로 인해 `v3.5.0`에서 제거되었으며, 관련 RPC/스텁(`set_display_brightness`)도 `v3.6.0`에서 완전 제거되었습니다.
 
 ---
 
@@ -143,9 +131,9 @@ Win32 토큰 특권(`SE_SHUTDOWN_NAME`) 획득 및 서브프로세스 없는 OS 
 
 ---
 
-## ⚙️ C++20 네이티브 스위트 (`NativeHardwareSuite`) & Python 폴백 브리지 (`native_bridge.py`)
+## ⚙️ C++20 네이티브 스위트 (`NativeHardwareSuite`)
 
-C++20 상용 코어(`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_webview2_host.cpp`)는 실행 디렉터리(`executableDirectory()`)에서 12대 DLL을 `LoadLibraryW` / `GetProcAddress`로 직접 동적 로드(`NativeHardwareSuite`)하며, 레거시 Python 보조 스크립트는 `native_bridge.py`를 통해 동일한 C ABI를 호출합니다.
+C++20 상용 코어(`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/native_hardware_suite.cpp`)는 실행 디렉터리(`executableDirectory()`)에서 **9대 핵심 DLL**을 `LoadLibraryW` / `GetProcAddress`로 직접 동적 로드(`NativeHardwareSuite`)합니다. (특정 DLL이 없는 환경에서는 Win32 API 안전 폴백 경로로 투명 동작합니다.)
 
 ```cpp
 #include "pc_v3/win32_webview2_host.hpp"
@@ -153,42 +141,18 @@ C++20 상용 코어(`cpp/include/pc_v3/win32_webview2_host.hpp`, `cpp/src/win32_
 pc_v3::NativeHardwareSuite native_suite;
 native_suite.loadFromDirectory(pc_v3::Win32WebView2Host::executableDirectory());
 
-// 1. 로드된 순수 창작 DLL 개수 진단 (최대 12종)
+// 1. 로드된 핵심 순수 창작 DLL 개수 진단 (최대 9종)
 int count = native_suite.loadedCount();
 
-// 2. 디스크·레지스트리 플러시 후 서브프로세스 없는 네이티브 전원 제어 / 화면 잠금
+// 2. HKCU 레지스트리 플러시 후 서브프로세스 없는 네이티브 전원 제어 / 화면 잠금
 native_suite.preShutdownSync();
 native_suite.executeSystemShutdown(false, true, 2, L"PowerController Scheduled Shutdown");
 native_suite.lockWorkStation();
 ```
 
-```python
-import native_bridge
-
-# 1. 12대 DLL 런타임 로드 현황 진단
-status_map = native_bridge.get_native_modules_status()
-
-# 2. 종료/절전 직전 디스크 & 레지스트리 물리 동기화 + 네이티브 OS 전원 실행
-native_bridge.pre_shutdown_sync()
-native_bridge.execute_system_shutdown(reboot=False, force=True, timeout_sec=2)
-native_bridge.execute_suspend_state(hibernate=False, force_critical=True)
-native_bridge.execute_logoff(force=True)
-
-# 3. 컴퓨터실 50~254대 C 스레드풀 일괄 ICMP/ARP 스캔 및 논블로킹 TCP ACK 전송
-scan_map = native_bridge.batch_scan_lan_targets(["192.168.0.10", "192.168.0.11"], timeout_ms=280)
-ack_bytes = native_bridge.send_payload_with_ack("192.168.0.10", 9988, b'{"action":"query_status"}', timeout_ms=900)
-mac = native_bridge.resolve_mac_via_arp("192.168.0.10")
-
-# 4. 방화벽 COM 일괄 등록 / 유휴 감시 / 디스플레이 DDC / 오디오 페이드
-native_bridge.batch_register_firewall_suite("C:\\Program Files\\PowerController", "3.0.1")
-idle_sec = native_bridge.get_system_idle_seconds()
-native_bridge.set_hardware_brightness(25)
-native_bridge.fade_master_volume_sync(0.0, 500)
-```
-
 ---
 
-## 🛠️ 12대 DLL 수동 컴파일 명령 (MinGW-w64)
+## 🛠️ 9대 핵심 DLL 수동 컴파일 명령 (MinGW-w64)
 
 ```cmd
 g++ -std=c++17 -O2 -shared -o PowerCoreNative.dll            native/power_core_native.cpp           -lkernel32 -luser32
@@ -196,12 +160,9 @@ g++ -std=c++17 -O2 -shared -o NetBeaconEngine.dll            native/net_beacon_e
 g++ -std=c++17 -O2 -shared -o FirewallNative.dll             native/firewall_native.cpp             -lole32 -loleaut32
 g++ -std=c++17 -O2 -shared -o SysPowerHook.dll               native/sys_power_hook.cpp              -lkernel32 -luser32 -lwtsapi32
 g++ -std=c++17 -O2 -shared -o ScheduleCrypto.dll             native/schedule_crypto.cpp             -lkernel32 -ladvapi32
-g++ -std=c++17 -O2 -shared -o DiskFlushNative.dll            native/disk_flush_native.cpp           -lkernel32 -ladvapi32
-g++ -std=c++17 -O2 -shared -o AudioDimmerNative.dll          native/audio_dimmer_native.cpp         -lkernel32 -lole32
-g++ -std=c++17 -O2 -shared -o DisplayDdcNative.dll           native/display_ddc_native.cpp          -lkernel32 -luser32 -ldxva2
 g++ -std=c++17 -O2 -shared -o LowLevelInputIdleNative.dll    native/low_level_input_idle_native.cpp -lkernel32 -luser32
 g++ -std=c++17 -O2 -shared -o CommanderTcpDispatcherNative.dll native/commander_tcp_dispatcher.cpp  -lkernel32 -lws2_32
 g++ -std=c++17 -O2 -shared -o CommanderPingScannerNative.dll native/commander_ping_scanner.cpp      -lkernel32 -lws2_32 -liphlpapi
 g++ -std=c++17 -O2 -shared -o PowerExecNative.dll            native/power_exec_native.cpp           -lkernel32 -luser32 -ladvapi32 -lpowrprof
 ```
-> 루트 `build_cpp.bat` (`scripts/build_packages.py --cpp-only` 래퍼) 또는 `python scripts/build_packages.py` 실행 시 12대 DLL 전체(`.cpp`, `extern "C"` ABI 유지)를 빌드·스테이징한 뒤 `PowerController.iss` 및 `PowerNetworkScheduler.iss` 인스톨러에 번들링합니다.
+> 루트 `build_cpp.bat` (`scripts/build_packages.py --cpp-only` 래퍼) 또는 `python scripts/build_packages.py` 실행 시 9대 핵심 DLL 전체(`.cpp`, `extern "C"` ABI 유지)를 빌드·스테이징한 뒤 `PowerController.iss` 및 `PowerNetworkScheduler.iss` 인스톨러에 번들링합니다.

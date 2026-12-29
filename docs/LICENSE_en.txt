@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 --------------------------------------------------
 2. Architecture Components & Third-Party Disclosures
 --------------------------------------------------
-PowerController v3.2.1 Commercial incorporates the following libraries and runtimes to deliver native Win32/WebView2 performance and secure LAN power control:
+PowerController v3.6.1 Commercial incorporates the following libraries and runtimes to deliver native Win32/WebView2 performance and secure LAN power control:
 
 ■ Microsoft Edge WebView2 SDK
   - License: Microsoft Edge WebView2 SDK License Terms (Redistributable Loader)
@@ -24,14 +24,14 @@ PowerController v3.2.1 Commercial incorporates the following libraries and runti
 
 ■ React / Vite / Tailwind CSS / Motion (Frontend UI Stack)
   - License: MIT License (lucide-react: ISC License)
-  - Purpose: Interactive dashboard, 50-PC network fleet control tower, and compact widgets
+  - Purpose: Interactive dashboard, 50-PC network fleet control tower, compact widgets, and desktop clock overlay UI
 
-■ 12 Pure Custom C/C++ Native DLLs (Win32 System Layer)
+■ 9 Pure Custom Core C++ Native DLLs (Win32 System Layer)
   - License: MIT License (Copyright (c) 2026 AhBiYout)
-  - Purpose: Sub-millisecond Windows power execution, RTC wake timers, COM firewall rules, ICMP/ARP scanning, and cryptographic signing
+  - Purpose: Sub-millisecond Windows power execution, RTC wake timers, COM firewall rules, ICMP/ARP scanning, idle detection, and cryptographic signing
 
-■ Optional Legacy Python Utilities (pystray / Pillow / PyInstaller / Tkinter)
-  - Licenses: LGPL v3 / HPND / GPL v2 with Bootloader Exception / PSF License
-  - Purpose: Compatibility fallback utilities and auxiliary build/packaging scripts
+■ Express / Node.js Fleet Server & Inno Setup 6 Installer
+  - License: MIT License (Express/Node.js) / Inno Setup License
+  - Purpose: Web control tower hosting, LAN TCP/UDP communication bridge, and official Windows installer packaging
 
 By proceeding with the installation, you acknowledge and agree to the license agreement and third-party notices above.

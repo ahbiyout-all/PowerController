@@ -1,13 +1,13 @@
-# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.4.0 Commercial · Protocol `proto_ver: "3.0"`)
+# PowerController ↔ PowerNetworkScheduler 네트워크 연결 및 프로토콜 명세서 (AI-Ready Specification v3.6.1 Commercial · Protocol `proto_ver: "3.0"`)
 
 > **목적 (Purpose)**
-> 본 문서는 상용 C++20 **PowerController(`PowerController.exe` 수신 에이전트)**, **PowerNetworkScheduler(`PowerNetworkScheduler.exe` 관제 타워)**, 그리고 **Win32+WebView2 / 웹 시뮬레이터 브리지(`cppWebViewBridge.ts` & `HostControlBridge`)** 간의 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 암호화 통신 규약, 리플레이 방어, HWID 라이선스 쿼터, 와이어 프레이밍(Wire Framing) 및 페이로드 스키마를 정의합니다.
+> 본 문서는 상용 C++20 **PowerController(`PowerController.exe` 수신 에이전트)**, **PowerNetworkScheduler(`PowerNetworkScheduler.exe` 관제 타워)**, 그리고 **Win32+WebView2 / 웹 프리뷰 브리지(`cppWebViewBridge.ts` & `HostControlBridge`)** 간의 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 암호화 통신 규약, 리플레이 방어, HWID 라이선스 쿼터, 와이어 프레이밍(Wire Framing) 및 페이로드 스키마를 정의합니다.
 > 외부 AI 코딩 에이전트 또는 개발자가 원본 소스코드를 열람하지 않고도 **100% 호환되는 v3.0 클라이언트·컨트롤러·모니터링 앱을 즉시 구현**할 수 있도록 모든 상수, 포트, 암호화 바이트 레이아웃, 검증 규칙을 명시합니다.
 
-> **v3.0.0 Commercial Breaking Change Notice**:
+> **v3.0.0+ Commercial Protocol Notice**:
 > - **`proto_ver: "3.0"` 필수 강제**: 구버전 `v2.9.x` 평문/레거시 서명 패킷은 `ReplayGuard`에서 즉시 거부(`UnsupportedProtocolVersion`)됩니다.
 > - **Mandatory HMAC-SHA256 + Authenticated Seal**: 모든 TCP `9988`, TCP `9989`, UDP `9986`, UDP `9985` 페이로드는 `[16B Salt][32B HMAC][Keystream Ciphertext]`(Base64)로 봉인되며 `CanonicalSigningString`에 대한 64자리 HMAC-SHA256 서명이 필수입니다.
-> - **Anti-Replay Guard**: `±60s` UTC 타임스탬프 윈도우 검증 및 `120s` TTL / `8192`-슬롯 `msg_id` 논스 캐시로 중복 재전송을 100% 차단합니다.
+> - **Anti-Replay Guard**: `±300s` UTC 타임스탬프 윈도우 검증 및 `600s` TTL / `8192`-슬롯 `msg_id` 논스 캐시로 중복 재전송을 100% 차단합니다(`v3.5.0` 오프라인 LAN 편차 수용 완화).
 > - **HWID Seat Quota**: 스케줄러 병렬 배치 디스패처 및 순차 WOL은 활성 `PCR3` 라이선스(`TRIAL` 5대, `PRO` 50대, `ENTERPRISE` 무제한) 대수를 초과하는 전송을 사전 차단합니다.
 
 ---
@@ -16,7 +16,7 @@
 
 | 컴포넌트 | 역할 (Role) | 바인딩/송신 포트 | 설명 |
 | :--- | :--- | :--- | :--- |
-| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**TCP `9989`** (Outbound Persistent Session)<br>**TCP `9990`** (Outbound Pairing Confirmation)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon, Multi-NIC) | 동일 PC(`shared_local_secret.dat`) 자동 연동 또는 P-256 ECDH+SAS 승인 페어링 후 TCP `9989` 상시 양방향 세션을 유지하며, `EnvelopeV3` 검증 후 12대 네이티브 DLL 실행·원격 타이머/규칙 실시간 동기화 수행 |
+| **`PowerController.exe`** (`cpp/apps/power_controller_main.cpp`) | C++20 수신 에이전트 + WebView2 UI 호스트 | **TCP `9988`** (Inbound `0.0.0.0`)<br>**TCP `9989`** (Outbound Persistent Session)<br>**TCP `9990`** (Outbound Pairing Confirmation)<br>**UDP `9985`** (Inbound Bypass Listener)<br>**UDP `9986`** (Outbound 2.0s Signed Beacon, Multi-NIC) | 동일 PC(`shared_local_secret.dat`) 자동 연동 또는 P-256 ECDH+SAS 승인 페어링 후 TCP `9989` 상시 양방향 세션을 유지하며, `EnvelopeV3` 검증 후 9대 핵심 네이티브 DLL 실행·원격 타이머/규칙 실시간 동기화 수행 |
 | **`PowerNetworkScheduler.exe`** (`cpp/apps/network_scheduler_main.cpp`) | C++20 관제 타워 + WebView2 UI 호스트 | **TCP `9988`** (Outbound `connect` 1.5s)<br>**TCP `9989`** (Inbound `0.0.0.0` Persistent Session Hub)<br>**TCP `9990`** (Inbound `0.0.0.0` ECDH Pairing Listener)<br>**UDP `9986`** (Inbound Signed Beacon Hub)<br>**UDP `9985`** (Outbound Unicast/Broadcast)<br>**UDP `9`, `7`** (Outbound Multi-NIC Staggered WOL) | 24스레드 병렬 디스패처(`dispatchBatchV3`), `PCR3` 좌석 쿼터, LAN 자동 탐지(`lan_discover`) 및 전용 TCP `9990` P-256 ECDH 페어링 허브, 25s stale 호스트 리퍼, 오프라인 대기 명령 큐(`pending_queue_v3.json`) 자동 전달, 실시간 규칙 조회/동기화 및 원격 타이머 제어 |
 | **WebView2 Hybrid & Express Bridge** (`cppWebViewBridge.ts` · `Win32WebView2Host` · `server.ts`) | UI ↔ C++20 / Node API & WebSocket 브리지 | `window.chrome.webview.postMessage` + `postEventToWebView` / `/api/fleet/*` · `/ws/fleet` | React UI와 네이티브/서버 엔진 간 실시간 푸시(`subscribeCppHostEvents` · RFC 6455 `/ws/fleet`), 라이선스·페어링·대기 큐·원격 규칙/타이머 동기화 수행 |
 
@@ -187,7 +187,7 @@
   "remaining_seconds": 0,
   "active_mode": "shutdown",
   "rules_count": 2,
-  "native_dlls": 12,
+  "native_dlls": 9,
   "blocked_replays": 0,
   "blocked_hmacs": 0
 }
@@ -231,7 +231,7 @@ const secret = process.env.POWERCONTROLLER_SITE_SECRET;
 if (!secret) {
   throw new Error('POWERCONTROLLER_SITE_SECRET must be provided or loaded from CSPRNG security store');
 }
-const guard = new ReplayGuardV3(); // ±60s skew, 120s TTL, 8192 nonce slots
+const guard = new ReplayGuardV3(); // ±300s skew, 600s TTL, 8192 nonce slots
 
 // 1. 송신 봉투 생성 (proto_ver === '3.0' + Salt/Inner-HMAC/XOR Seal + Outer HMAC-SHA256)
 const envelope = buildEnvelopeV3(
@@ -241,7 +241,7 @@ const envelope = buildEnvelopeV3(
   '192.168.10.105'
 );
 
-// 2. 수신 검증 및 복호화 (v2.9.x 거부 + ±60s + HMAC + 논스 캐시 + Unseal)
+// 2. 수신 검증 및 복호화 (v2.9.x 거부 + ±300s + HMAC + 논스 캐시 + Unseal)
 const verified = guard.verifyAndUnseal(envelope, secret);
 if (!verified.ok) {
   throw new Error(`[Blocked ${verified.status}] ${verified.errorMessage}`);
@@ -253,7 +253,7 @@ if (!verified.ok) {
 
 1. **암호 벡터 일치**: NIST SHA-256(`"abc"`), RFC 4231 HMAC-SHA256(`"Jefe"`), `[16B Salt][32B HMAC][Ciphertext]` 봉투 암복호화 및 C++ ↔ TypeScript 크로스 검증 통과.
 2. **v2.9.x 다운그레이드 거부**: `proto_ver != "3.0"` 패킷 수신 시 `UnsupportedProtocolVersion`으로 즉시 거부.
-3. **HMAC 서명 및 논스 리플레이 차단**: 서명 1비트 변조 시 `InvalidHmac`, 동일 `msg_id` 재전송 시 `ReplayDetected`, `±60s` 초과 시 `TimestampOutOfWindow` 반환.
+3. **HMAC 서명 및 논스 리플레이 차단**: 서명 1비트 변조 시 `InvalidHmac`, 동일 `msg_id` 재전송 시 `ReplayDetected`, `±300s` 초과 시 `TimestampOutOfWindow` 반환.
 4. **HWID 라이선스 쿼터 강제**: `TRIAL`(5대), `PRO`(50대), `ENTERPRISE`(무제한) 대수 초과 배치/WOL 요청 차단 및 타 기기 HWID/변조/만료 키 거부.
 5. **실시간 TCP `9988` 양방향 v3.0 ACK**: 요청과 응답 모두 `EnvelopeV3`로 서명·검증.
 6. **UDP `9985` 다중 호스트 격리 & `"auto"` 바인딩**: `"auto"` 모드에서 실제 NIC IPv4 및 루프백만 수락하고 타 PC 대상 패킷 폐기.

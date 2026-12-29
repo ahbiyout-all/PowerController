@@ -106,7 +106,7 @@ std::string sanitizeClockSize(const std::string& raw) {
 }
 }  // namespace
 
-// NativeHardwareSuite 12-DLL dynamic loader & hardware controls live in native_hardware_suite.cpp.
+// NativeHardwareSuite 9-DLL dynamic loader & hardware controls live in native_hardware_suite.cpp.
 
 #ifdef _WIN32
 namespace {

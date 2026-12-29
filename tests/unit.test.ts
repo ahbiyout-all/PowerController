@@ -4099,5 +4099,60 @@ test('TS-46-01: expanded desktop-top alarm clock migration, multi-day scheduling
   assert.match(hostCppSrc, /config_\.role == AppRole::ClientAgent/);
 });
 
+test('TS-47-01: deep audit regressions for Win32 std::min cast, sync_timer_state clock sync, schedule reset, masterKey gate & 9-DLL docs', () => {
+  const root = process.cwd();
+
+  // 1) Win32 GDI desktop clock overlay compiles safely on MSVC & MinGW (int cast on LONG sz.cx)
+  const hostCpp = fs.readFileSync(path.join(root, 'cpp/src/win32_webview2_host.cpp'), 'utf8');
+  assert.match(hostCpp, /std::min\(w - 10, cursor_x \+ static_cast<int>\(sz\.cx\) \+ 4\)/);
+  assert.match(hostCpp, /NativeHardwareSuite 9-DLL dynamic loader/);
+
+  // 2) sync_timer_state in power_controller_main.cpp propagates timer updates immediately to DesktopClockConfig
+  const pcMain = fs.readFileSync(path.join(root, 'cpp/apps/power_controller_main.cpp'), 'utf8');
+  assert.match(pcMain, /method == "sync_timer_state"[\s\S]*host\.desktopClockSnapshot\(\)[\s\S]*host\.updateDesktopClock\(clk\)/);
+
+  // 3) Both Web & Desktop timer controllers recompute idle schedule countdown & reset cleanly
+  const webTimerHook = fs.readFileSync(path.join(root, 'src/hooks/useWebTimerController.ts'), 'utf8');
+  assert.match(webTimerHook, /const computeScheduleCountdownSeconds/);
+  assert.match(webTimerHook, /timerState !== 'idle' \|\| runType !== 'schedule'/);
+  assert.match(webTimerHook, /const scheduledSec = computeScheduleCountdownSeconds\(inputH, inputM\)/);
+
+  const desktopTimerHook = fs.readFileSync(path.join(root, 'src/hooks/useDesktopTimerState.ts'), 'utf8');
+  assert.match(desktopTimerHook, /const computeScheduleCountdownSeconds/);
+  assert.match(desktopTimerHook, /isTimerRunning \|\| runType !== 'schedule'/);
+  assert.match(desktopTimerHook, /postCppHostRpc\('sync_timer_state', \{[\s\S]*timer_paused: isTimerPaused/);
+
+  // 4) POWERCONTROLLER_MASTER_KEY timing-safe verification + UI confirmation key wiring
+  const sysSecurity = fs.readFileSync(path.join(root, 'server/systemSecurity.ts'), 'utf8');
+  assert.match(sysSecurity, /POWERCONTROLLER_MASTER_KEY/);
+  assert.match(sysSecurity, /timingSafeEqual/);
+
+  const fleetSecRoutes = fs.readFileSync(path.join(root, 'server/fleetSecurityRoutes.ts'), 'utf8');
+  assert.match(fleetSecRoutes, /securityManager\.isMasterKeyRequired\(\)/);
+  assert.match(fleetSecRoutes, /securityManager\.verifyMasterKey/);
+
+  const desktopSettingsModal = fs.readFileSync(path.join(root, 'src/components/DesktopSettingsModal.tsx'), 'utf8');
+  assert.match(desktopSettingsModal, /secretStatus\?\.masterKeyRequired/);
+  assert.match(desktopSettingsModal, /masterKey: masterRecoveryKey\.trim\(\) \|\| undefined/);
+
+  const webSettingsSys = fs.readFileSync(path.join(root, 'src/components/settings/WebSettingsSystemSections.tsx'), 'utf8');
+  assert.match(webSettingsSys, /masterKeyRequired/);
+  assert.match(webSettingsSys, /onMasterRecoveryKeyChange/);
+
+  // 5) Web TopRightAlarmClock rules sync + scheduler weekday picker + 9-DLL build script metadata
+  const webModals = fs.readFileSync(path.join(root, 'src/components/WebExplorerModals.tsx'), 'utf8');
+  assert.match(webModals, /power:web-rules-changed/);
+  assert.match(webModals, /rules=\{webRules\}/);
+
+  const schedulerRuleForm = fs.readFileSync(path.join(root, 'src/components/scheduler/SchedulerRuleForm.tsx'), 'utf8');
+  assert.match(schedulerRuleForm, /toggleDaySelection/);
+  const desktopSchedTab = fs.readFileSync(path.join(root, 'src/components/DesktopSchedulerHistoryTabs.tsx'), 'utf8');
+  assert.match(desktopSchedTab, /toggleDayIndex/);
+
+  const buildPkg = fs.readFileSync(path.join(root, 'scripts/build_packages.py'), 'utf8');
+  assert.match(buildPkg, /Compile 9 Pure Custom Native Hardware DLLs/);
+  assert.doesNotMatch(buildPkg, /12 Pure Custom Native/);
+});
+
 
 

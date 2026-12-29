@@ -40,21 +40,21 @@
 
 ### 🔴 원인 5: 대상 PC에서 `VCRUNTIME140.dll` / `MSVCP140.dll` 누락으로 앱이 실행되지 않는 현상 (v3.0.1 해결)
 * **상황**:
-  * Visual C++ 재배포 가능 패키지(VC++ Redistributable)가 설치되지 않은 클린 Windows PC에서 동적 링크(`/MD`)된 C++ 바이너리나 12종 네이티브 DLL을 실행하면 시스템 오류 팝업과 함께 실행이 즉시 실패합니다.
+  * Visual C++ 재배포 가능 패키지(VC++ Redistributable)가 설치되지 않은 클린 Windows PC에서 동적 링크(`/MD`)된 C++ 바이너리나 **9대 핵심 네이티브 DLL**을 실행하면 시스템 오류 팝업과 함께 실행이 즉시 실패합니다.
 * **영구 해결 조치**:
-  * `cpp/CMakeLists.txt`에서 `MSVC_RUNTIME_LIBRARY`를 `MultiThreaded`(`/MT`) 정적 링크로 고정하고, `scripts/build_packages.py`의 12종 네이티브 DLL 빌드(`compile_native_dlls`)와 MinGW 폴백에도 `/MT` 및 `-static -static-libgcc -static-libstdc++` 정적 링크를 일괄 적용해 외부 런타임 없이 단독 실행되도록 개선했습니다.
+  * `cpp/CMakeLists.txt`에서 `MSVC_RUNTIME_LIBRARY`를 `MultiThreaded`(`/MT`) 정적 링크로 고정하고, `scripts/build_packages.py`의 9대 핵심 네이티브 DLL 빌드(`compile_native_dlls`)와 MinGW 폴백에도 `/MT` 및 `-static -static-libgcc -static-libstdc++` 정적 링크를 일괄 적용해 외부 런타임 없이 단독 실행되도록 개선했습니다.
 
 ---
 
-## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.1+ / v3.4.0 적용 완료)
+## 🛠️ 2. 아키텍처 개선 및 영구 해결 방안 (v3.0.1+ / v3.6.1 적용 완료)
 
 ### ✅ 해결책 A: `%LOCALAPPDATA%\PowerController\` 안전 저장소 격리 (`writableDataPath` & `executableDirectory`)
-PowerController v3.4.0 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
+PowerController v3.6.1 (`Win32WebView2Host`)은 실행 디렉터리와 쓰기 데이터 경로를 엄격히 분리했습니다:
 
 1. **사용자 데이터 & WebView2 캐시 격리 (`writableDataPath`)**:
    * `WebView2Cache`, `powercontroller_v3.lic`, `scheduler_v3.lic`, `site_secret.dat`, `pairing_state_v3.json`, `pending_queue_v3.json`, `power_scheduler_rules.json`, `fleet_roster_v3.json`을 **`%LOCALAPPDATA%\PowerController\`** 경로에 자동 생성/저장하며, 동일 PC 자동 연동 시 `%LOCALAPPDATA%\PowerControllerSuite\shared_local_secret.dat`를 공유합니다. (포터블 실행이 필요할 경우 실행 폴더에 `portable.flag` 배치 시 로컬 경로 우선 사용)
 2. **시작 프로그램 CWD 독립 탐색 (`executableDirectory`)**:
-   * Windows 시작 프로그램이나 바로가기로 실행되어 작업 디렉터리(CWD)가 `C:\Windows\System32` 등으로 바뀌어도 `GetModuleFileNameW` 기반 실행 파일 폴더에서 `dist\index.html` 및 12대 순수 창작 DLL을 정확히 로드합니다.
+   * Windows 시작 프로그램이나 바로가기로 실행되어 작업 디렉터리(CWD)가 `C:\Windows\System32` 등으로 바뀌어도 `GetModuleFileNameW` 기반 실행 파일 폴더에서 `dist\index.html` 및 **9대 핵심 순수 창작 DLL**을 정확히 로드합니다.
 3. **WebView2 미설치 환경 자동 폴백 (`WM_WEBVIEW2_FALLBACK`)**:
    * Microsoft Edge WebView2 런타임이 없는 PC에서도 백그라운드 TCP `9988`/`9989`/`9990` · UDP `9985`/`9986` 엔진이 정상 기동되며 Win32 상태 안내 창으로 대체 표출됩니다.
 
@@ -68,7 +68,7 @@ python scripts/build_packages.py
 ```
 1. `dist\index.html`, `dist\PowerController.png`, `dist\manifest.json` WebView2 UI 자산 최신화 (`npm run build`)
 2. CMake + Visual Studio/MinGW 기반 `PowerController.exe`, `PowerNetworkScheduler.exe`, `cpp_v3_test.exe` 컴파일 및 단위 테스트 검증 (`build_packages.py`는 `--allow-stubs` 미지정 시 실제 Windows 바이너리/Inno Setup 빌드 성공을 강제 검증)
-3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.4.0.exe`** 및 **`PowerNetworkScheduler_Setup_v3.4.0.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
+3. Inno Setup 6 최종 설치 파일 **`PowerController_Setup_v3.6.1.exe`** 및 **`PowerNetworkScheduler_Setup_v3.6.1.exe`** 생성 (`build_packages.py`가 `public/` 로고·매니페스트를 양측 `dist/`로 자동 복사)
 
 ---
 
@@ -79,7 +79,7 @@ python scripts/build_packages.py
    * 인스톨러 실행 시 이미 획득한 관리자 권한(`PrivilegesRequired=admin`)을 통해 **메인(`PowerController.exe`) 및 커맨더(`PowerNetworkScheduler.exe`)** 둘 다 모든 프로필(도메인/개인/공용, `profile=any`)에 대해 인바운드/아웃바운드 허용 규칙을 사전 주입합니다.
    * 이에 따라 설치 후 첫 실행 시에도 Windows는 이미 등록된 규칙으로 인식하여 UAC 보안 팝업을 일절 띄우지 않습니다.
 2. **프로그램 내부 무음 자동 점검 (`NativeHardwareSuite::ensureFirewallPorts`)**:
-   * 메인 앱과 커맨더 앱 기동 시 `FirewallNative.dll`(`NativeBatchRegisterSuite` / `NativeAddPortRule`) COM 인터페이스로 TCP `9988`/`9989`/`9990` 및 UDP `9985`/`9986` 방화벽 규칙을 0.05초 내 무음 등록합니다(레거시 Python 모드에서는 `netsh advfirewall` 폴백 자동 동작).
+   * 메인 앱과 커맨더 앱 기동 시 `FirewallNative.dll`(`NativeBatchRegisterSuite` / `NativeAddPortRule`) COM 인터페이스로 TCP `9988`/`9989`/`9990` 및 UDP `9985`/`9986` 방화벽 규칙을 0.05초 내 무음 등록합니다.
 3. **독립형 원클릭 배치 스크립트 (`Register_Firewall_Rules.bat`)**:
    * 포터블 사용자나 사내 IT 관리자는 프로그램 폴더의 `Register_Firewall_Rules.bat` 파일을 우클릭 후 **[관리자 권한으로 실행]**하면 즉시 모든 규칙이 등록됩니다.
 
@@ -94,15 +94,15 @@ python scripts/build_packages.py
 
 ---
 
-## 📋 3. v3.4.0 Commercial 정상 반영 확인 체크리스트
+## 📋 3. v3.6.1 Commercial 정상 반영 확인 체크리스트
 
 빌드 완료 후 `PowerController.exe` 및 `PowerNetworkScheduler.exe`를 실행하여 다음 사항을 확인하십시오:
 
-- [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.4.0` / `proto_ver: "3.0"`으로 표시되는지 확인.
+- [ ] **버전 및 프로토콜**: 하단 상태바 및 `get_host_info`가 `v3.6.1` / `proto_ver: "3.0"` / `native_dll_count: 9`로 표시되는지 확인.
 - [ ] **헤더 로고 자산 및 베이지 초기 UI (`PowerController.exe`)**: 상단 인라인 `<PowerControllerLogo />`가 선명히 렌더링되고, 최초 시작 시 `beige` 테마·`860×630` 표준 4탭 유틸리티 화면(이모지 미노출, 설정 탭 내 간단한 연결 승인/해제만 표시)으로 동작하는지 확인.
 - [ ] **Program Files UAC 격리 저장**: 일반 사용자 권한 실행 시 `%LOCALAPPDATA%\PowerController\` 및 `%LOCALAPPDATA%\PowerNetworkScheduler\` 하위에 `WebView2Cache`, `.lic`, `site_secret.dat`, `pending_queue_v3.json`이 생성되고 재실행 후 유지되는지 확인.
 - [ ] **동일 PC 자동 연동 · LAN SAS 페어링 · TCP `9989` 상시 세션 (`PowerNetworkScheduler.exe`)**: 동일 PC 자동 연동(`same_pc_linked`) 및 원격 **[LAN 자동 탐지]** → 4자리 SAS 승인 페어링 → 오프라인 대기 큐 자동 전달 · 클라이언트 규칙 조회/동기화 · 타이머 일시정지/재개/취소가 동작하는지 확인.
-- [ ] **50대 네트워크 관제 2단 분할 및 실통신 (`PowerNetworkScheduler.exe`)**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널에서 실제 호스트 폴링·배치·WOL(`isAllowedLanIpv4` 검증 포함) 및 ReplayGuard 차단 테스트가 동작하는지 확인.
+- [ ] **50대 네트워크 관제 2단 분할 및 실통신 (`PowerNetworkScheduler.exe`)**: 좌측 50대 좌석맵/목록 + 우측 고정 제어 패널에서 실제 호스트 폴링·배치·WOL(`isAllowedLanIpv4` 검증 포함) 및 `POWERCONTROLLER_MASTER_KEY` 조건부 확인 키 UI가 동작하는지 확인.
 - [ ] **브라우저/OS 언어 자동 감지 및 4대 테마 고대비**: `beige`/`white`/`gray`/`dark` 4종 테마 전환과 `KO`/`EN` 전환 시 텍스트 가독성과 대비가 유지되는지 확인.
-- [ ] **미니 위젯 5종 테마 및 설정 저장 지속성**: `네온 링`, `사이버 HUD`, `초슬림 바`, `레트로 LED`, `클린 카드` 설정이 `%LOCALAPPDATA%\PowerController\` 및 로컬 스토리지에 유지되는지 확인.
+- [ ] **컴팩트 위젯(2종) · OS 데스크탑 상단 알람 시계 연동**: `standard` · `minimal_bar` 위젯 설정과 `PowerController.exe` 상단 `HWND_TOPMOST` 알람 시계 오버레이(`sync_timer_state` 즉시 카운트다운/일시정지 반영)가 정상 동작하는지 확인.
 - [ ] **Win32 시스템 트레이 및 백그라운드 카운트다운**: 양측 앱의 트레이 아이콘·다국어 우클릭 메뉴(클라이언트 빠른 예약·일시정지·취소·즉시 전원 / 관제 타워 온라인 상태), 헤더 `트레이` 버튼 은닉, 풍선 알림, 트레이 상태에서 타이머 종료 정시 집행 및 `VCRUNTIME140.dll` 없는 클린 PC 단독 기동 여부를 확인.

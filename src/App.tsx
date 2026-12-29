@@ -579,6 +579,9 @@ export default function App() {
             onClearSkippedUpdate: prefs.handleClearSkippedUpdate,
             onOpenUpdateModal: prefs.handleOpenUpdateModal,
             updateStatus: prefs.webUpdateStatus,
+            masterKeyRequired: security.masterKeyRequired,
+            masterRecoveryKey: security.masterRecoveryKey,
+            onMasterRecoveryKeyChange: security.setMasterRecoveryKey,
           }}
           isDesktopLocked={safety.isDesktopLocked}
           currentTimeText={safety.currentTimeText}

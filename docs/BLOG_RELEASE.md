@@ -6,7 +6,7 @@
 
 ## 1. 제목 (Title)
 
-**[공식 배포] PowerController v3.4.0 Commercial - C++20 Win32 + WebView2 스마트 사전 종료 가드 · 자동 연기 & 50대 원격 관제 타워 (v3.0 암호화/HWID 라이선스)**
+**[공식 배포] PowerController v3.6.1 Commercial - C++20 Win32 + WebView2 스마트 사전 종료 가드 · OS 데스크탑 상단 시계 오버레이 & 50대 원격 관제 타워 (v3.0 암호화/HWID 라이선스)**
 
 ---
 
@@ -14,42 +14,44 @@
 
 안녕하세요, **PowerController** 공식 개발자 **AhBiYout**입니다.
 
-기존 Python 기반 클라이언트와 네트워크 스케줄러를 **네이티브 C++20 Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 전면 재구축하고, 상용 전용 v3.0 암호화 통신 규약·HWID 라이선스 인증 및 **실측 CPU·프로세스 기반 스마트 사전 종료 가드(자동 연기)**를 탑재한 **PowerController v3.4.0 Commercial** 정식 버전을 배포합니다.
+기존 레거시 구조를 정리하고 **네이티브 C++20 Win32 + Microsoft Edge WebView2 하이브리드 아키텍처**로 전면 고도화한 데 이어, 상용 v3.0 암호화 통신 규약·HWID 라이선스 인증, **실측 CPU·프로세스 기반 스마트 사전 종료 가드(자동 연기)**, **OS 데스크탑 상단 독립 시계 오버레이**, 및 **MSVC C++20/Web 상태 동기화 무결성**까지 완벽히 다듬은 **PowerController v3.6.1 Commercial** 정식 버전을 배포합니다.
 
-PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ 네이티브 DLL**, 그리고 **모던 WebView2 대시보드**를 결합하여 설계된 차세대 상용 스마트 전원 관리·관제 솔루션입니다.
+PowerController는 **초경량 C++20 Win32 코어와 9대 핵심 순수 창작 C++ 네이티브 DLL**, 그리고 **모던 WebView2 대시보드**를 결합하여 설계된 차세대 상용 스마트 전원 관리·관제 솔루션입니다.
 
 ### 🌟 핵심 주요 기능
 - **⚡ 6대 핵심 전원 관리 모드**: 시스템 종료(Shutdown), 다시 시작(Reboot), 절전 모드(Sleep), 화면 끄기(Monitor Off), 로그아웃(Sign out), 사운드 알람(Alarm) 지원
-- **🏫 50대 컴퓨터실 통합 원격 관제 (`Lab Fleet 50` & `PowerNetworkScheduler`) & 개별 제어판 (`DeviceController`)**: 5/8/10열 좌석 배치 그리드 뷰와 상세 목록 뷰 상호 전환, IP 대역 스캔 및 RFC-4180 CSV 좌석 일괄 등록, 24스레드 병렬 전송·실패 PC 원클릭 재시도, 교시별 프로필 일괄 배포, 순차 Wake-on-LAN(WOL) 기상 및 15초 실시간 생존·타이머 폴링 지원
-- **🌐 브라우저/OS 언어 자동 감지(`KO`/`EN`) & 동적 다국어 스크립트 생성**: 첫 방문 시 사용자 브라우저/OS 언어를 자동 감지(수동 전환 및 Auto Reset 지원)하여 웹 대시보드, 데스크톱 네이티브 뷰, 독립형 네트워크 스케줄러, 그리고 실시간 생성되는 Python/Inno Setup 스크립트 주석까지 동적 변환
-- **🎨 4대 테마(다크/그레이/화이트/베이지) & 고대비 가독성**: 밝은 테마에서도 텍스트가 묻히지 않는 고대비 시인성 극대화 및 4개 데스크톱 창·설정 모달·위젯 전면 동기화
-- **🎛️ 깔끔한 풀다운(드롭다운) UI 인터페이스**: 복잡한 화면 분산을 방지하는 직관적인 풀다운 메뉴 및 기존 6분할 그리드 뷰 상호 전환 토글 지원
-- **📌 5종 디자인 상단 고정 컴팩트 위젯**: 네온 링(Neon Ring), 사이버 HUD(Cyber HUD), 슬림 바(Slim Bar), 레트로 LED(Retro LED), 클린 카드(Clean Card) 등 취향에 맞는 항상 위 플로팅 위젯 지원 (부드러운 페이드인·스케일 트랜지션 및 전 디자인 설정 드로어·라이트 테마 대비 지원)
-- **🔔 Pixabay 선별 7대 프리미엄 사운드 엔진**: 클래식 벨, 마림바, 크리스탈, SF 신스, 웨스트민스터 차임, 경고음, 버블 등 Web Audio / 네이티브 오디오 믹서 통합
-- **📊 배터리 텔레메트리 & 스마트 절전**: 60분 배터리 소모 트렌드 Recharts 시각화, 방전 예측 시간 계산, 15% 이하 지속 경고 토스트 및 20% 이하 위젯 저전력 모드
-- **🛡️ 12대 순수 창작 저수준 C/C++ 네이티브 DLL**: 서브프로세스 없는 Win32 네이티브 전원 실행(`PowerExecNative`), 하드웨어 웨이크업 타이머(`PowerCoreNative`), 락프리 링버퍼 네트워크 엔진(`NetBeaconEngine`), 방화벽 COM 직결(`FirewallNative`), 32스레드 병렬 ICMP/ARP 스캐너(`CommanderPingScannerNative`), 논블로킹 TCP ACK 디스패처(`CommanderTcpDispatcherNative`), 캐시 플러시(`DiskFlushNative`), Core Audio 디머(`AudioDimmerNative`), 유휴 시간 정밀 감지(`LowLevelInputIdleNative`) 등 탑재
-- **⚡ 실행 중인 앱 강제 종료 플래그 (`/f`) 기본 적용**: 미저장 알림 창으로 인한 종료 멈춤 현상을 원천 방지하여 예약 작업의 100% 무인 집행 보장
+- **🏫 50대 컴퓨터실 통합 원격 관제 (`Lab Fleet 50` & `PowerNetworkScheduler`)**: 5/8/10열 좌석 배치 그리드 뷰와 상세 목록 뷰 상호 전환, IP 대역 스캔 및 RFC-4180 CSV 좌석 일괄 등록, 24스레드 병렬 전송·실패 PC 원클릭 재시도, 교시별 프로필 일괄 배포, 순차 Wake-on-LAN(WOL) 기상 및 15초 실시간 생존·타이머 폴링 지원
+- **🌐 브라우저/OS 언어 자동 감지(`KO`/`EN`) & 실시간 다국어 전환**: 첫 방문 시 사용자 브라우저/OS 언어를 자동 감지(수동 전환 및 `Auto Reset` 지원)하여 웹 대시보드, 데스크톱 네이티브 뷰, 독립형 네트워크 스케줄러 및 Win32 트레이 메뉴를 즉시 변환
+- **🎨 4대 테마(베이지/화이트/그레이/다크) & 고대비 가독성**: 밝은 테마에서도 텍스트가 묻히지 않는 고대비 시인성 극대화 및 데스크톱 창·설정 모달·위젯 전면 동기화
+- **🎛️ 직관적 UI & 빠른 프리셋**: 다중 선택 컨트롤 풀다운 메뉴, 사용자 정의 빠른 프리셋(`CustomQuickPresetModal`, 최대 24개), 7일 × 24시간 주간 타임라인 및 중복 시각 충돌 감지 뷰(`WeeklyScheduleTimeline`) 지원
+- **📌 2종 상단 고정 컴팩트 위젯 & OS 데스크탑 독립 알람 시계 오버레이**: 웹 대시보드용 2종 스타일(`standard`, `minimal_bar`) 상단 고정 위젯과 Windows 작업표시줄·바탕화면 상단에 직접 렌더링되는 **Win32 네이티브 독립 시계 오버레이**(폰트 4종/색상/배경/불투명도/위치 3종/드래그/예약 카운트다운 표시 지원) 탑재
+- **🔔 Web Audio & 네이티브 차임벨 사운드 엔진**: `classic` / `urgent` 2종 경보 테마, 정각 웨스트민스터 차임, 상황별 사운드 믹서 및 0~100% 볼륨·원클릭 음소거 지원
+- **📊 실시간 배터리 텔레메트리 & 스마트 절전**: OS 실측 배터리 잔량·AC 전원 상태·방전 예측 시간 계산, 15% 이하 지속 경고 토스트 및 20% 이하 위젯 저전력 모드
+- **🛡️ 9대 핵심 순수 창작 저수준 C++ 네이티브 DLL**: 서브프로세스 없는 Win32 네이티브 전원 실행(`PowerExecNative`), 하드웨어 웨이크업 타이머(`PowerCoreNative`), 락프리 링버퍼 네트워크 엔진(`NetBeaconEngine`), 방화벽 COM 직결(`FirewallNative`), 32스레드 병렬 ICMP/ARP 스캐너(`CommanderPingScannerNative`), 논블로킹 TCP ACK 디스패처(`CommanderTcpDispatcherNative`), 커널 전원 훅(`SysPowerHook`), 암호화 엔진(`ScheduleCrypto`), 유휴 시간 정밀 감지(`LowLevelInputIdleNative`) 탑재
+- **⚡ 실행 중인 앱 강제 종료 플래그 (`/f`) 기본 적용 & 레지스트리 사전 동기화**: 미저장 알림 창으로 인한 종료 멈춤 현상을 원천 방지하고, `RegFlushKey(HKEY_CURRENT_USER)` 안전 가드를 통해 100% 무인 전원 집행 보장
 
 ---
 
-## 3. 업데이트 (Updates - v3.4.0 Commercial)
+## 3. 업데이트 (Updates - v3.6.1 Commercial)
 
-최신 **v3.4.0 Commercial** 버전의 핵심 도약 사항입니다:
+최신 **v3.6.1 Commercial** 버전의 핵심 도약 및 무결성 개선 사항입니다:
 
-1. **Client & Network Scheduler 양측 C++20 Win32 + WebView2 하이브리드 전면 전환**
-   - `PowerController.exe` 및 `PowerNetworkScheduler.exe` 모두 Python 런타임 없는 초경량 C++20 네이티브 바이너리로 재구축하고 `cppWebViewBridge` 양방향 JSON-RPC 및 30초 자동 닫힘 규칙 알림 창 탑재.
-2. **Commercial Protocol v3.0 (`proto_ver: "3.0"`) & 엄격 `ReplayGuard` 전면 적용**
-   - 구버전 v2.9.x 평문/미서명 패킷 원천 차단, `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, UTC `±60s` 및 `8,192`-슬롯 논스 리플레이 방어 적용.
-3. **HWID 바인딩 상용 라이선스 엔진 (`PCR3`) & 좌석 수 제한**
+1. **v3.6.1 MSVC C++20 호환성 패치 & 데스크톱 시계·웹 idle 상태 동기화 (`2026-12-29`)**
+   - `win32_webview2_host.cpp`의 `std::min(int, LONG)` 템플릿 추론 모호성(`MSVC error C2672`)을 `static_cast<int>(sz.cx)` 명시적 캐스팅으로 해결하여 Visual Studio 2026 / MinGW 양측 무경고 빌드 확립.
+   - `PowerController`가 웹/컴팩트 타이머 상태를 C++ 호스트로 동기화(`sync_timer_state`)할 때 `DesktopClockOverlay`에 남은 시간과 전원 동작이 즉시 반영되도록 개선하고, 웹 브리지 타이머 취소/해제 시 `'idle'` 스케줄 상태가 깔끔히 초기화되도록 보완.
+   - 상용 라이선스 `POWERCONTROLLER_MASTER_KEY` 보호 환경에서도 필요 시 운영자 확인 키 입력 UI가 자연스럽게 노출되도록 UX 보강.
+2. **v3.6.0 OS 데스크탑 상단 시계 오버레이 & v3.5.0 저효율 코드 슬림화 (`2026-12-28`)**
+   - `ClockOverlaySettingsModal`과 Win32 `DesktopClockWndProc`를 연동해 Windows 바탕화면 최상단에 시계·날짜·예약 카운트다운(`timer_text`) 오버레이를 독립 렌더링.
+   - 실환경 적용성이 낮던 구형 보조 모듈(`DeviceController`, `PowerSimulator`, `BatteryHistoryChart`, `SmartAdvisor`, `scriptGenerators`, `/api/license/demo-key`, 저효율 보조 DLL 3종)을 정리해 **9대 핵심 DLL + 실측 텔레메트리 중심의 초경량 프로덕션 구조** 완성.
+3. **Commercial Protocol v3.0 (`proto_ver: "3.0"`) & 엄격 `ReplayGuard` (`±300s / 600s TTL`)**
+   - 구버전 평문/미서명 패킷 원천 차단, `[16B Salt][32B HMAC][XOR Cipher]` 봉인, Canonical HMAC-SHA256 서명, NTP 미세 오차를 수용하는 UTC `±300s` 허용 및 `600s TTL`·`8,192`-슬롯 논스 리플레이 방어 적용.
+4. **HWID 바인딩 상용 라이선스 엔진 (`PCR3`) & 좌석 수 제한**
    - 장치 HWID(`PC30-...`) 기반 오프라인 서명 키 검증으로 Trial(5대) · Pro(50대) · Enterprise(무제한) 제어 쿼터 강제.
-4. **동일 PC 자동 연동 · LAN P-256 ECDH+SAS 페어링 · TCP `9989`/`9990` 상시 세션 & 원격 동기화**:
-   - 동일 PC에서는 `shared_local_secret.dat`로 별도 키 복사 없이 자동 연동되며, 원격 LAN PC는 **[LAN 자동 탐지]**(TCP `9990` 전용 페어링 허브) 후 `PowerController` 설정 화면의 **4자리 SAS 승인**으로 안전하게 연결·해제(해제/시크릿 회전 시 활성 세션 즉시 차단)할 수 있습니다.
-   - **TCP `9989` 상시 양방향 세션** 및 `/ws/fleet` WebSocket(CSWSH·RFC 6455 방어 적용)을 통해 **오프라인 PC 부팅 시 대기 명령 자동 전달**, **클라이언트 PC 스케줄 규칙 원격 조회·동기화**, **실시간 타이머 원격 일시정지/재개/취소**를 지원합니다.
-5. **v3.2.0 스마트 사전 종료 가드 · 실측 CPU/프로세스 자동 연기 & 연장 액션 (`2026-12-24`)**:
-   - Windows `CreateToolhelp32Snapshot`/`tasklist`·POSIX `/proc`/`ps` 실측 OS 실행 프로세스 텔레메트리를 WebView2 JSON-RPC(`active_processes`)와 `/api/system-status`에 통합했습니다.
-   - 웹·데스크톱 제어 탭의 **사전 종료 가드(`PreShutdownGuardCard`)**에서 CPU 임계치(`10..95%`), 보호 앱(실시간 프로세스 빠른 선택기 포함), 자동 연기(`1..60분`, 최대 `0..10회`)를 설정하면 카운트다운 0초 또는 스케줄 규칙 발동 시 활성 작업을 감지해 자동으로 연기하고 **연장(`+5m`/`+10m`/`+15m`) · 지금 실행 · 취소** 배너를 제공합니다. (`TS-01`~`TS-40` · `SG-01`~`SG-11` · `BK-01`~`BK-09` 단위 테스트 **102/102**, API 통합 **5/5**, C++20 **10/10** 통과)
-6. **v3.1.0 커스텀 프리셋 · 주간 스케줄 타임라인/충돌 뷰 · 관제 그룹/태그/지연 배지 (`2026-12-23`)**:
-   - 사용자 정의 라벨 **커스텀 빠른 프리셋(`CustomQuickPresetModal`, 최대 24개)**, **7일 × 24시간 주간 타임라인 & 충돌 감지 뷰(`WeeklyScheduleTimeline`)**, 50대 관제 **그룹 요약 스트립 · 태그 필터/일괄 분류 · 실시간 지연시간 등급 배지** 및 모션 접근성(`prefers-reduced-motion`) 준수 마이크로 인터랙션을 적용했습니다.
+5. **동일 PC 자동 연동 · LAN P-256 ECDH+SAS 페어링 · TCP `9989`/`9990` 상시 세션 & 원격 동기화**
+   - 동일 PC에서는 `shared_local_secret.dat`로 별도 키 복사 없이 자동 연동되며, 원격 LAN PC는 **[LAN 자동 탐지]**(TCP `9990`) 후 `PowerController` 설정 화면의 **4자리 SAS 승인**으로 안전하게 연결·해제(해제/시크릿 회전 시 활성 세션 즉시 차단)할 수 있습니다.
+   - **TCP `9989` 상시 양방향 세션** 및 `/ws/fleet` WebSocket(CSWSH·RFC 6455 방어 적용)으로 오프라인 PC 부팅 시 대기 명령 전달, 스케줄 원격 조회·동기화, 타이머 원격 제어 지원.
+6. **스마트 사전 종료 가드 · 실측 CPU/프로세스 자동 연기 (`2026-12-24`~)**
+   - Windows `CreateToolhelp32Snapshot`/`tasklist`·POSIX `/proc`/`ps` 실측 OS 실행 프로세스 텔레메트리와 **사전 종료 가드(`PreShutdownGuardCard`)**로 작업 보호 및 자동 연기(`+5m`/`+10m`/`+15m`) 지원. (`TS-01`~`TS-47` 단위 테스트 **101/101**, API 통합 **6/6**, C++20 **12/12** 통과)
 
 ---
 
@@ -66,19 +68,19 @@ PowerController는 **초경량 C++20 Win32 코어와 12대 순수 창작 C/C++ �
 Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저장소에서 안전하게 바로 다운로드하실 수 있습니다.
 
 - 📥 **일반 사용자용 설치 파일 (PowerController)**:  
-  **[PowerController_Setup_v3.4.0.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.4.0/PowerController_Setup_v3.4.0.exe)**
+  **[PowerController_Setup_v3.6.1.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.6.1/PowerController_Setup_v3.6.1.exe)**
 
 - 🏫 **관리자용 50대 관제 설치 파일 (PowerNetworkScheduler)**:  
-  **[PowerNetworkScheduler_Setup_v3.4.0.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.4.0/PowerNetworkScheduler_Setup_v3.4.0.exe)**
+  **[PowerNetworkScheduler_Setup_v3.6.1.exe 다운로드](https://github.com/AhBiYout-all/PowerController/releases/download/v3.6.1/PowerNetworkScheduler_Setup_v3.6.1.exe)**
 
 - 🌐 **GitHub 공식 릴리즈 배포 페이지**:  
-  [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.4.0](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.4.0)
+  [https://github.com/AhBiYout-all/PowerController/releases/tag/v3.6.1](https://github.com/AhBiYout-all/PowerController/releases/tag/v3.6.1)
 
 - 📦 **GitHub 공식 소스코드 저장소**:  
   [https://github.com/AhBiYout-all/PowerController](https://github.com/AhBiYout-all/PowerController)
 
 > **💡 무인 자동 설치 (사내 일괄 배포 관리자용 CLI 옵션)**:  
-> `PowerController_Setup_v3.4.0.exe /VERYSILENT /NORESTART`
+> `PowerController_Setup_v3.6.1.exe /VERYSILENT /NORESTART`
 
 ---
 
@@ -87,12 +89,12 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 | 항목 | 상세 정보 |
 | :--- | :--- |
 | **소프트웨어 명칭** | **PowerController Commercial** |
-| **최신 배포 버전** | **v3.4.0** (Semantic Versioning 2.0 준수) |
-| **네이티브 아키텍처** | C++20 Win32 COM + Microsoft Edge WebView2 + 12 Pure Custom DLLs |
+| **최신 배포 버전** | **v3.6.1** (Semantic Versioning 2.0 준수) |
+| **네이티브 아키텍처** | C++20 Win32 COM + Microsoft Edge WebView2 + 9 Pure Custom Core DLLs |
 | **빌드 패키지** | Inno Setup 6 공식 인스톨러 |
-| **설치 파일명** | `PowerController_Setup_v3.4.0.exe` · `PowerNetworkScheduler_Setup_v3.4.0.exe` |
+| **설치 파일명** | `PowerController_Setup_v3.6.1.exe` · `PowerNetworkScheduler_Setup_v3.6.1.exe` |
 | **라이선스** | Commercial License (`PCR3` HWID-Bound) + MIT Open Source Notice |
-| **단일 버전 원천** | `package.json` (`v3.4.0`) 기준 전 컴포넌트 100% 일치 |
+| **단일 버전 원천** | `package.json` (`v3.6.1`) 기준 전 컴포넌트 100% 일치 |
 
 ---
 
@@ -124,6 +126,23 @@ Windows 전용 공식 인스톨러 설치 파일은 GitHub 공식 릴리즈 저�
 ## 9. 전체 업데이트(이전 기록 모두) (Historical Changelog)
 
 PowerController의 첫 릴리즈부터 현재까지의 전체 누적 패치 이력입니다:
+
+### [v3.6.1] - 2026-12-29 (MSVC C++20 빌드 패치 · 데스크톱 시계/웹 idle 상태 동기화 & Master Key UX 보강)
+- **MSVC C++20 `std::min` 빌드 수정**: `win32_webview2_host.cpp` `static_cast<int>(sz.cx)` 명시적 캐스팅 적용.
+- **DesktopClockOverlay · Web idle 동기화**: `sync_timer_state` 호출 시 데스크톱 상단 시계 카운트다운/동작 즉시 반영 및 취소·만료 시 `'idle'` 스케줄 리셋.
+- **라이선스 & 문서 정합성**: `POWERCONTROLLER_MASTER_KEY` 운영자 키 입력 UI 보강 및 9대 핵심 DLL 문서 전면 동기화.
+
+### [v3.6.0] - 2026-12-28 (OS 데스크탑 상단 독립 알람 시계 오버레이)
+- **Win32 네이티브 데스크탑 상단 시계 오버레이**: `ClockOverlaySettingsModal` 및 `DesktopClockWndProc` 신설(4종 폰트·위치 3종·색상·불투명도·드래그·타이머 표시).
+
+### [v3.5.0] - 2026-12-27 (아키텍처 슬림화 & 실효성 감사 반영)
+- **저효율 보조 모듈·DLL 3종 정리**: `DiskFlushNative`/`AudioDimmerNative`/`DisplayDdcNative`, `PowerSimulator`, `BatteryHistoryChart`, `SmartAdvisor`, `scriptGenerators`, `/api/license/demo-key` 제거 및 **9대 핵심 DLL** 체제 전환(`RegFlushKey` 폴백).
+
+### [v3.4.0] - 2026-12-26 (컴포넌트/C++ 모듈 분리 리팩토링 & ReplayGuard `±300s` 표준화)
+- **React·Express·C++20 대규모 모듈 분리**: `LabNetworkFleetPanel`, `win32_webview2_host.cpp`, `server.ts` 역할별 모듈 분리 및 ReplayGuard `±300s / 600s TTL` 적용.
+
+### [v3.2.0] - 2026-12-24 (스마트 사전 종료 가드 · 실측 CPU/프로세스 자동 연기)
+- **실측 OS 프로세스·CPU 텔레메트리 통합**: `PreShutdownGuardCard` 자동 연기 및 연장(`+5m`/`+10m`/`+15m`) 배너 구축.
 
 ### [v3.1.0] - 2026-12-23 (커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연 배지)
 - **커스텀 빠른 프리셋 & 주간 스케줄 타임라인**: 최대 24개 사용자 정의 프리셋(`CustomQuickPresetModal`) 웹·데스크톱·컴팩트 위젯 교차 동기화 및 7일 × 24시간 주간 타임라인·충돌 감지 뷰(`WeeklyScheduleTimeline`) 추가.

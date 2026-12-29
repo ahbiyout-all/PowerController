@@ -60,6 +60,9 @@ export interface WebSettingsModalProps {
   onClearSkippedUpdate?: () => void;
   onOpenUpdateModal?: () => void;
   updateStatus?: AutoUpdateStatusSnapshot;
+  masterKeyRequired?: boolean;
+  masterRecoveryKey?: string;
+  onMasterRecoveryKeyChange?: (val: string) => void;
 }
 
 export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
@@ -81,6 +84,9 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
   onClearSkippedUpdate,
   onOpenUpdateModal,
   updateStatus,
+  masterKeyRequired = false,
+  masterRecoveryKey = '',
+  onMasterRecoveryKeyChange,
 }) => {
   const [webSoundTestTrigger, setWebSoundTestTrigger] = useState<SoundTestTrigger>('preview');
 
@@ -186,6 +192,9 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                 onClearSkippedUpdate={onClearSkippedUpdate}
                 onOpenUpdateModal={handleOpenUpdateModalFromSettings}
                 updateStatus={updateStatus}
+                masterKeyRequired={masterKeyRequired}
+                masterRecoveryKey={masterRecoveryKey}
+                onMasterRecoveryKeyChange={onMasterRecoveryKeyChange}
               />
 
               <BackupRestoreCard

@@ -1,6 +1,6 @@
 # PowerController 강제 종료 플래그 (/f) 기술 및 운영 가이드 (Force Close Guide)
 
-본 문서는 **PowerController v2.6.0+** 및 **v3.4.0 Commercial (C++20 Win32 + WebView2)**에 걸쳐 적용되는 **실행 중인 프로그램 강제 종료 플래그(`force_close` / Windows `/f` 파라미터)**의 설계 배경, 기술적 동작 원리, 기본 활성화(Default: Enabled) 정책 및 안전 수칙을 기술합니다.
+본 문서는 **PowerController v2.6.0+** 및 **v3.6.1 Commercial (C++20 Win32 + WebView2)**에 걸쳐 적용되는 **실행 중인 프로그램 강제 종료 플래그(`force_close` / Windows `/f` 파라미터)**의 설계 배경, 기술적 동작 원리, 기본 활성화(Default: Enabled) 정책 및 안전 수칙을 기술합니다.
 
 ---
 
@@ -27,42 +27,14 @@ PowerController는 **"설정된 시간 또는 예약된 시각에 전원 차단�
 
 ## 🛠 3. 기술 구현 아키텍처 (Technical Implementation)
 
-### 3.0 C++20 네이티브 코어 & `PowerExecNative.dll` (`power_controller_main.cpp`, v3.0.0 기본 경로)
+### 3.0 C++20 네이티브 코어 & `PowerExecNative.dll` (`power_controller_main.cpp`)
 
 * **설정 영속화 (`agent_prefs.json`)**: `state.prefs.force_close`의 기본값은 `true`이며, `save_agent_prefs` JSON-RPC 및 원격 `sync_device_rules` 동기화 시에도 `force_close` 속성이 함께 저장·전파됩니다.
-* **서브프로세스 없는 OS 전원 집행 (`PowerExecNative.dll`)**: 종료/재시작 카운트다운 만료 시 `DiskFlushNative::NativePreShutdownSync()`로 NTFS/레지스트리 버퍼를 플러시한 뒤 `NativeExecuteSystemShutdown(reboot, force=state.prefs.force_close, 2, ...)`을 직접 호출하며, `Shutdown` 실행 파일 스폰 없이 즉시 안전하게 강제 종료합니다.
+* **서브프로세스 없는 OS 전원 집행 (`PowerExecNative.dll`)**: 종료/재시작 카운트다운 만료 시 `NativeHardwareSuite::preShutdownSync()`로 사용자 레지스트리(`RegFlushKey(HKEY_CURRENT_USER)`)를 안전하게 동기화한 뒤 `NativeExecuteSystemShutdown(reboot, force=state.prefs.force_close, 2, ...)`(`EWX_FORCE` 포함)를 직접 호출하며, 외부 `shutdown.exe` 스폰 없이 즉시 안전하게 강제 종료합니다.
 
 ---
 
-### 3.1 Python 보조 폴백 엔진 (`main.py`)
-
-#### A. 상태 선언 및 영구 보존
-```python
-# main.py __init__
-self.force_close_enabled = tk.BooleanVar(value=True)  # 기본 활성화 (Default: Enabled)
-
-# load_settings()
-self.force_close_enabled.set(settings.get("force_close_enabled", True))
-
-# save_settings()
-settings["force_close_enabled"] = bool(self.force_close_enabled.get())
-```
-
-#### B. 시스템 명령 실행 분기
-```python
-# execute_power_action(mode, force_flag)
-force = force_flag if force_flag is not None else self.force_close_enabled.get()
-force_param = " /f" if force else ""
-
-if mode in ["shutdown", "종료"]:
-    cmd = f"shutdown /s{force_param} /t 2"
-elif mode in ["restart", "재부팅", "다시 시작"]:
-    cmd = f"shutdown /r{force_param} /t 2"
-```
-
----
-
-### 3.2 React 웹 · WebView2 UI (`DesktopAppView.tsx`, `App.tsx`, `PowerSimulator.tsx`)
+### 3.1 React 웹 · WebView2 UI (`DesktopAppView.tsx`, `useWebTimerController.ts`, `WebSimulatorOverlay.tsx`)
 
 #### A. 영속화 및 C++20 호스트 동기화
 * WebView2 호스트 실행 시 `save_agent_prefs` / `sync_timer_state` JSON-RPC를 통해 `force_close` 상태가 C++ 백엔드로 즉시 동기화되며, 웹 단독 실행 시에는 `localStorage` 키 `power_force_close_enabled`(기본값 `true`)에 보존됩니다.
@@ -72,8 +44,8 @@ elif mode in ["restart", "재부팅", "다시 시작"]:
    * `PowerController` 간편 제어·환경 설정 화면에서 **`실행 중인 앱 강제 종료 (/f)`** 옵션을 손쉽게 켜고 끌 수 있습니다.
 2. **환경설정 모달 & 관제 규칙 동기화**:
    * 웹 환경설정 트랜잭션(`Confirm / Cancel`) 및 `PowerNetworkScheduler`의 원격 스케줄 규칙 동기화(`/api/fleet/rules/sync`, `sync_device_rules`) 시에도 `force_close` 옵션이 일관되게 반영됩니다.
-3. **가상 전원 시뮬레이터 (`PowerSimulator.tsx`)**:
-   * 강제 종료 옵션이 활성화된 상태에서 시뮬레이션 가동 시 `/f` 플래그 적용 상태가 직관적으로 표시됩니다.
+3. **완료 안내 오버레이 (`WebSimulatorOverlay.tsx`)**:
+   * 웹 미리보기 환경에서 타이머 만료 시 강제 종료 플래그(`/f`) 설정 여부와 브라우저 OS 전원 미제어 안내를 명확히 표시합니다.
 
 ---
 
