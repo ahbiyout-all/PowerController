@@ -900,10 +900,116 @@ uint64_t ReplayGuard::blockedInvalidHmacCount() const {
     return blocked_hmacs_;
 }
 
-std::string jsonEscape(const std::string& s) {
+bool isValidUtf8(const std::string& s) {
+    const size_t len = s.size();
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c <= 0x7F) {
+            ++i;
+            continue;
+        }
+        size_t seq_len = 0;
+        uint32_t cp = 0;
+        uint32_t min_cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            seq_len = 2;
+            cp = c & 0x1F;
+            min_cp = 0x80;
+        } else if ((c & 0xF0) == 0xE0) {
+            seq_len = 3;
+            cp = c & 0x0F;
+            min_cp = 0x800;
+        } else if ((c & 0xF8) == 0xF0) {
+            seq_len = 4;
+            cp = c & 0x07;
+            min_cp = 0x10000;
+        } else {
+            return false;
+        }
+        if (i + seq_len > len) return false;
+        for (size_t j = 1; j < seq_len; ++j) {
+            unsigned char cc = static_cast<unsigned char>(s[i + j]);
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (cp < min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            return false;
+        }
+        i += seq_len;
+    }
+    return true;
+}
+
+bool containsUtf8ReplacementChar(const std::string& s) {
+    return s.find("\xEF\xBF\xBD") != std::string::npos;
+}
+
+std::string normalizeToUtf8(const std::string& s) {
+    if (s.empty() || isValidUtf8(s)) {
+        return s;
+    }
+#ifdef _WIN32
+    int wlen = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (wlen <= 0) {
+        wlen = MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    }
+    if (wlen > 0) {
+        std::wstring wide(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), wide.data(), wlen);
+        int u8len = WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, nullptr, 0, nullptr, nullptr);
+        if (u8len > 0) {
+            std::string u8(static_cast<size_t>(u8len), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, wide.data(), wlen, u8.data(), u8len, nullptr, nullptr);
+            return u8;
+        }
+    }
+#endif
+    // Fallback: preserve valid UTF-8 sequences and replace invalid bytes with clean '?' instead of emitting broken bytes
     std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s) {
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c <= 0x7F) {
+            out.push_back(static_cast<char>(c));
+            ++i;
+            continue;
+        }
+        size_t seq_len = 0;
+        uint32_t cp = 0;
+        uint32_t min_cp = 0;
+        if ((c & 0xE0) == 0xC0) { seq_len = 2; cp = c & 0x1F; min_cp = 0x80; }
+        else if ((c & 0xF0) == 0xE0) { seq_len = 3; cp = c & 0x0F; min_cp = 0x800; }
+        else if ((c & 0xF8) == 0xF0) { seq_len = 4; cp = c & 0x07; min_cp = 0x10000; }
+
+        bool ok_seq = (seq_len > 0 && i + seq_len <= s.size());
+        if (ok_seq) {
+            for (size_t j = 1; j < seq_len; ++j) {
+                unsigned char cc = static_cast<unsigned char>(s[i + j]);
+                if ((cc & 0xC0) != 0x80) { ok_seq = false; break; }
+                cp = (cp << 6) | (cc & 0x3F);
+            }
+            if (ok_seq && (cp < min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) {
+                ok_seq = false;
+            }
+        }
+        if (ok_seq) {
+            out.append(s, i, seq_len);
+            i += seq_len;
+        } else {
+            out.push_back('?');
+            ++i;
+        }
+    }
+    return out;
+}
+
+std::string jsonEscape(const std::string& raw) {
+    const std::string normalized = isValidUtf8(raw) ? raw : normalizeToUtf8(raw);
+    std::string out;
+    out.reserve(normalized.size() + 8);
+    for (unsigned char c : normalized) {
         switch (c) {
             case '\"': out += "\\\""; break;
             case '\\': out += "\\\\"; break;

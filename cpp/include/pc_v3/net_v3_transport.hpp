@@ -42,6 +42,16 @@ struct SubnetBroadcastInfo {
     std::string broadcast_ip;
 };
 
+struct AdapterCandidate {
+    std::string name;
+    std::string ip;
+    std::string netmask = "255.255.255.0";
+    std::string broadcast_ip;
+    std::string mac;
+    bool has_gateway = false;
+    bool is_virtual = false;
+};
+
 struct SessionPeerInfo {
     std::string session_id;
     std::string peer_ip;
@@ -227,6 +237,24 @@ public:
         const std::string& start_ip,
         const std::string& end_ip,
         size_t max_hosts = 254
+    );
+    static bool isVirtualAdapterName(const std::string& name);
+    static int scoreAdapterCandidate(const AdapterCandidate& candidate);
+    static LocalInterfaceInfo selectPreferredInterface(
+        const std::vector<AdapterCandidate>& candidates,
+        const std::string& hostname
+    );
+    static std::vector<SubnetBroadcastInfo> selectActiveSubnetBroadcasts(
+        const std::vector<AdapterCandidate>& candidates
+    );
+    static bool isIpInSubnet(
+        const std::string& ip,
+        const std::string& net_ip,
+        const std::string& mask_ip
+    );
+    static bool isIpInActiveLanSubnets(
+        const std::string& ip,
+        const std::vector<SubnetBroadcastInfo>& subnets
     );
     static LocalInterfaceInfo detectPrimaryInterface();
     static std::vector<SubnetBroadcastInfo> enumerateSubnetBroadcasts();

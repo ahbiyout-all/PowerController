@@ -1,4 +1,4 @@
-# PowerController v3.6.1 Commercial
+# PowerController v3.6.2 Commercial
 > **Windows 시스템 전원 자동 제어 유틸리티 & C++20 50대 사내망 원격 관제 타워**  
 > **Smart PC Auto Power Utility & 50-PC Network Remote Control Tower (Win32 + WebView2)**
 
@@ -33,9 +33,9 @@
 6. **브라우저/OS 언어 자동 감지(`KO`/`EN`) · 4대 테마 · 2종 컴팩트 위젯 · 4종 폰트**:
    - 베이지(`beige`, 초기 기본값), 다크(`dark`), 그레이(`gray`), 화이트(`white`) 4종 테마, 핵심 2종 플로팅 위젯(`standard`, `minimal_bar`, 구버전 백업 자동 호환), 4종 실용 폰트 선택지(`font-sans`, `font-segoe`, `font-malgun`, `font-mono`) 지원.
 7. **단일 출처 버전 동기화 (Single Source of Truth, SSOT)**:
-   - `package.json`의 버전(`3.6.1`)을 기준으로 TypeScript, C++20 헤더/업데이터/앱, Python 패키징·릴리스 스크립트, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), `README.md`를 자동 동기화 (`scripts/sync_version.py`).
+   - `package.json`의 버전(`3.6.2`)을 기준으로 TypeScript, C++20 헤더/업데이터/앱, Python 패키징·릴리스 스크립트, `build_cpp.bat`, `.github/workflows/release.yml`, `index.html`, `manifest.json`, 2종 `.iss`, 패치노트(`docs/PATCHNOTES.md`, `docs/patch_notes.md`), `README.md`를 자동 동기화 (`scripts/sync_version.py`).
 8. **Inno Setup 6 표준 6단계 설치 마법사 & 방화벽 무음 사전 등록**:
-   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.6.1`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
+   - `%LOCALAPPDATA%\PowerController` / `%LOCALAPPDATA%\PowerNetworkScheduler` UAC 안전 격리, 프로그램 추가/제거 정식 등록, `/SILENT`/`/VERYSILENT`/`/CLEAN=1`, Windows Defender 방화벽(`PowerController v3.6.2`, TCP 9988/9989/9990, UDP 9985/9986) 자동 등록·정리.
 9. **경량 Web Audio 사운드 엔진 & 원클릭 음소거**:
    - 핵심 2종 사운드 테마(`classic`, `urgent`, 구버전 백업 `classic` 자동 호환) 및 헤더/툴바 Mute All 토글 지원.
 
@@ -65,8 +65,8 @@ build_cpp.bat
 python scripts/build_packages.py
 ```
 * 빌드 결과물 (`release_assets/`):
-  * `PowerController_Setup_v3.6.1.exe` (일반 사용자용 전원 제어 에이전트)
-  * `PowerNetworkScheduler_Setup_v3.6.1.exe` (관리자용 50대 네트워크 관제 타워)
+  * `PowerController_Setup_v3.6.2.exe` (일반 사용자용 전원 제어 에이전트)
+  * `PowerNetworkScheduler_Setup_v3.6.2.exe` (관리자용 50대 네트워크 관제 타워)
 
 ---
 
@@ -76,7 +76,7 @@ python scripts/build_packages.py
 
 ```bash
 python3 scripts/sync_version.py
-git tag v3.6.1 && git push origin main v3.6.1
+git tag v3.6.2 && git push origin main v3.6.2
 ```
 
 * **파이프라인 동작 과정**:

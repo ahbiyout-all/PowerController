@@ -1,6 +1,6 @@
 # PowerController 9대 핵심 순수 창작 DLL 명세서 (DLL C ABI Specification)
 
-**버전**: v3.6.1  
+**버전**: v3.6.2  
 **갱신 일자**: 2026-12-29  
 
 ---

@@ -1,5 +1,6 @@
 import type express from 'express';
 import {
+  choosePreferredHostname,
   expandIpv4Range,
   isAllowedLanIpv4,
   isValidIpv4,
@@ -8,12 +9,17 @@ import {
   sanitizeText,
 } from './networkUtils';
 import {
+  enumerateSubnetBroadcasts,
   lookupArpTable,
   probeTcpPort,
   resolveHostnameSafe,
   runPool,
 } from './lanTransport';
-import type { ServerFleetHost } from './lanListeners';
+import {
+  absorbDuplicateHwidEntries,
+  deduplicateRosterByHwid,
+  type ServerFleetHost,
+} from './lanListeners';
 import type { FleetRoutesContext } from './fleetRoutes';
 
 function normalizeTagsServer(raw: unknown): string[] {
@@ -67,9 +73,9 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     const existing = fleetRoster.get(ip);
     const arp = await lookupArpTable();
     const mac = normalizeMac(body.mac) || existing?.mac || arp.get(ip) || '';
-    let hostname = sanitizeText(body.hostname, 64, existing?.hostname || '');
-    if (!hostname) {
-      hostname = (await resolveHostnameSafe(ip)) || ip;
+    let hostname = choosePreferredHostname(existing?.hostname, body.hostname, ip);
+    if (!hostname || hostname === ip) {
+      hostname = choosePreferredHostname(hostname, await resolveHostnameSafe(ip), ip);
     }
 
     let status: 'online' | 'offline' | 'failed' = existing?.status || 'offline';
@@ -98,7 +104,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         lastError = undefined;
         const qres = await sendTcpCommandV3(ip, port, { type: 'query_status' }, secret, 1200);
         if (qres.ok && qres.ackJson) {
-          if (typeof qres.ackJson.hostname === 'string' && qres.ackJson.hostname) hostname = qres.ackJson.hostname;
+          if (typeof qres.ackJson.hostname === 'string' && qres.ackJson.hostname) hostname = choosePreferredHostname(hostname, qres.ackJson.hostname, ip);
           if (typeof qres.ackJson.mac === 'string' && normalizeMac(qres.ackJson.mac)) resolvedMac = normalizeMac(qres.ackJson.mac);
           if (typeof qres.ackJson.hwid === 'string' && qres.ackJson.hwid) hwid = sanitizeText(qres.ackJson.hwid, 32, hwid);
           if (typeof qres.ackJson.tier === 'string' && qres.ackJson.tier) tier = sanitizeText(qres.ackJson.tier, 24, tier);
@@ -152,6 +158,9 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     };
 
     fleetRoster.set(ip, record);
+    if (hwid) {
+      absorbDuplicateHwidEntries(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions, ip, hwid);
+    }
     refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
@@ -232,7 +241,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         ip,
         port: parsePort(rec.port, existing?.port || defaultTcpPort),
         seatNo: sanitizeText(rec.seatNo, 24, existing?.seatNo || String(nextIdx).padStart(2, '0')),
-        hostname: sanitizeText(rec.hostname, 64, existing?.hostname || ip),
+        hostname: choosePreferredHostname(existing?.hostname, rec.hostname, ip),
         mac: normalizeMac(rec.mac) || existing?.mac || arp.get(ip) || '',
         group: sanitizeText(rec.group, 48, existing?.group || 'Default'),
         tags: rec.tags !== undefined ? normalizeTagsServer(rec.tags) : existing?.tags || [],
@@ -343,9 +352,9 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
           resolveHostnameSafe(ip),
           sendTcpCommandV3(ip, rec.port, { type: 'query_status' }, secret, 1000),
         ]);
-        if (rdns && !existing?.hostname) rec.hostname = rdns;
+        if (rdns) rec.hostname = choosePreferredHostname(rec.hostname, rdns, ip);
         if (qres.ok && qres.ackJson) {
-          if (typeof qres.ackJson.hostname === 'string' && qres.ackJson.hostname) rec.hostname = qres.ackJson.hostname;
+          if (typeof qres.ackJson.hostname === 'string' && qres.ackJson.hostname) rec.hostname = choosePreferredHostname(rec.hostname, qres.ackJson.hostname, ip);
           if (typeof qres.ackJson.mac === 'string' && normalizeMac(qres.ackJson.mac)) rec.mac = normalizeMac(qres.ackJson.mac);
           if (typeof qres.ackJson.hwid === 'string') rec.hwid = qres.ackJson.hwid;
           if (typeof qres.ackJson.tier === 'string') rec.tier = qres.ackJson.tier;
@@ -379,6 +388,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         savedHosts.push(h);
       }
     }
+    deduplicateRosterByHwid(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions);
     refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
@@ -433,10 +443,11 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         ip,
         port,
         seatNo: existing?.seatNo || ip,
-        hostname:
-          (ack.ackJson && typeof ack.ackJson.hostname === 'string' && ack.ackJson.hostname) ||
-          existing?.hostname ||
-          ip,
+        hostname: choosePreferredHostname(
+          existing?.hostname,
+          ack.ackJson && typeof ack.ackJson.hostname === 'string' ? ack.ackJson.hostname : undefined,
+          ip
+        ),
         mac: resolvedMac,
         group: existing?.group || 'Default',
         tags: existing?.tags || [],
@@ -503,6 +514,8 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
       };
     });
 
+    deduplicateRosterByHwid(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions, enumerateSubnetBroadcasts());
+    refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
     res.json({

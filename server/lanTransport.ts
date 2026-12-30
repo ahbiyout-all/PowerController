@@ -13,6 +13,8 @@ import type { EnvelopeV3 } from '../src/types';
 import {
   intToIp,
   ipToInt,
+  isAllowedLanIpv4,
+  isIpInSubnet,
   isValidIpv4,
   normalizeMac,
 } from './networkUtils';
@@ -45,22 +47,163 @@ export interface SubnetBroadcastEntry {
   broadcastIp: string;
 }
 
-export function detectLocalInterface(): LocalInterfaceDetails {
-  const hostname = os.hostname() || 'localhost';
-  const nets = os.networkInterfaces();
-  for (const entries of Object.values(nets)) {
-    if (!entries) continue;
-    for (const info of entries) {
-      if (info.family === 'IPv4' && !info.internal && info.address && !info.address.startsWith('169.254.')) {
-        return {
-          ip: info.address,
-          mac: normalizeMac(info.mac),
-          hostname,
-        };
-      }
+export interface AdapterCandidate {
+  name: string;
+  ip: string;
+  netmask: string;
+  broadcastIp: string;
+  mac: string;
+  hasGateway: boolean;
+  isVirtual: boolean;
+}
+
+const VIRTUAL_INTERFACE_SUBSTRINGS = [
+  'vethernet', 'wsl', 'hyper-v', 'default switch',
+  'virtualbox', 'vbox', 'host-only',
+  'vmware', 'vmnet',
+  'docker', 'podman', 'virbr', 'veth', 'cni', 'flannel', 'calico',
+  'loopback', 'npcap', 'km-test', 'teredo', 'isatap', '6to4', 'ip-https',
+  'wintun', 'wireguard', 'tailscale', 'zerotier', 'hamachi', 'radmin',
+  'tap-windows', 'openvpn', 'anyconnect', 'nordlynx', 'mullvad', 'cloudflare',
+  'bluetooth', 'miniport', 'virtual adapter', 'virtual ethernet',
+];
+
+const VIRTUAL_INTERFACE_TOKEN_PREFIXES = [
+  'br-', 'veth', 'virbr', 'docker', 'tun', 'tap', 'wg', 'zt', 'vmnet', 'vboxnet',
+];
+
+export function isVirtualInterfaceName(name: string): boolean {
+  if (!name) return false;
+  const low = name.toLowerCase();
+  if (VIRTUAL_INTERFACE_SUBSTRINGS.some(kw => low.includes(kw))) return true;
+  const tokens = low.split(/[\s|/,]+/).filter(Boolean);
+  return tokens.some(tok => tok === 'lo' || VIRTUAL_INTERFACE_TOKEN_PREFIXES.some(pf => tok.startsWith(pf)));
+}
+
+export function scoreAdapterCandidate(cand: AdapterCandidate): number {
+  if (!isValidIpv4(cand.ip)) return -10000;
+  if (cand.ip.startsWith('127.') || cand.ip.startsWith('169.254.') || cand.ip === '0.0.0.0') {
+    return -1000;
+  }
+  let score = 0;
+  if (!cand.isVirtual && !isVirtualInterfaceName(cand.name)) score += 1000;
+  if (cand.hasGateway) score += 500;
+  if (cand.ip.startsWith('192.168.') || cand.ip.startsWith('10.')) score += 120;
+  else if (isAllowedLanIpv4(cand.ip)) score += 100;
+  if (cand.mac && cand.mac !== '00:00:00:00:00:00') score += 10;
+  return score;
+}
+
+export function selectPreferredInterface(
+  candidates: AdapterCandidate[],
+  hostname = os.hostname() || 'localhost'
+): LocalInterfaceDetails {
+  let best: AdapterCandidate | null = null;
+  let bestScore = -999999;
+  for (const cand of candidates) {
+    const score = scoreAdapterCandidate(cand);
+    if (score > bestScore && score > -100) {
+      bestScore = score;
+      best = cand;
     }
   }
-  return { ip: '127.0.0.1', mac: '', hostname };
+  if (best) {
+    return { ip: best.ip, mac: best.mac, hostname: hostname || 'localhost' };
+  }
+  return { ip: '127.0.0.1', mac: '', hostname: hostname || 'localhost' };
+}
+
+export function selectActiveSubnetBroadcasts(candidates: AdapterCandidate[]): SubnetBroadcastEntry[] {
+  const out: SubnetBroadcastEntry[] = [];
+  const seen = new Set<string>();
+  let anyNonVirtual = false;
+  let anyNonVirtualGateway = false;
+  for (const c of candidates) {
+    if (scoreAdapterCandidate(c) < 0) continue;
+    const virt = c.isVirtual || isVirtualInterfaceName(c.name);
+    if (!virt) {
+      anyNonVirtual = true;
+      if (c.hasGateway) anyNonVirtualGateway = true;
+    }
+  }
+  for (const c of candidates) {
+    if (scoreAdapterCandidate(c) < 0) continue;
+    const virt = c.isVirtual || isVirtualInterfaceName(c.name);
+    if (anyNonVirtual && virt) continue;
+    if (anyNonVirtualGateway && !c.hasGateway) continue;
+    const mask = c.netmask && isValidIpv4(c.netmask) ? c.netmask : '255.255.255.0';
+    const bcast =
+      c.broadcastIp && isValidIpv4(c.broadcastIp)
+        ? c.broadcastIp
+        : intToIp(((ipToInt(c.ip) | (~ipToInt(mask) >>> 0)) >>> 0));
+    if (!seen.has(bcast)) {
+      seen.add(bcast);
+      out.push({ ip: c.ip, netmask: mask, broadcastIp: bcast });
+    }
+  }
+  if (!seen.has('255.255.255.255')) {
+    out.push({ ip: '0.0.0.0', netmask: '0.0.0.0', broadcastIp: '255.255.255.255' });
+  }
+  return out;
+}
+
+export function isIpInActiveLanSubnets(ip: string, subnets: SubnetBroadcastEntry[]): boolean {
+  if (!isAllowedLanIpv4(ip) || ip.startsWith('127.')) return false;
+  for (const sn of subnets) {
+    if (sn.ip === '0.0.0.0' || sn.netmask === '0.0.0.0') continue;
+    if (isIpInSubnet(ip, sn.ip, sn.netmask)) return true;
+  }
+  return false;
+}
+
+function getDefaultGatewayInterfaces(): Set<string> {
+  const set = new Set<string>();
+  if (process.platform === 'linux' && fs.existsSync('/proc/net/route')) {
+    try {
+      const lines = fs.readFileSync('/proc/net/route', 'utf8').split(/\r?\n/).slice(1);
+      for (const line of lines) {
+        const cols = line.trim().split(/\s+/);
+        if (cols.length >= 2 && cols[1] === '00000000' && cols[0]) {
+          set.add(cols[0]);
+        }
+      }
+    } catch {
+      // Ignore proc route read errors
+    }
+  }
+  return set;
+}
+
+function collectAdapterCandidates(): AdapterCandidate[] {
+  const nets = os.networkInterfaces();
+  const gwIfaces = getDefaultGatewayInterfaces();
+  const out: AdapterCandidate[] = [];
+  for (const [ifName, entries] of Object.entries(nets)) {
+    if (!entries) continue;
+    const isVirtual = isVirtualInterfaceName(ifName);
+    const hasGateway = gwIfaces.has(ifName);
+    for (const info of entries) {
+      if (info.family !== 'IPv4' || info.internal || !info.address) continue;
+      if (info.address.startsWith('127.') || info.address.startsWith('169.254.')) continue;
+      const mask = info.netmask && isValidIpv4(info.netmask) ? info.netmask : '255.255.255.0';
+      const bcast = intToIp(((ipToInt(info.address) | (~ipToInt(mask) >>> 0)) >>> 0));
+      out.push({
+        name: ifName,
+        ip: info.address,
+        netmask: mask,
+        broadcastIp: bcast,
+        mac: normalizeMac(info.mac),
+        hasGateway,
+        isVirtual,
+      });
+    }
+  }
+  return out;
+}
+
+export function detectLocalInterface(): LocalInterfaceDetails {
+  const hostname = os.hostname() || 'localhost';
+  return selectPreferredInterface(collectAdapterCandidates(), hostname);
 }
 
 export function serverHwid(): string {
@@ -228,28 +371,7 @@ export function sendTcpCommandV3(
 }
 
 export function enumerateSubnetBroadcasts(): SubnetBroadcastEntry[] {
-  const out: SubnetBroadcastEntry[] = [];
-  const seen = new Set<string>();
-  const nets = os.networkInterfaces();
-  for (const entries of Object.values(nets)) {
-    if (!entries) continue;
-    for (const info of entries) {
-      if (info.family !== 'IPv4' || info.internal || !info.address || info.address.startsWith('169.254.')) continue;
-      const mask = info.netmask && isValidIpv4(info.netmask) ? info.netmask : '255.255.255.0';
-      const ipInt = ipToInt(info.address);
-      const maskInt = ipToInt(mask);
-      const bcastInt = (ipInt | (~maskInt >>> 0)) >>> 0;
-      const bcast = intToIp(bcastInt);
-      if (!seen.has(bcast)) {
-        seen.add(bcast);
-        out.push({ ip: info.address, netmask: mask, broadcastIp: bcast });
-      }
-    }
-  }
-  if (!seen.has('255.255.255.255')) {
-    out.push({ ip: '0.0.0.0', netmask: '0.0.0.0', broadcastIp: '255.255.255.255' });
-  }
-  return out;
+  return selectActiveSubnetBroadcasts(collectAdapterCandidates());
 }
 
 export async function runPool<T, R>(

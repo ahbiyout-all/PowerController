@@ -214,6 +214,163 @@ void saveFleetRoster(const FleetControlState& state) {
     out << "]\n";
 }
 
+void mergeHostnameField(std::string& current, const std::string& incoming_raw, const std::string& ip) {
+    std::string clean = pc_v3::normalizeToUtf8(incoming_raw);
+    if (!clean.empty()) {
+        const bool current_weak = current.empty() || current == ip || pc_v3::containsUtf8ReplacementChar(current);
+        const bool incoming_clean = clean != ip && !pc_v3::containsUtf8ReplacementChar(clean);
+        if (incoming_clean || current_weak) {
+            current = std::move(clean);
+        }
+    }
+    if (current.empty()) {
+        current = ip;
+    }
+}
+
+int scoreHostIpForRoster(const std::string& ip, const std::vector<pc_v3::SubnetBroadcastInfo>& active_subnets) {
+    if (ip.empty() || !pc_v3::NetV3Transport::isAllowedLanIpv4(ip, false)) return -1;
+    if (ip.rfind("127.", 0) == 0) return 10;
+    bool has_active_subnet = false;
+    for (const auto& sn : active_subnets) {
+        if (sn.interface_ip != "0.0.0.0" && sn.netmask != "0.0.0.0") {
+            has_active_subnet = true;
+            break;
+        }
+    }
+    if (has_active_subnet) {
+        if (pc_v3::NetV3Transport::isIpInActiveLanSubnets(ip, active_subnets)) {
+            return (ip.rfind("192.168.", 0) == 0 || ip.rfind("10.", 0) == 0) ? 220 : 210;
+        }
+        return 30;
+    }
+    return (ip.rfind("192.168.", 0) == 0 || ip.rfind("10.", 0) == 0) ? 120 : 100;
+}
+
+void mergeHostMetadata(FleetHostRecord& dst, const FleetHostRecord& src) {
+    if (dst.seat_no.empty() && !src.seat_no.empty()) dst.seat_no = src.seat_no;
+    if ((dst.group.empty() || dst.group == "Default" || dst.group == "LAN") &&
+        !src.group.empty() && src.group != "Default") {
+        dst.group = src.group;
+    }
+    if (dst.tags.empty() && !src.tags.empty()) dst.tags = src.tags;
+    if (dst.memo.empty() && !src.memo.empty()) dst.memo = src.memo;
+    if (dst.mac.empty() && !src.mac.empty()) dst.mac = src.mac;
+    if (dst.hwid.empty() && !src.hwid.empty()) dst.hwid = src.hwid;
+    mergeHostnameField(dst.hostname, src.hostname, dst.ip);
+    dst.paired = dst.paired || src.paired;
+    dst.same_pc_linked = dst.same_pc_linked || src.same_pc_linked;
+    dst.session_connected = dst.session_connected || src.session_connected;
+    if (dst.rules_count == 0 && src.rules_count > 0) dst.rules_count = src.rules_count;
+    if (src.last_seen_utc > dst.last_seen_utc) dst.last_seen_utc = src.last_seen_utc;
+}
+
+void deduplicateRosterByHwidLocked(
+    FleetControlState& state,
+    const std::vector<pc_v3::SubnetBroadcastInfo>& active_subnets,
+    bool* removed_any = nullptr
+) {
+    if (removed_any) *removed_any = false;
+    std::unordered_map<std::string, std::vector<std::string>> by_hwid;
+    for (const auto& [ip, rec] : state.hosts) {
+        if (!rec.hwid.empty()) {
+            by_hwid[rec.hwid].push_back(ip);
+        }
+    }
+    for (const auto& [hwid, ips] : by_hwid) {
+        (void)hwid;
+        if (ips.size() <= 1) continue;
+        std::string winner_ip = ips[0];
+        int best_score = -1;
+        int64_t best_seen = -1;
+        for (const auto& ip : ips) {
+            const auto& rec = state.hosts.at(ip);
+            int sc = scoreHostIpForRoster(ip, active_subnets) * 10 + (rec.status == "online" ? 5 : 0);
+            if (sc > best_score || (sc == best_score && rec.last_seen_utc > best_seen)) {
+                best_score = sc;
+                best_seen = rec.last_seen_utc;
+                winner_ip = ip;
+            }
+        }
+        FleetHostRecord merged = state.hosts.at(winner_ip);
+        for (const auto& ip : ips) {
+            if (ip == winner_ip) continue;
+            auto it = state.hosts.find(ip);
+            if (it != state.hosts.end()) {
+                mergeHostMetadata(merged, it->second);
+                auto cit = state.cached_rules_by_ip.find(ip);
+                if (cit != state.cached_rules_by_ip.end()) {
+                    if (state.cached_rules_by_ip.find(winner_ip) == state.cached_rules_by_ip.end()) {
+                        state.cached_rules_by_ip[winner_ip] = std::move(cit->second);
+                    }
+                    state.cached_rules_by_ip.erase(cit);
+                }
+                state.hosts.erase(it);
+                if (removed_any) *removed_any = true;
+            }
+        }
+        state.hosts[winner_ip] = std::move(merged);
+    }
+}
+
+std::string resolveEffectiveIncomingIpLocked(
+    FleetControlState& state,
+    const std::string& peer_ip,
+    const std::string& payload_ip,
+    const std::string& hwid,
+    const std::vector<pc_v3::SubnetBroadcastInfo>& active_subnets
+) {
+    std::string chosen = peer_ip;
+    if (!payload_ip.empty() && pc_v3::NetV3Transport::isAllowedLanIpv4(payload_ip, false)) {
+        if (scoreHostIpForRoster(payload_ip, active_subnets) > scoreHostIpForRoster(chosen, active_subnets)) {
+            chosen = payload_ip;
+        }
+    }
+    if (!hwid.empty()) {
+        int chosen_score = scoreHostIpForRoster(chosen, active_subnets);
+        for (const auto& [existing_ip, existing_rec] : state.hosts) {
+            if (existing_rec.hwid == hwid && existing_ip != chosen) {
+                int ex_score = scoreHostIpForRoster(existing_ip, active_subnets);
+                if (ex_score > chosen_score) {
+                    chosen = existing_ip;
+                    chosen_score = ex_score;
+                }
+            }
+        }
+    }
+    return chosen;
+}
+
+void absorbDuplicateHwidEntriesLocked(
+    FleetControlState& state,
+    const std::string& target_ip,
+    const std::string& hwid
+) {
+    if (target_ip.empty() || hwid.empty()) return;
+    std::vector<std::string> duplicates;
+    for (const auto& [ip, rec] : state.hosts) {
+        if (ip != target_ip && rec.hwid == hwid) {
+            duplicates.push_back(ip);
+        }
+    }
+    if (duplicates.empty()) return;
+    auto& target_rec = state.hosts[target_ip];
+    if (target_rec.ip.empty()) target_rec.ip = target_ip;
+    for (const auto& old_ip : duplicates) {
+        auto it = state.hosts.find(old_ip);
+        if (it == state.hosts.end()) continue;
+        mergeHostMetadata(target_rec, it->second);
+        auto cit = state.cached_rules_by_ip.find(old_ip);
+        if (cit != state.cached_rules_by_ip.end()) {
+            if (state.cached_rules_by_ip.find(target_ip) == state.cached_rules_by_ip.end()) {
+                state.cached_rules_by_ip[target_ip] = std::move(cit->second);
+            }
+            state.cached_rules_by_ip.erase(cit);
+        }
+        state.hosts.erase(it);
+    }
+}
+
 void loadFleetRoster(FleetControlState& state) {
     std::ifstream in(utf8RosterPath(state.roster_file));
     if (!in) return;
@@ -226,15 +383,16 @@ void loadFleetRoster(FleetControlState& state) {
         FleetHostRecord rec;
         rec.ip = *ip;
         rec.port = static_cast<uint16_t>(pc_v3::jsonExtractInt64(line, "port").value_or(9988));
-        rec.seat_no = pc_v3::jsonExtractString(line, "seat_no").value_or(std::to_string(seq));
+        rec.seat_no = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "seat_no").value_or(std::to_string(seq)));
         rec.mac = pc_v3::jsonExtractString(line, "mac").value_or("");
-        rec.hostname = pc_v3::jsonExtractString(line, "hostname").value_or(*ip);
+        rec.hostname = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "hostname").value_or(*ip));
+        if (rec.hostname.empty()) rec.hostname = *ip;
         rec.hwid = pc_v3::jsonExtractString(line, "hwid").value_or("");
-        rec.group = pc_v3::jsonExtractString(line, "group").value_or("Default");
-        rec.tags = pc_v3::jsonExtractString(line, "tags").value_or("");
+        rec.group = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "group").value_or("Default"));
+        rec.tags = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "tags").value_or(""));
         rec.row = static_cast<int>(pc_v3::jsonExtractInt64(line, "row").value_or(1));
         rec.col = static_cast<int>(pc_v3::jsonExtractInt64(line, "col").value_or(seq));
-        rec.memo = pc_v3::jsonExtractString(line, "memo").value_or("");
+        rec.memo = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "memo").value_or(""));
         rec.is_self = pc_v3::jsonExtractBool(line, "is_self").value_or(false);
         rec.tier = pc_v3::jsonExtractString(line, "tier").value_or("TRIAL");
         rec.rules_count = static_cast<int>(pc_v3::jsonExtractInt64(line, "rules_count").value_or(0));
@@ -250,8 +408,13 @@ void loadFleetRoster(FleetControlState& state) {
         rec.last_seen_utc = pc_v3::jsonExtractInt64(line, "last_seen_utc").value_or(0);
         rec.status = pc_v3::jsonExtractString(line, "status").value_or("offline");
         rec.last_ack = pc_v3::jsonExtractString(line, "last_ack").value_or("Saved");
-        rec.last_error = pc_v3::jsonExtractString(line, "last_error").value_or("");
+        rec.last_error = pc_v3::normalizeToUtf8(pc_v3::jsonExtractString(line, "last_error").value_or(""));
         state.hosts[rec.ip] = std::move(rec);
+    }
+    bool cleaned = false;
+    deduplicateRosterByHwidLocked(state, pc_v3::NetV3Transport::enumerateSubnetBroadcasts(), &cleaned);
+    if (cleaned) {
+        saveFleetRoster(state);
     }
 }
 
@@ -312,27 +475,6 @@ void refreshQueuedCounts(FleetControlState& state) {
     for (auto& [ip, rec] : state.hosts) {
         auto it = counts.find(ip);
         rec.queued_count = (it != counts.end()) ? it->second : 0;
-    }
-}
-
-void migrateHostByHwidLocked(FleetControlState& state, const std::string& new_ip, const std::string& hwid) {
-    if (hwid.empty() || new_ip.empty() || new_ip == "127.0.0.1") return;
-    if (state.hosts.find(new_ip) != state.hosts.end()) return;
-    for (auto it = state.hosts.begin(); it != state.hosts.end(); ++it) {
-        if (it->first != new_ip && it->first != "127.0.0.1" && it->second.hwid == hwid) {
-            std::string old_ip = it->first;
-            FleetHostRecord migrated = it->second;
-            migrated.ip = new_ip;
-            migrated.session_connected = false;
-            state.hosts.erase(it);
-            state.hosts[new_ip] = std::move(migrated);
-            auto cit = state.cached_rules_by_ip.find(old_ip);
-            if (cit != state.cached_rules_by_ip.end()) {
-                state.cached_rules_by_ip[new_ip] = std::move(cit->second);
-                state.cached_rules_by_ip.erase(cit);
-            }
-            return;
-        }
     }
 }
 
@@ -412,7 +554,7 @@ int main(int argc, char** argv) {
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
-            "AhBiYout-all", "PowerController", "3.6.1", "PowerNetworkScheduler_Setup_"
+            "AhBiYout-all", "PowerController", "3.6.2", "PowerNetworkScheduler_Setup_"
         );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
@@ -423,7 +565,7 @@ int main(int argc, char** argv) {
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
                 req.asset_prefix = "PowerNetworkScheduler_Setup_";
-                req.current_version = "3.6.1";
+                req.current_version = "3.6.2";
                 req.relaunch_app = "PowerNetworkScheduler.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
@@ -435,7 +577,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.6.1)" : rel.error_message) << std::endl;
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.6.2)" : rel.error_message) << std::endl;
         return 0;
     }
 
@@ -738,15 +880,19 @@ int main(int argc, char** argv) {
         }
         {
             std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
-            auto& rec = fleet.hosts[sess_copy.target_ip.empty() ? peer_ip : sess_copy.target_ip];
-            if (rec.ip.empty()) rec.ip = sess_copy.target_ip.empty() ? peer_ip : sess_copy.target_ip;
+            const std::string target_key = sess_copy.target_ip.empty() ? peer_ip : sess_copy.target_ip;
+            auto& rec = fleet.hosts[target_key];
+            if (rec.ip.empty()) rec.ip = target_key;
             rec.port = sess_copy.target_port;
             rec.hwid = client_hwid;
-            if (!sess_copy.client_hostname.empty()) rec.hostname = sess_copy.client_hostname;
+            mergeHostnameField(rec.hostname, sess_copy.client_hostname, rec.ip);
             rec.paired = true;
             rec.status = "online";
             rec.last_ack = "Paired v3.0";
             rec.last_seen_utc = CryptoV3::currentUtcSeconds();
+            if (!client_hwid.empty()) {
+                absorbDuplicateHwidEntriesLocked(fleet, rec.ip, client_hwid);
+            }
             saveFleetRoster(fleet);
         }
         pushWebEvent("{\"event\":\"pairing_update\",\"req_id\":\"" + jsonEscape(req_id) +
@@ -767,14 +913,19 @@ int main(int argc, char** argv) {
         [&](const std::string& session_id, const std::string& peer_ip, const std::string& peer_hwid, const std::string& pt_json) {
             (void)session_id;
             std::string ftype = jsonExtractString(pt_json, "type").value_or("heartbeat");
+            std::string payload_ip = jsonExtractString(pt_json, "ip").value_or("");
+            auto active_subnets = NetV3Transport::enumerateSubnetBroadcasts();
+
             if (ftype == "rules_list") {
                 std::string rules_raw = jsonExtractArrayRaw(pt_json, "rules").value_or("[]");
                 int rules_cnt = countJsonArrayObjects(rules_raw);
+                std::string effective_ip = peer_ip;
                 {
                     std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
-                    migrateHostByHwidLocked(fleet, peer_ip, peer_hwid);
-                    fleet.cached_rules_by_ip[peer_ip] = rules_raw;
-                    auto it = fleet.hosts.find(peer_ip);
+                    effective_ip = resolveEffectiveIncomingIpLocked(fleet, peer_ip, payload_ip, peer_hwid, active_subnets);
+                    absorbDuplicateHwidEntriesLocked(fleet, effective_ip, peer_hwid);
+                    fleet.cached_rules_by_ip[effective_ip] = rules_raw;
+                    auto it = fleet.hosts.find(effective_ip);
                     if (it != fleet.hosts.end()) {
                         it->second.rules_count = rules_cnt;
                         it->second.session_connected = true;
@@ -782,21 +933,26 @@ int main(int argc, char** argv) {
                         saveFleetRoster(fleet);
                     }
                 }
-                pushWebEvent("{\"event\":\"device_rules\",\"ip\":\"" + jsonEscape(peer_ip) +
+                pushWebEvent("{\"event\":\"device_rules\",\"ip\":\"" + jsonEscape(effective_ip) +
                              "\",\"rules\":" + rules_raw + "}");
                 pushWebEvent("{\"event\":\"fleet_update\"}");
                 return;
             }
 
+            std::string effective_ip = peer_ip;
             {
                 std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
-                migrateHostByHwidLocked(fleet, peer_ip, peer_hwid);
-                bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
-                auto& rec = fleet.hosts[peer_ip];
-                rec.ip = peer_ip;
+                effective_ip = resolveEffectiveIncomingIpLocked(fleet, peer_ip, payload_ip, peer_hwid, active_subnets);
+                bool had_dups = (fleet.hosts.find(effective_ip) == fleet.hosts.end());
+                absorbDuplicateHwidEntriesLocked(fleet, effective_ip, peer_hwid);
+                auto& rec = fleet.hosts[effective_ip];
+                rec.ip = effective_ip;
                 if (!peer_hwid.empty()) rec.hwid = peer_hwid;
-                if (auto hn = jsonExtractString(pt_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
-                else if (rec.hostname.empty()) rec.hostname = peer_ip;
+                if (auto hn = jsonExtractString(pt_json, "hostname"); hn && !hn->empty()) {
+                    mergeHostnameField(rec.hostname, *hn, effective_ip);
+                } else if (rec.hostname.empty()) {
+                    rec.hostname = effective_ip;
+                }
                 if (auto mc = jsonExtractString(pt_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
                 if (auto tp = jsonExtractInt64(pt_json, "tcp_port")) rec.port = static_cast<uint16_t>(*tp);
                 if (auto tr = jsonExtractString(pt_json, "tier")) rec.tier = *tr;
@@ -813,15 +969,15 @@ int main(int argc, char** argv) {
                 rec.last_ack = (ftype == "session_auth") ? "Session Active" : "Session Telemetry";
                 rec.last_error.clear();
                 if (rec.seat_no.empty()) rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
-                if (is_new) saveFleetRoster(fleet);
+                if (had_dups) saveFleetRoster(fleet);
             }
             pushWebEvent("{\"event\":\"fleet_update\"}");
             syncSchedulerTray();
             if (ftype == "session_auth" && !shutting_down.load()) {
                 active_bg_workers.fetch_add(1);
-                std::thread([&, peer_ip, peer_hwid]() {
+                std::thread([&, effective_ip, peer_hwid]() {
                     BgWorkerGuard g(active_bg_workers, true);
-                    flushPendingQueueForHost(peer_ip, peer_hwid);
+                    flushPendingQueueForHost(effective_ip, peer_hwid);
                 }).detach();
             }
         },
@@ -867,30 +1023,37 @@ int main(int argc, char** argv) {
     }
 
     transport.startUdpBeaconListener([&](const std::string& telemetry_json, const EnvelopeV3& env, const std::string& peer_ip) {
+        std::string incoming_hwid = jsonExtractString(telemetry_json, "hwid").value_or(env.sender_hwid);
+        std::string payload_ip = jsonExtractString(telemetry_json, "ip").value_or("");
+        auto active_subnets = NetV3Transport::enumerateSubnetBroadcasts();
         std::string resolved_mac = jsonExtractString(telemetry_json, "mac").value_or("");
         if (resolved_mac.empty()) {
             resolved_mac = NetV3Transport::lookupArpMac(peer_ip);
         }
-        std::string incoming_hwid = jsonExtractString(telemetry_json, "hwid").value_or(env.sender_hwid);
         std::string peer_hwid;
+        std::string effective_ip = peer_ip;
         bool tray_update_needed = false;
         {
             std::lock_guard<std::mutex> lk(fleet.roster_mtx);
-            migrateHostByHwidLocked(fleet, peer_ip, incoming_hwid);
-            bool is_new = fleet.hosts.find(peer_ip) == fleet.hosts.end();
-            auto& rec = fleet.hosts[peer_ip];
+            effective_ip = resolveEffectiveIncomingIpLocked(fleet, peer_ip, payload_ip, incoming_hwid, active_subnets);
+            if (resolved_mac.empty() && effective_ip != peer_ip) {
+                resolved_mac = NetV3Transport::lookupArpMac(effective_ip);
+            }
+            bool is_new = fleet.hosts.find(effective_ip) == fleet.hosts.end();
+            absorbDuplicateHwidEntriesLocked(fleet, effective_ip, incoming_hwid);
+            auto& rec = fleet.hosts[effective_ip];
             std::string prev_status = rec.status;
-            rec.ip = peer_ip;
+            rec.ip = effective_ip;
             rec.port = static_cast<uint16_t>(jsonExtractInt64(telemetry_json, "port").value_or(9988));
-            rec.hwid = incoming_hwid;
+            if (!incoming_hwid.empty()) rec.hwid = incoming_hwid;
             peer_hwid = rec.hwid;
             rec.tier = jsonExtractString(telemetry_json, "tier").value_or("TRIAL");
             if (!resolved_mac.empty()) rec.mac = resolved_mac;
             auto hn = jsonExtractString(telemetry_json, "hostname");
             if (hn.has_value() && !hn->empty()) {
-                rec.hostname = *hn;
+                mergeHostnameField(rec.hostname, *hn, effective_ip);
             } else if (rec.hostname.empty()) {
-                rec.hostname = peer_ip;
+                rec.hostname = effective_ip;
             }
             if (rec.seat_no.empty()) {
                 rec.seat_no = "PC-" + std::to_string(fleet.hosts.size());
@@ -923,7 +1086,7 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> qlk(fleet.queue_mtx);
             for (const auto& q : fleet.queue) {
                 if (q.status == "queued" &&
-                    (q.target_ip == peer_ip || (!peer_hwid.empty() && q.target_hwid == peer_hwid))) {
+                    (q.target_ip == effective_ip || (!peer_hwid.empty() && q.target_hwid == peer_hwid))) {
                     has_q = true;
                     break;
                 }
@@ -931,9 +1094,9 @@ int main(int argc, char** argv) {
         }
         if (has_q && !shutting_down.load()) {
             active_bg_workers.fetch_add(1);
-            std::thread([&, peer_ip, peer_hwid]() {
+            std::thread([&, effective_ip, peer_hwid]() {
                 BgWorkerGuard g(active_bg_workers, true);
-                flushPendingQueueForHost(peer_ip, peer_hwid);
+                flushPendingQueueForHost(effective_ip, peer_hwid);
             }).detach();
         }
     }, cfg.udp_beacon_port);
@@ -973,7 +1136,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::NetworkScheduler;
     host_cfg.app_title = "PowerNetworkScheduler v3.0 Commercial Control Tower";
-    host_cfg.app_version = "3.6.1";
+    host_cfg.app_version = "3.6.2";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.data_dir_name = "PowerNetworkScheduler";
@@ -1038,7 +1201,6 @@ int main(int argc, char** argv) {
                         candidate_ips.push_back(ip);
                     }
                 };
-                addCandidate("127.0.0.1");
                 if (!nic.ip.empty() && nic.ip != "127.0.0.1") {
                     size_t last_dot = nic.ip.rfind('.');
                     if (last_dot != std::string::npos) {
@@ -1046,14 +1208,27 @@ int main(int argc, char** argv) {
                         auto range = NetV3Transport::expandIpv4Range(prefix + "1", prefix + "254", 254);
                         for (const auto& ip : range) addCandidate(ip);
                     }
+                } else {
+                    addCandidate("127.0.0.1");
                 }
                 {
                     std::lock_guard<std::mutex> lk(fleet.roster_mtx);
-                    for (const auto& [ip, h] : fleet.hosts) addCandidate(ip);
+                    for (const auto& [ip, h] : fleet.hosts) {
+                        (void)h;
+                        if (scoreHostIpForRoster(ip, subnets) > 30 || ip != "127.0.0.1") {
+                            addCandidate(ip);
+                        }
+                    }
                 }
 
+                struct DiscoveredEntry {
+                    std::string ip;
+                    std::string hwid;
+                    std::string json;
+                    int score = 0;
+                };
                 std::mutex disc_mtx;
-                std::vector<std::string> discovered_json;
+                std::vector<DiscoveredEntry> raw_discovered;
                 std::atomic<size_t> next_i{0};
                 size_t workers_n = std::min<size_t>(32, std::max<size_t>(1, candidate_ips.size()));
                 std::vector<std::thread> ths;
@@ -1072,14 +1247,20 @@ int main(int argc, char** argv) {
                                 // Skip Control Tower endpoints while retaining same-PC client agent
                                 if (app_role == "scheduler") continue;
                                 if (app_role != "client" && hwid == license.deviceHwid() && ip != "127.0.0.1") continue;
-                                std::string hname = jsonExtractString(dres.ack_plain_json, "hostname").value_or(ip);
+                                std::string ack_ip = jsonExtractString(dres.ack_plain_json, "ip").value_or(ip);
+                                std::string display_ip = ip;
+                                if (scoreHostIpForRoster(ack_ip, subnets) > scoreHostIpForRoster(ip, subnets)) {
+                                    display_ip = ack_ip;
+                                }
+                                std::string hname = normalizeToUtf8(jsonExtractString(dres.ack_plain_json, "hostname").value_or(display_ip));
+                                if (hname.empty() || containsUtf8ReplacementChar(hname)) hname = display_ip;
                                 std::string mac = jsonExtractString(dres.ack_plain_json, "mac").value_or(pr.mac);
                                 bool paired = jsonExtractBool(dres.ack_plain_json, "paired").value_or(false);
                                 bool same_pc = jsonExtractBool(dres.ack_plain_json, "same_pc_linked").value_or(false);
                                 int64_t tport = jsonExtractInt64(dres.ack_plain_json, "tcp_port").value_or(cfg.tcp_port);
 
                                 std::ostringstream item;
-                                item << "{\"ip\": \"" << jsonEscape(ip) << "\", "
+                                item << "{\"ip\": \"" << jsonEscape(display_ip) << "\", "
                                      << "\"port\": " << tport << ", "
                                      << "\"hwid\": \"" << jsonEscape(hwid) << "\", "
                                      << "\"hostname\": \"" << jsonEscape(hname) << "\", "
@@ -1088,18 +1269,40 @@ int main(int argc, char** argv) {
                                      << "\"same_pc_linked\": " << (same_pc ? "true" : "false") << ", "
                                      << "\"latency_ms\": " << static_cast<int>(pr.latency_ms + 0.5) << "}";
                                 std::lock_guard<std::mutex> dlk(disc_mtx);
-                                discovered_json.push_back(item.str());
+                                raw_discovered.push_back(DiscoveredEntry{display_ip, hwid, item.str(), scoreHostIpForRoster(display_ip, subnets)});
                             }
                         }
                     });
                 }
                 for (auto& t : ths) t.join();
 
+                // Deduplicate discovered agents by non-empty HWID (prefer active physical LAN IP)
+                std::vector<DiscoveredEntry> deduped;
+                for (const auto& entry : raw_discovered) {
+                    if (entry.hwid.empty()) {
+                        bool dup_ip = false;
+                        for (const auto& d : deduped) {
+                            if (d.ip == entry.ip) { dup_ip = true; break; }
+                        }
+                        if (!dup_ip) deduped.push_back(entry);
+                        continue;
+                    }
+                    bool found_hwid = false;
+                    for (auto& d : deduped) {
+                        if (d.hwid == entry.hwid) {
+                            found_hwid = true;
+                            if (entry.score > d.score) d = entry;
+                            break;
+                        }
+                    }
+                    if (!found_hwid) deduped.push_back(entry);
+                }
+
                 std::ostringstream oss;
                 oss << "{\"id\": \"" << jsonEscape(id) << "\", \"ok\": true, \"agents\": [";
-                for (size_t i = 0; i < discovered_json.size(); ++i) {
-                    oss << discovered_json[i];
-                    if (i + 1 < discovered_json.size()) oss << ",";
+                for (size_t i = 0; i < deduped.size(); ++i) {
+                    oss << deduped[i].json;
+                    if (i + 1 < deduped.size()) oss << ",";
                 }
                 oss << "]}";
                 return oss.str();
@@ -1411,7 +1614,7 @@ int main(int argc, char** argv) {
                     if (!req_mac.empty()) rec.mac = req_mac;
                     else if (rec.mac.empty()) rec.mac = NetV3Transport::lookupArpMac(ip);
                     std::string req_host = jsonExtractString(rpc_json, "hostname").value_or("");
-                    if (!req_host.empty()) rec.hostname = req_host;
+                    if (!req_host.empty()) mergeHostnameField(rec.hostname, req_host, ip);
                     else if (rec.hostname.empty()) rec.hostname = ip;
                     std::string req_seat = jsonExtractString(rpc_json, "seat_no").value_or("");
                     if (!req_seat.empty()) rec.seat_no = req_seat;
@@ -1511,7 +1714,9 @@ int main(int argc, char** argv) {
                         if (qres.ok && !qres.ack_plain_json.empty()) {
                             rec.hwid = jsonExtractString(qres.ack_plain_json, "hwid").value_or("");
                             rec.tier = jsonExtractString(qres.ack_plain_json, "tier").value_or("TRIAL");
-                            if (auto hn = jsonExtractString(qres.ack_plain_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
+                            if (auto hn = jsonExtractString(qres.ack_plain_json, "hostname"); hn && !hn->empty()) {
+                                mergeHostnameField(rec.hostname, *hn, pr.ip);
+                            }
                             if (auto mc = jsonExtractString(qres.ack_plain_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
                             rec.rules_count = static_cast<int>(jsonExtractInt64(qres.ack_plain_json, "rules_count").value_or(0));
                             rec.timer_running = jsonExtractBool(qres.ack_plain_json, "timer_running").value_or(false);
@@ -1559,6 +1764,9 @@ int main(int argc, char** argv) {
                             fleet.hosts[rec.ip] = std::move(merged);
                         } else {
                             fleet.hosts[rec.ip] = rec;
+                        }
+                        if (!rec.hwid.empty()) {
+                            absorbDuplicateHwidEntriesLocked(fleet, rec.ip, rec.hwid);
                         }
                     }
                     saveFleetRoster(fleet);
@@ -1611,7 +1819,15 @@ int main(int argc, char** argv) {
                 auto summary = transport.dispatchBatchV3(targets, payload_str);
                 if (summary.quota_allowed) {
                     for (auto& item : summary.items) {
-                        if (!item.ok && transport.sendSessionFrame(item.ip, payload_str)) {
+                        if (item.ok) continue;
+                        std::string thwid;
+                        {
+                            std::lock_guard<std::mutex> rlk(fleet.roster_mtx);
+                            auto it = fleet.hosts.find(item.ip);
+                            if (it != fleet.hosts.end()) thwid = it->second.hwid;
+                        }
+                        if (transport.sendSessionFrame(item.ip, payload_str) ||
+                            (!thwid.empty() && transport.sendSessionFrame(thwid, payload_str))) {
                             item.ok = true;
                             item.message = "Delivered via Session v3.0";
                             summary.succeeded += 1;
@@ -1666,9 +1882,14 @@ int main(int argc, char** argv) {
                                 if (auto tp = jsonExtractBool(item.ack_plain_json, "timer_paused")) rec.timer_paused = *tp;
                                 if (auto rem = jsonExtractInt64(item.ack_plain_json, "remaining_seconds")) rec.remaining_seconds = static_cast<int>(*rem);
                                 if (auto am = jsonExtractString(item.ack_plain_json, "active_mode")) rec.active_mode = *am;
-                                if (auto hn = jsonExtractString(item.ack_plain_json, "hostname"); hn && !hn->empty()) rec.hostname = *hn;
+                                if (auto hn = jsonExtractString(item.ack_plain_json, "hostname"); hn && !hn->empty()) {
+                                    mergeHostnameField(rec.hostname, *hn, item.ip);
+                                }
                                 if (auto mc = jsonExtractString(item.ack_plain_json, "mac"); mc && !mc->empty()) rec.mac = *mc;
-                                if (auto hw = jsonExtractString(item.ack_plain_json, "hwid"); hw && !hw->empty()) rec.hwid = *hw;
+                                if (auto hw = jsonExtractString(item.ack_plain_json, "hwid"); hw && !hw->empty()) {
+                                    rec.hwid = *hw;
+                                    absorbDuplicateHwidEntriesLocked(fleet, item.ip, rec.hwid);
+                                }
                             }
                             if (kind == "clear") {
                                 rec.rules_count = 0;

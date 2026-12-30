@@ -5,6 +5,25 @@
 
 ---
 
+## [v3.6.2] - 2026-12-29 (한글 호스트명 UTF-8 깨짐 복구 · 가상 어댑터 필터링 및 실사용 LAN 대역 단일화)
+
+### 🔤 1. Windows 한글 호스트명 깨짐(`◆x◆-123`) 근본 수정 (`TS-48-01`, `testUtf8AndActiveLanFiltering`)
+- **Unicode Wide API 직접 조회 및 UTF-8 정규화 (`cpp/include/pc_v3/crypto_v3.hpp`, `cpp/src/crypto_v3.cpp`, `cpp/src/net_v3_transport.cpp`)**:
+  - Windows 로케일(CP949) 바이트가 포함된 `::gethostname()`/`::getnameinfo()` 대신 `GetComputerNameExW`/`GetComputerNameW`/`GetNameInfoW` → `WideCharToMultiByte(CP_UTF8)`로 직접 UTF-8 변환하도록 교체.
+  - `isValidUtf8`, `containsUtf8ReplacementChar`, `normalizeToUtf8`를 추가해 Windows `CP_ACP` → UTF-8 복구 및 `jsonEscape` 직전 UTF-8 정규화를 수행하여 `U+FFFD`(`◆`) 치환 문자 송출을 원천 차단.
+- **정상 한글 호스트명 손상 덮어쓰기 방지 (`server/networkUtils.ts`, `cpp/apps/network_scheduler_main.cpp`, `server/lanBeaconListener.ts`, `server/lanSessionListener.ts`, `server/fleetDiscoveryRoutes.ts`, `server/fleetRosterRoutes.ts`, `server/fleetDispatchRoutes.ts`, `server.ts`)**:
+  - `choosePreferredHostname` / `mergeHostnameField`를 도입해 이미 저장된 정상 한글 호스트명을 손상 문자열(`\uFFFD`)이나 원시 IP 문자열이 덮어쓰지 않도록 보호하고, 정상 한글 호스트명이 수신되면 기존 손상 기록을 즉시 복구.
+
+### 🌐 2. 가상/루프백 어댑터 제외 및 실사용 물리 LAN IP 단일 관제
+- **가상 NIC 필터링 & 기본 게이트웨이 물리 NIC 우선 선택 (`cpp/src/net_v3_transport.cpp`, `server/lanTransport.ts`)**:
+  - Windows `GetAdaptersAddresses(..., GAA_FLAG_INCLUDE_GATEWAYS)` 및 Linux `/proc/net/route` 기본 게이트웨이를 조회해 `vEthernet`, `WSL`, `Hyper-V`, `VirtualBox Host-Only`, `VMware VMnet`, `Docker`, `veth`, `Tailscale`, `ZeroTier`, `Loopback`, 터널 어댑터를 필터링하고 게이트웨이가 연결된 실사용 물리 NIC(예: `192.168.219.105`)를 우선 선택·브로드캐스트.
+- **동일 PC(HWID) 다중 IP 중복 등록 차단 및 세션 라우팅 (`cpp/apps/power_controller_main.cpp`, `cpp/apps/network_scheduler_main.cpp`, `cpp/src/net_v3_transport.cpp`, `server/lanListeners.ts`, `server/fleetDiscoveryRoutes.ts`, `server/fleetRosterRoutes.ts`, `server.ts`)**:
+  - 동일 PC 자동 비콘이 불필요한 `127.0.0.1` 중복 행을 만들지 않도록 활성 물리 LAN IP 우선 송신으로 전환.
+  - 비콘·세션(`session_auth`/`reported_ip`)·LAN 탐지·폴링·로스터 디스크 로드 전 경로에서 동일 `HWID`가 여러 가상 IP(`127.0.0.1`, `172.27.x`, `172.28.x`, `192.168.56.x`)로 분산 등록되지 않고 가장 점수가 높은 실사용 LAN IP 1행으로 즉시 병합(`absorbDuplicateHwidEntries`, `deduplicateRosterByHwid`)되도록 개선.
+- **검증 확장**: `TS-48-01` 및 `testUtf8AndActiveLanFiltering` 추가(`npm test` **102/102** [`unit 91 + backupHelpers 11`], `npm run test:api` **6/6**, C++20 `-Wall -Wextra -Werror` **13/13** 통과).
+
+---
+
 ## [v3.6.1] - 2026-12-29 (전수 자아성찰 Deep Audit · Win32 MSVC 컴파일 수정 · 데스크탑 시계/정시 예약 실시간 동기화 · 마스터 키 보호 UI · 9대 DLL 문서 일원화)
 
 ### 🔧 1. C++20 Win32 빌드 & 데스크탑 상단 알람 시계 실시간 동기화 (`TS-47-01`)

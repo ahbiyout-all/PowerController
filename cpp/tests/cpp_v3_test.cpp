@@ -1069,6 +1069,106 @@ void testDesktopClockRpcExpanded() {
     std::cout << "[PASS] Desktop-Top Alarm Clock Expanded Edge Cases & Pause/Resume/Stop Lifecycle\n";
 }
 
+void testUtf8AndActiveLanFiltering() {
+    // 1. Valid UTF-8 Korean Hangul hostname preservation & JSON round-trip
+    const std::string korean_host = "\xED\x95\x9C\xEA\xB8\x80PC-123"; // "한글PC-123" in UTF-8
+    PC_REQUIRE(isValidUtf8(korean_host));
+    PC_REQUIRE(!containsUtf8ReplacementChar(korean_host));
+    PC_REQUIRE(normalizeToUtf8(korean_host) == korean_host);
+
+    const std::string escaped = jsonEscape(korean_host);
+    const std::string wrapped = "{\"hostname\":\"" + escaped + "\"}";
+    PC_REQUIRE(jsonExtractString(wrapped, "hostname").value_or("") == korean_host);
+
+    // Corrupted CP949-like raw byte sequences (0xB1 0xE8 etc.) must never emit broken invalid UTF-8
+    const std::string raw_cp949 = "\xB1\xE8x\xBC-123";
+    PC_REQUIRE(!isValidUtf8(raw_cp949));
+    const std::string sanitized = normalizeToUtf8(raw_cp949);
+    PC_REQUIRE(isValidUtf8(sanitized));
+    const std::string with_replacement = "\xEF\xBF\xBDx\xEF\xBF\xBD-123";
+    PC_REQUIRE(containsUtf8ReplacementChar(with_replacement));
+
+    // 2. Virtual NIC filtering & physical gateway adapter selection (matches screenshot case)
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("vEthernet (WSL (Hyper-V firewall))"));
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("VirtualBox Host-Only Ethernet Adapter"));
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("VMware Network Adapter VMnet8"));
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("docker0"));
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("veth9a3b2c1"));
+    PC_REQUIRE(NetV3Transport::isVirtualAdapterName("Tailscale"));
+    PC_REQUIRE(!NetV3Transport::isVirtualAdapterName("Ethernet"));
+    PC_REQUIRE(!NetV3Transport::isVirtualAdapterName("\xEC\x9D\xB4\xEB\x8D\x94\xEB\x84\xB7")); // "이더넷"
+
+    std::vector<AdapterCandidate> candidates = {
+        {"Loopback Pseudo-Interface 1", "127.0.0.1", "255.0.0.0", "127.255.255.255", "", false, true},
+        {"vEthernet (WSL)", "172.27.144.1", "255.255.240.0", "172.27.159.255", "18:C0:4D:7F:68:08", false, true},
+        {"vEthernet (Default Switch)", "172.28.32.1", "255.255.240.0", "172.28.47.255", "18:C0:4D:7F:68:08", false, true},
+        {"VirtualBox Host-Only Network", "192.168.56.1", "255.255.255.0", "192.168.56.255", "18:C0:4D:7F:68:08", false, true},
+        {"Ethernet", "192.168.219.105", "255.255.255.0", "192.168.219.255", "18:C0:4D:7F:68:08", true, false},
+    };
+    LocalInterfaceInfo preferred = NetV3Transport::selectPreferredInterface(candidates, korean_host);
+    PC_REQUIRE(preferred.ip == "192.168.219.105");
+    PC_REQUIRE(preferred.mac == "18:C0:4D:7F:68:08");
+    PC_REQUIRE(preferred.hostname == korean_host);
+
+    auto active_bcasts = NetV3Transport::selectActiveSubnetBroadcasts(candidates);
+    PC_REQUIRE(active_bcasts.size() == 2);
+    PC_REQUIRE(active_bcasts[0].interface_ip == "192.168.219.105");
+    PC_REQUIRE(active_bcasts[0].broadcast_ip == "192.168.219.255");
+    PC_REQUIRE(active_bcasts[1].broadcast_ip == "255.255.255.255");
+    PC_REQUIRE(NetV3Transport::isIpInActiveLanSubnets("192.168.219.108", active_bcasts));
+    PC_REQUIRE(!NetV3Transport::isIpInActiveLanSubnets("172.27.144.1", active_bcasts));
+    PC_REQUIRE(!NetV3Transport::isIpInActiveLanSubnets("192.168.56.1", active_bcasts));
+
+    // 3. Persistent TCP 9989 session supports routing via payload reported_ip when socket peer differs
+    LicenseEngine srv_lic("TestVendorSigningVector_2026");
+    LicenseEngine cli_lic("TestVendorSigningVector_2026");
+    TransportConfig cfg;
+    cfg.connect_timeout_ms = 1200;
+    cfg.io_timeout_ms = 1500;
+    const std::string secret = "ReportedIpSessionSecret_2026";
+    NetV3Transport srv(srv_lic, secret, cfg);
+    NetV3Transport cli(cli_lic, secret, cfg);
+
+    std::atomic<bool> got_client_msg{false};
+    std::string rx_pt;
+    std::mutex rx_mu;
+    PC_REQUIRE(srv.startSessionServer(nullptr, nullptr, 0));
+    uint16_t sp = srv.activeSessionPort();
+    PC_REQUIRE(sp > 0);
+
+    cli.startSessionClient(
+        "127.0.0.1",
+        sp,
+        korean_host,
+        [&](const std::string& pt, const EnvelopeV3&) {
+            std::lock_guard<std::mutex> lk(rx_mu);
+            rx_pt = pt;
+            got_client_msg.store(true);
+        }
+    );
+    for (int i = 0; i < 40 && (!cli.isSessionConnected() || srv.connectedSessionCount() == 0); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    PC_REQUIRE(cli.isSessionConnected() && srv.connectedSessionCount() >= 1);
+
+    // Push a telemetry frame claiming reported_ip "192.168.219.105" and push back via that IP
+    PC_REQUIRE(cli.sendClientSessionFrame("{\"type\":\"heartbeat\",\"ip\":\"192.168.219.105\",\"hostname\":\"" + escaped + "\"}"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    PC_REQUIRE(srv.sendSessionFrame("192.168.219.105", "{\"type\":\"timer_control\",\"action\":\"resume\"}"));
+    for (int i = 0; i < 40 && !got_client_msg.load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    PC_REQUIRE(got_client_msg.load());
+    {
+        std::lock_guard<std::mutex> lk(rx_mu);
+        PC_REQUIRE(rx_pt.find("resume") != std::string::npos);
+    }
+
+    cli.stopAll();
+    srv.stopAll();
+    std::cout << "[PASS] UTF-8 Korean Hostname Rescue, Virtual NIC Filtering & Active LAN Subnet Selection\n";
+}
+
 int main() {
     testCryptoVectors();
     testSharedCrossLanguageVectors();
@@ -1082,6 +1182,7 @@ int main() {
     testTrayFormatter();
     testDesktopClockRpc();
     testDesktopClockRpcExpanded();
+    testUtf8AndActiveLanFiltering();
     std::cout << "\nALL C++20 COMMERCIAL v3.0 TESTS PASSED." << std::endl;
     return 0;
 }

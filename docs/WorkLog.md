@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.6.1 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, **9대 핵심 순수 창작 DLL** 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·경량화/보안/UX 안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.6.2 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, **9대 핵심 순수 창작 DLL** 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·경량화/보안/UX 안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,17 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2026-12-29] - v3.6.2 패치 릴리즈: 한글 호스트명 UTF-8 깨짐 복구 · 가상 어댑터 필터링 및 실사용 LAN IP 단일 관제 (`TS-48-01`)
+
+1. **Windows 한글 호스트명 UTF-8 정규화 (`crypto_v3.hpp/.cpp`, `net_v3_transport.cpp`, `networkUtils.ts`, `network_scheduler_main.cpp`)**:
+   - `GetComputerNameExW`/`GetComputerNameW`/`GetNameInfoW` → `CP_UTF8` 변환 및 `isValidUtf8`/`normalizeToUtf8`(`CP_ACP` → `CP_UTF8` 구제) 추가로 `U+FFFD`(`◆x◆-123`) 호스트명 깨짐 근본 해결.
+   - `choosePreferredHostname` / `mergeHostnameField`로 손상 문자열이나 원시 IP가 정상 한글 호스트명을 덮어쓰지 않도록 보호.
+2. **가상/루프백 NIC 필터링 & 동일 HWID 단일 행 병합 (`net_v3_transport.cpp`, `lanTransport.ts`, `lanListeners.ts`, `lanBeaconListener.ts`, `lanSessionListener.ts`, `fleetDiscoveryRoutes.ts`, `fleetRosterRoutes.ts`, `server.ts`, `power_controller_main.cpp`)**:
+   - `GetAdaptersAddresses(..., GAA_FLAG_INCLUDE_GATEWAYS)` 및 `/proc/net/route` 기반으로 `vEthernet`/`WSL`/`Hyper-V`/`VirtualBox Host-Only`/`VMware`/`Docker`/`Tailscale`/`Loopback` 어댑터를 제외하고 기본 게이트웨이가 연결된 실사용 LAN 어댑터를 최우선 선택.
+   - `reported_ip` 세션 라우팅, 동일 PC 비콘 실 IP 우선 송신, `absorbDuplicateHwidEntries`/`deduplicateRosterByHwid` 도입으로 동일 PC 다중 가상 IP 중복 등록 제거 (`npm test` **102/102**, `npm run test:api` **6/6**, C++20 **13/13** 통과).
+
+---
 
 ### 📅 [2026-12-29] - v3.6.1 패치 릴리즈: 전수 자아성찰(Deep Audit) · Win32 MSVC 수정 · 데스크탑 시계/정시 예약 동기화 · 마스터 키 UI · 문서/SSOT 일원화 (`TS-47-01`, `TS-08-05`)
 

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type express from 'express';
 import {
+  choosePreferredHostname,
   isAllowedLanIpv4,
   normalizeMac,
   sanitizeText,
@@ -112,10 +113,11 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
         ip,
         port: existing?.port || defaultTcpPort,
         seatNo: existing?.seatNo || ip,
-        hostname:
-          (ack.ackJson && typeof ack.ackJson.hostname === 'string' && ack.ackJson.hostname) ||
-          existing?.hostname ||
-          ip,
+        hostname: choosePreferredHostname(
+          existing?.hostname,
+          ack.ackJson && typeof ack.ackJson.hostname === 'string' ? ack.ackJson.hostname : undefined,
+          ip
+        ),
         mac:
           (ack.ackJson && typeof ack.ackJson.mac === 'string' && normalizeMac(ack.ackJson.mac)) ||
           existing?.mac ||

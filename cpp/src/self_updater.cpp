@@ -739,7 +739,7 @@ std::string SelfUpdater::sanitizeInstallerFilename(
             clean_tag.push_back(static_cast<char>(c));
         }
     }
-    if (clean_tag.empty()) clean_tag = "v3.6.1";
+    if (clean_tag.empty()) clean_tag = "v3.6.2";
     if (clean_tag[0] != 'v' && clean_tag[0] != 'V') {
         clean_tag = "v" + clean_tag;
     }

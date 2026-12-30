@@ -1,18 +1,24 @@
 import net from 'net';
 import { buildEnvelopeV3 } from '../src/utils/protocolV3';
 import { normalizeRemoteRulesArray } from './fleetStoreHelpers';
-import { serverHwid } from './lanTransport';
+import { enumerateSubnetBroadcasts, serverHwid } from './lanTransport';
 import {
+  choosePreferredHostname,
   isAllowedLanIpv4,
   normalizeMac,
   parsePort,
   sanitizeText,
 } from './networkUtils';
-import type { LanListenersContext, ServerFleetHost } from './lanListeners';
+import {
+  absorbDuplicateHwidEntries,
+  resolveEffectiveIncomingIp,
+  type LanListenersContext,
+  type ServerFleetHost,
+} from './lanListeners';
 
 export function startSessionServer(
   ctx: LanListenersContext,
-  migrate: (newIp: string, hwid: string) => boolean,
+  _migrate: (newIp: string, hwid: string) => boolean,
   onServerCreated: (server: net.Server) => void,
   onActivePortChange: (port: number) => void
 ): void {
@@ -28,6 +34,7 @@ export function startSessionServer(
       let recvBuf = '';
       let authed = false;
       let peerHwid = '';
+      let reportedIp = '';
       let peerTcpPort = ctx.defaultTcpPort;
 
       const cleanup = () => {
@@ -39,7 +46,7 @@ export function startSessionServer(
         if (cur && cur.socket === socket) {
           ctx.activeSessions.delete(peerIp);
         }
-        let rec = ctx.fleetRoster.get(peerIp);
+        let rec = (reportedIp ? ctx.fleetRoster.get(reportedIp) : undefined) || ctx.fleetRoster.get(peerIp);
         if (!rec && peerHwid) {
           for (const candidate of ctx.fleetRoster.values()) {
             if (candidate.hwid === peerHwid) {
@@ -87,6 +94,13 @@ export function startSessionServer(
           try {
             const parsed = JSON.parse(vr.plaintext) as Record<string, unknown>;
             const ftype = sanitizeText(parsed.type, 32, 'heartbeat');
+            const payloadIp =
+              typeof parsed.ip === 'string' && isAllowedLanIpv4(parsed.ip)
+                ? parsed.ip.trim()
+                : '';
+            if (payloadIp && payloadIp !== '127.0.0.1') {
+              reportedIp = payloadIp;
+            }
 
             if (!authed) {
               if (ftype !== 'session_auth') {
@@ -96,10 +110,10 @@ export function startSessionServer(
               authed = true;
               peerHwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || '');
               peerTcpPort = parsePort(parsed.tcp_port ?? parsed.port, ctx.defaultTcpPort);
-              migrate(peerIp, peerHwid);
               ctx.activeSessions.set(peerIp, {
                 socket,
                 peerIp,
+                reportedIp: reportedIp || undefined,
                 peerHwid,
                 tcpPort: peerTcpPort,
                 connectedAt: Math.floor(Date.now() / 1000),
@@ -111,33 +125,53 @@ export function startSessionServer(
                 peerIp
               );
               socket.write(`${JSON.stringify(ackEnv)}\n`);
+            } else if (reportedIp) {
+              const cur = ctx.activeSessions.get(peerIp);
+              if (cur && cur.socket === socket) {
+                cur.reportedIp = reportedIp;
+              }
             }
 
+            const activeSubnets = enumerateSubnetBroadcasts();
+            const effectiveIp = resolveEffectiveIncomingIp(
+              ctx.fleetRoster,
+              peerIp,
+              reportedIp || payloadIp,
+              peerHwid,
+              activeSubnets
+            );
+            const removedDups = absorbDuplicateHwidEntries(
+              ctx.fleetRoster,
+              ctx.cachedRulesByIp,
+              ctx.pendingQueue,
+              ctx.activeSessions,
+              effectiveIp,
+              peerHwid
+            );
+
             if (ftype === 'rules_list') {
-              migrate(peerIp, peerHwid);
               const rules = normalizeRemoteRulesArray(parsed.rules);
-              ctx.cachedRulesByIp.set(peerIp, rules);
-              const existing = ctx.fleetRoster.get(peerIp);
+              ctx.cachedRulesByIp.set(effectiveIp, rules);
+              const existing = ctx.fleetRoster.get(effectiveIp);
               if (existing) {
                 existing.rulesCount = rules.length;
                 existing.sessionConnected = true;
                 existing.lastSeenUtc = Math.floor(Date.now() / 1000);
                 ctx.saveRosterToDisk();
               }
-              ctx.broadcastWsEvent({ event: 'device_rules', ip: peerIp, rules });
+              ctx.broadcastWsEvent({ event: 'device_rules', ip: effectiveIp, rules });
               ctx.broadcastWsEvent({ event: 'fleet_update' });
               continue;
             }
 
-            migrate(peerIp, peerHwid);
-            const existing = ctx.fleetRoster.get(peerIp);
+            const existing = ctx.fleetRoster.get(effectiveIp);
             const isNew = !existing;
             const countAfter = ctx.fleetRoster.size + (isNew ? 1 : 0);
             const rec: ServerFleetHost = {
-              ip: peerIp,
+              ip: effectiveIp,
               port: parsePort(parsed.tcp_port ?? parsed.port, existing?.port || peerTcpPort),
               seatNo: existing?.seatNo || `PC-${String(countAfter).padStart(2, '0')}`,
-              hostname: sanitizeText(parsed.hostname, 64, existing?.hostname || peerIp),
+              hostname: choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp),
               mac: normalizeMac(parsed.mac) || existing?.mac || '',
               group: existing?.group || 'LAN',
               tags: existing?.tags || [],
@@ -182,12 +216,12 @@ export function startSessionServer(
               lastError: undefined,
               lastSeenUtc: Math.floor(Date.now() / 1000),
             };
-            ctx.fleetRoster.set(peerIp, rec);
-            if (isNew) ctx.saveRosterToDisk();
+            ctx.fleetRoster.set(effectiveIp, rec);
+            if (isNew || removedDups > 0) ctx.saveRosterToDisk();
             ctx.broadcastWsEvent({ event: 'fleet_update' });
 
             if (ftype === 'session_auth') {
-              void ctx.flushPendingQueueForHost(peerIp, peerHwid);
+              void ctx.flushPendingQueueForHost(effectiveIp, peerHwid);
             }
           } catch {
             // Ignore malformed JSON inside envelope

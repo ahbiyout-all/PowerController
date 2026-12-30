@@ -42,7 +42,9 @@ import {
 } from '../src/utils/backupHelpers';
 import { validateCommercialLicenseKeyServer } from '../server/licenseVerifier';
 import {
+  choosePreferredHostname,
   DEFAULT_NETWORK_TCP_PORT,
+  isIpInSubnet,
   isValidIpv4,
   isAllowedLanIpv4,
   ipToInt,
@@ -90,15 +92,24 @@ import {
 import {
   detectLocalInterface,
   enumerateSubnetBroadcasts,
+  isIpInActiveLanSubnets,
+  isVirtualInterfaceName,
   probeTcpPort,
   runPool,
+  selectActiveSubnetBroadcasts,
+  selectPreferredInterface,
   sendRawTcpJson,
   sendTcpCommandV3,
   serverHwid,
+  type AdapterCandidate,
 } from '../server/lanTransport';
 import {
+  absorbDuplicateHwidEntries,
   createLanListeners,
+  deduplicateRosterByHwid,
   migrateHostByHwid,
+  resolveEffectiveIncomingIp,
+  scoreHostIpForRoster,
   type ActiveTcpSession,
   type ServerFleetHost,
 } from '../server/lanListeners';
@@ -3551,7 +3562,7 @@ test('TS-39-02: Pass 3 server rules_sync cache preservation, scan custom port, p
   assert.match(pairSrc, /tags:\s*existing\?\.tags\s*\|\|\s*\[\]/);
 
   const beaconSrc = fs.readFileSync(path.join(process.cwd(), 'server/lanBeaconListener.ts'), 'utf8');
-  assert.ok(beaconSrc.indexOf('await lookupArpTable()') < beaconSrc.indexOf('const existing = ctx.fleetRoster.get(rinfo.address)'));
+  assert.ok(beaconSrc.indexOf('await lookupArpTable()') < beaconSrc.indexOf('const existing = ctx.fleetRoster.get(effectiveIp)'));
 
   const remoteSrc = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useFleetRemoteActions.ts'), 'utf8');
   assert.match(remoteSrc, /rulesRequestSeqRef/);
@@ -4154,5 +4165,107 @@ test('TS-47-01: deep audit regressions for Win32 std::min cast, sync_timer_state
   assert.doesNotMatch(buildPkg, /12 Pure Custom Native/);
 });
 
+test('TS-48-01: Korean UTF-8 hostname protection, virtual NIC filtering, active LAN subnet selection & same-HWID deduplication', () => {
+  // 1. choosePreferredHostname protects clean Korean hostnames from U+FFFD replacement corruption or raw IP fallback
+  assert.equal(choosePreferredHostname('한글PC-123', '\uFFFDx\uFFFD-123', '192.168.219.105'), '한글PC-123');
+  assert.equal(choosePreferredHostname('\uFFFDx\uFFFD-123', '한글PC-123', '192.168.219.105'), '한글PC-123');
+  assert.equal(choosePreferredHostname('192.168.219.105', '사무실-PC01', '192.168.219.105'), '사무실-PC01');
+  assert.equal(choosePreferredHostname('한글PC-123', '192.168.219.105', '192.168.219.105'), '한글PC-123');
 
+  // 2. Virtual/Loopback/Container/Tunnel adapter name detection
+  assert.equal(isVirtualInterfaceName('vEthernet (WSL (Hyper-V firewall))'), true);
+  assert.equal(isVirtualInterfaceName('VirtualBox Host-Only Ethernet Adapter'), true);
+  assert.equal(isVirtualInterfaceName('VMware Network Adapter VMnet8'), true);
+  assert.equal(isVirtualInterfaceName('docker0'), true);
+  assert.equal(isVirtualInterfaceName('veth4a9c10'), true);
+  assert.equal(isVirtualInterfaceName('Tailscale'), true);
+  assert.equal(isVirtualInterfaceName('이더넷'), false);
+  assert.equal(isVirtualInterfaceName('Wi-Fi'), false);
 
+  // 3. Physical gateway NIC selection over virtual adapters (reproducing screenshot topology)
+  const candidates: AdapterCandidate[] = [
+    { name: 'Loopback Pseudo-Interface 1', ip: '127.0.0.1', netmask: '255.0.0.0', broadcastIp: '127.255.255.255', mac: '', hasGateway: false, isVirtual: true },
+    { name: 'vEthernet (WSL)', ip: '172.27.144.1', netmask: '255.255.240.0', broadcastIp: '172.27.159.255', mac: '18:C0:4D:7F:68:08', hasGateway: false, isVirtual: true },
+    { name: 'vEthernet (Default Switch)', ip: '172.28.32.1', netmask: '255.255.240.0', broadcastIp: '172.28.47.255', mac: '18:C0:4D:7F:68:08', hasGateway: false, isVirtual: true },
+    { name: 'VirtualBox Host-Only Network', ip: '192.168.56.1', netmask: '255.255.255.0', broadcastIp: '192.168.56.255', mac: '18:C0:4D:7F:68:08', hasGateway: false, isVirtual: true },
+    { name: '이더넷', ip: '192.168.219.105', netmask: '255.255.255.0', broadcastIp: '192.168.219.255', mac: '18:C0:4D:7F:68:08', hasGateway: true, isVirtual: false },
+  ];
+  const preferred = selectPreferredInterface(candidates, '한글PC-123');
+  assert.equal(preferred.ip, '192.168.219.105');
+  assert.equal(preferred.mac, '18:C0:4D:7F:68:08');
+  assert.equal(preferred.hostname, '한글PC-123');
+
+  const activeSubnets = selectActiveSubnetBroadcasts(candidates);
+  assert.equal(activeSubnets.length, 2);
+  assert.equal(activeSubnets[0].ip, '192.168.219.105');
+  assert.equal(activeSubnets[0].broadcastIp, '192.168.219.255');
+  assert.equal(activeSubnets[1].broadcastIp, '255.255.255.255');
+  assert.equal(isIpInSubnet('192.168.219.120', '192.168.219.105', '255.255.255.0'), true);
+  assert.equal(isIpInActiveLanSubnets('192.168.219.120', activeSubnets), true);
+  assert.equal(isIpInActiveLanSubnets('172.27.144.1', activeSubnets), false);
+  assert.equal(isIpInActiveLanSubnets('192.168.56.1', activeSubnets), false);
+
+  // 4. Roster scoring, incoming IP resolution, and collapsing screenshot's 5 duplicate rows into 1 real LAN row
+  assert.ok(scoreHostIpForRoster('192.168.219.105', activeSubnets) > scoreHostIpForRoster('192.168.56.1', activeSubnets));
+  assert.ok(scoreHostIpForRoster('192.168.56.1', activeSubnets) > scoreHostIpForRoster('127.0.0.1', activeSubnets));
+
+  const roster = new Map<string, ServerFleetHost>();
+  const sharedHwid = 'PC30-SAME-PC01';
+  const makeHost = (ip: string, seatNo: string, hostname: string, group = 'Default'): ServerFleetHost => ({
+    ip,
+    port: 9988,
+    seatNo,
+    hostname,
+    mac: '18:C0:4D:7F:68:08',
+    group,
+    row: 1,
+    col: 1,
+    hwid: sharedHwid,
+    status: 'online',
+    rulesCount: 0,
+    lastSeenUtc: 1796100100,
+  });
+  roster.set('127.0.0.1', makeHost('127.0.0.1', 'PC-1', '\uFFFDx\uFFFD-123'));
+  roster.set('172.27.144.1', makeHost('172.27.144.1', 'PC-2', '\uFFFDx\uFFFD-123'));
+  roster.set('192.168.219.105', makeHost('192.168.219.105', 'PC-3', '한글PC-123', 'Office'));
+  roster.set('172.28.32.1', makeHost('172.28.32.1', 'PC-4', '\uFFFDx\uFFFD-123'));
+  roster.set('192.168.56.1', makeHost('192.168.56.1', 'PC-5', '\uFFFDx\uFFFD-123'));
+
+  const rulesByIp = new Map<string, RemoteScheduleRule[]>([
+    ['127.0.0.1', [{ id: 'r1', ruleName: 'Off', cmd: 'shutdown', scheduleTime: '18:00', daysCsv: '1,2,3,4,5', enabled: true, forceClose: true }]],
+  ]);
+  const activeSessions = new Map<string, ActiveTcpSession>();
+  const queue: PendingCommandEntry[] = [
+    {
+      queueId: 'q-dup-1',
+      targetIp: '172.27.144.1',
+      targetPort: 9988,
+      targetHwid: sharedHwid,
+      kind: 'power',
+      cmd: 'alarm',
+      summaryLabel: 'Alarm',
+      payloadObj: { type: 'command', cmd: 'alarm' },
+      createdUtc: 100,
+      expiresUtc: 1900,
+      attempts: 0,
+      status: 'queued',
+    },
+  ];
+
+  // Loopback beacon claiming active payload IP resolves to 192.168.219.105
+  assert.equal(
+    resolveEffectiveIncomingIp(roster, '127.0.0.1', '192.168.219.105', sharedHwid, activeSubnets),
+    '192.168.219.105'
+  );
+
+  // Deduplicating collapses all 4 redundant rows into the single active physical LAN IP row while migrating queue & rules
+  const removed = deduplicateRosterByHwid(roster, rulesByIp, queue, activeSessions, activeSubnets);
+  assert.equal(removed, 4);
+  assert.equal(roster.size, 1);
+  assert.equal(roster.has('192.168.219.105'), true);
+  assert.equal(roster.get('192.168.219.105')?.hostname, '한글PC-123');
+  assert.equal(roster.get('192.168.219.105')?.group, 'Office');
+  assert.equal(rulesByIp.get('192.168.219.105')?.length, 1);
+  assert.equal(queue[0].targetIp, '192.168.219.105');
+  assert.equal(absorbDuplicateHwidEntries(roster, rulesByIp, queue, activeSessions, '192.168.219.105', sharedHwid), 0);
+});

@@ -1,6 +1,6 @@
-# PowerController v3.6.1 테스트 시나리오 및 단위 테스트 명세
+# PowerController v3.6.2 테스트 시나리오 및 단위 테스트 명세
 
-본 문서는 **PowerController v3.6.1** 및 **PowerNetworkScheduler v3.6.1**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, 패키징·SSOT Python 유틸리티를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `101/101` — `unit.test.ts` `90/90` · `backupHelpers.test.ts` `11/11`, API 통합 검증 `6/6`, C++20 스위트 `12/12` 전 항목 통과)
+본 문서는 **PowerController v3.6.2** 및 **PowerNetworkScheduler v3.6.2**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, 패키징·SSOT Python 유틸리티를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `102/102` — `unit.test.ts` `91/91` · `backupHelpers.test.ts` `11/11`, API 통합 검증 `6/6`, C++20 스위트 `13/13` 전 항목 통과)
 
 ---
 
@@ -44,6 +44,7 @@
 | **TS-41 / BK-10** | `v3.3.0` 네트워크·디스크 유휴 가드 & Schema v1 하위 호환 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `tests/api.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `formatIoRate`, 임계치 클램핑, busy/idle/fail-open 판정, 연기 상한/비파괴 예외, Schema v1 구버전 백업 기본값 보충, Express·C++20·Web/Desktop 연동 |
 | **TS-42~TS-46 / BK-11** | `v3.3.1`~`v3.4.0` 업데이터·매니페스트·데스크탑 알람 시계 오버레이 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `cpp/tests/cpp_v3_test.cpp` | 서명 CDN URL·TLS 1.2 폴백·매니페스트 검증·부분 파일 정리, OS 데스크탑 상단 GDI 오버레이(`HWND_TOPMOST`) & `BK-11` 백업 호환 |
 | **TS-47** | `v3.6.1` Deep Audit & MSVC/시계/정시 예약/마스터 키 UI 회귀 | `tests/unit.test.ts`, `tests/api.test.ts` | `static_cast<int>(sz.cx)` & `9-DLL` 표기, `sync_timer_state` 데스크탑 시계 즉시 갱신, Web 대기 정시 예약 실시간 sync/reset, `masterKeyRequired` 조건부 UI & `TS-08-05` API 가드, 요일 필/알람 규칙 전달 |
+| **TS-48** | `v3.6.2` 한글 UTF-8 호스트명 · 가상 NIC 필터링 & HWID 중복 제거 | `tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `isValidUtf8`/`normalizeToUtf8`·`choosePreferredHostname`, `isVirtualAdapterName`·게이트웨이 물리 NIC 선택·실사용 서브넷 판별, `reported_ip` 세션 전달 및 동일 HWID 다중 IP 1행 병합 |
 
 ---
 
@@ -239,7 +240,7 @@
   - `useDesktopTimerState.ts`의 `wasTimerRunningRef` + `useEffect`를 통해 대기 상태에서 `inputH`/`inputM`/`inputS` 변경 시 `remainingSeconds`/`totalSeconds`가 즉시 동기화되고 정지 스냅샷은 보존되는지 검증.
   - `server.ts`의 `CUSTOM_PORT`(`1..65535`) 범위 검증 및 `DesktopMainUtilityWindow`(`role="tablist"`, `role="tab"`, `aria-selected`, `role="status"` `aria-live="polite"`), `WebTimerModeSelector`/`DesktopControlTab`(`aria-pressed`) ARIA 속성 검증.
 - **TS-34-02 (크로스 스택 단일 버전 원천 일관성)**:
-  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 동일 버전(`v3.6.1`)으로 일치하는지 검증.
+  - `package.json` 버전을 기준으로 `self_updater.hpp`, `self_updater.cpp`, `build_cpp.bat`, `scripts/build_packages.py`, `scripts/clean_github_release_assets.py`, `scripts/sync_version.py`, `.github/workflows/release.yml`, `src/types.ts`, `manifest.json`, `docs/PATCHNOTES.md`, `docs/patch_notes.md`, `README.md`가 모두 동일 버전(`v3.6.2`)으로 일치하는지 검증.
 
 ### TS-35 ~ TS-37: 커스텀 빠른 프리셋 · 주간 타임라인/충돌 뷰 · 관제 그룹/태그/지연 배지 (`v3.1.0`)
 - **TS-35-01**: `quickPresets.ts` 커스텀 프리셋 CRUD/24개 상한/병합·`CustomQuickPresetModal` 최소 1분 검증(`totalSeconds < 60`) 및 웹·데스크톱·컴팩트 위젯 배선 검증.
@@ -277,12 +278,16 @@
 - **TS-47-01 (`tests/unit.test.ts`)**: `win32_webview2_host.cpp` `static_cast<int>(sz.cx)` 및 `9-DLL` 주석 정합성, `power_controller_main.cpp` `sync_timer_state` → `DesktopClockConfig` 즉시 동기화, `useWebTimerController.ts` `computeScheduleCountdownSeconds` 기반 대기 정시 예약 실시간 sync/reset, `WebSettingsSystemSections.tsx`/`DesktopSettingsModal.tsx`의 `masterKeyRequired` 조건부 확인 키 입력 UI, `App.tsx` `TopRightAlarmClock` `rules` 전달, `SchedulerRuleForm.tsx`/`DesktopSchedulerHistoryTabs.tsx` 요일 멀티 선택 필, `scripts/build_packages.py` `9 Pure Custom Native Hardware DLLs` 문구 일관성 검증.
 - **TS-08-05 (`tests/api.test.ts`)**: `POWERCONTROLLER_MASTER_KEY` 설정 환경에서 `GET /api/fleet/security` `masterKeyRequired: true` 반환 및 확인 키 미입력/오입력 시 `POST /api/fleet/security` `403` 차단·정상 키 입력 시 `200` 시크릿 회전 검증.
 
+### TS-48: `v3.6.2` 한글 UTF-8 호스트명 · 가상 NIC 필터링 & 동일 HWID 중복 병합 (`tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp`)
+- **TS-48-01 (`tests/unit.test.ts`)**: `choosePreferredHostname`이 정상 한글 호스트명을 `U+FFFD` 치환 문자·원시 IP 덮어쓰기로부터 보호하고 손상 값을 복구하는지 검증, `isVirtualInterfaceName`(`vEthernet`/`WSL`/`VirtualBox`/`VMware`/`docker0`/`veth`/`Tailscale` vs `이더넷`/`Wi-Fi`), `selectPreferredInterface`·`selectActiveSubnetBroadcasts`·`isIpInActiveLanSubnets`가 게이트웨이 물리 NIC(`192.168.219.105`)만 선택하고 가상 대역을 배제하는지 검증, `deduplicateRosterByHwid`가 동일 `HWID` 5개 중복 행(`127.0.0.1`, `172.27.144.1`, `192.168.219.105`, `172.28.32.1`, `192.168.56.1`)을 실사용 LAN IP 1행으로 병합·큐/규칙 이관하는지 검증.
+- **`testUtf8AndActiveLanFiltering` (`cpp/tests/cpp_v3_test.cpp`)**: C++20 `isValidUtf8`/`containsUtf8ReplacementChar`/`normalizeToUtf8`·`jsonEscape`/`jsonExtractString` 한글 UTF-8 왕복 검증, `NetV3Transport::isVirtualAdapterName`·`selectPreferredInterface`·`selectActiveSubnetBroadcasts` 검증, TCP `9989` 세션에서 `reported_ip` 기반 역방향 제어 프레임 전달 검증.
+
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 101/101 = unit 90 + backupHelpers 11)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 102/102 = unit 91 + backupHelpers 11)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증
@@ -292,7 +297,7 @@ npm run build
 # 3) Express REST API 통합 테스트 (빌드 후 실행, 6/6)
 npm run test:api
 
-# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 12/12)
+# 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 13/13)
 npm run test:cpp
 
 # 5) Python 유틸리티 문법 검증 및 버전 SSOT 동기화 확인

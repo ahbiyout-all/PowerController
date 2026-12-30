@@ -1,4 +1,4 @@
-# PowerController v3.6.1 Multi-Language Architecture Consolidation Guide
+# PowerController v3.6.2 Multi-Language Architecture Consolidation Guide
 
 본 문서는 저장소의 다중 언어(TypeScript / C++20 / C++ C-ABI / Python 패키징 유틸리티 / Inno Setup / Batch) 구조를 단순화하고 단일 소스(SSOT)로 유지하기 위해 적용된 통합·정리 내역을 기록합니다.
 

@@ -4,11 +4,11 @@
 
 ---
 
-## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요 (Commercial v3.6.1)
+## 🛡️ 1. 네트워크 통신 및 보안 아키텍처 개요 (Commercial v3.6.2)
 
-PowerController v3.6.1 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 기반의 암호화 포트 및 인증 계층을 사용합니다:
+PowerController v3.6.2 제품군은 로컬 시스템 제어와 사내망 원격 통합 제어를 지원하기 위해 **Commercial Protocol v3.0 (`proto_ver: "3.0"`)** 기반의 암호화 포트 및 인증 계층을 사용합니다:
 
-| 포트 번호 | 프로토콜 | 용도 및 기능 | v3.6.1 기본 보안 요구사항 |
+| 포트 번호 | 프로토콜 | 용도 및 기능 | v3.6.2 기본 보안 요구사항 |
 | :--- | :--- | :--- | :--- |
 | **TCP 9988** | TCP | `EnvelopeV3` 원격 스케줄 전송, 즉시 전원 제어, 제한된 `lan_discover` / `pair_request` 핸드셰이크, 양방향 서명 ACK | `proto_ver: "3.0"` + Canonical HMAC-SHA256 + `[16B Salt][32B HMAC][XOR Cipher]` 봉투 봉인 + `±300s` (`600s TTL`) / Nonce `ReplayGuard` (사전 페어링 평문은 `isAllowedPairingOp` 4종만 허용) |
 | **TCP 9989** | TCP | 상시 양방향 실시간 세션 (타이머/규칙 푸시, 원격 타이머 제어, 대기 큐 플러시) | `EnvelopeV3` NDJSON 프레임 + `ReplayGuard` 필수 검증 + `session_auth` 검증 + 시크릿 회전 시 `disconnectAllSessions()` 즉시 종료 |
@@ -65,7 +65,7 @@ PowerController v3.6.1 제품군은 로컬 시스템 제어와 사내망 원격 
   - Windows `MachineGuid` + 볼륨 시리얼 + 물리 MAC 기반 `PC30-...` HWID에 바인딩된 `PCR3` 라이선스로 Trial(5대) / Pro(50대) / Enterprise(무제한) 제어 쿼터를 백엔드(`NetV3Transport`)에서 직접 강제.
   - `Win32WebView2Host::writableDataPath()`로 `.lic`, `WebView2Cache`, 규칙/로스터 JSON을 `%LOCALAPPDATA%\PowerController\`에 안전 분리 저장.
 
-### 8) [v3.5.0 ~ v3.6.1 감사] CSPRNG 시크릿 · 서버/네이티브 라이선스 검증 · LAN SSRF & RPC 하드닝
+### 8) [v3.5.0 ~ v3.6.2 감사] CSPRNG 시크릿 · 서버/네이티브 라이선스 검증 · LAN SSRF & RPC 하드닝
 * **CSPRNG 런타임 시크릿 영구 저장**: `POWERCONTROLLER_SITE_SECRET` 환경변수가 지정되지 않은 경우, C++20(`loadOrCreateSiteSecret` -> `%LOCALAPPDATA%\<AppName>\site_secret.dat`)과 Express 서버(`.data/fleet_security_v3.json`)가 기동 시 OS 암호학적 난수 생성기(`BCryptGenRandom` / `node:crypto` `randomBytes`)로 32바이트 고유 시크릿을 자동 생성해 저장합니다. 하드코딩된 공용 토큰은 존재하지 않습니다.
 * **상용 라이선스 서명/검증 범위 분리**: 클라이언트 브라우저 번들(`src/utils/licenseV3.ts`, `CommercialLicenseModal.tsx`)에 서명 비밀키를 절대 포함하지 않으며, 미인증 데모 키 발급(`/api/license/demo-key`)을 제거하고 C++20 `LicenseEngine` RPC 또는 Express `POST /api/license/verify`로만 검증합니다. (`PCR3` 검증은 배포 환경이 `POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET`을 공유할 때 유효하며, 개별 로컬 시크릿 PC에서는 외부 키가 거부됨을 UI에 명시)
 * **LAN 전용 IPv4 SSRF 가드 (`isAllowedLanIpv4`)**: `server.ts`(`/api/fleet/poll`, `/api/fleet/dispatch`) 및 C++20 `NetV3Transport`는 사설 IPv4 대역(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT(`100.64.0.0/10`)와 루프백(`127.0.0.0/8`)만 허용하고, 클라우드 메타데이터(`169.254.0.0/16`), 공인 IP, 잘못된 문자열 요청은 HTTP `400` / 전송 거부로 즉시 차단합니다.

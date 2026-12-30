@@ -144,6 +144,11 @@ private:
     uint64_t blocked_hmacs_ = 0;
 };
 
+// UTF-8 validation & Windows ACP -> UTF-8 rescue helpers
+bool isValidUtf8(const std::string& s);
+bool containsUtf8ReplacementChar(const std::string& s);
+std::string normalizeToUtf8(const std::string& s);
+
 // Minimal JSON string escape/extract helpers for self-contained zero-dependency C++20 builds
 std::string jsonEscape(const std::string& s);
 std::optional<std::string> jsonExtractString(const std::string& json, const std::string& key);

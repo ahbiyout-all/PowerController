@@ -1,14 +1,14 @@
 # PowerController 사용자 가이드 (User Manual)
 
-본 문서는 **PowerController v3.6.1 Commercial** 전원 제어기 및 네트워크 관제 타워의 핵심 기능을 일반 사용자·관리자 관점에서 안내하는 통합 가이드북입니다.
+본 문서는 **PowerController v3.6.2 Commercial** 전원 제어기 및 네트워크 관제 타워의 핵심 기능을 일반 사용자·관리자 관점에서 안내하는 통합 가이드북입니다.
 
 ---
 
 ## 💡 주요 기능 소개 (Core Features)
 
-PowerController v3.6.1은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
-* **`PowerController.exe` (`PowerController_Setup_v3.6.1.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
-* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.6.1.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP `9988`/`9989`/`9990`·UDP `9985`/`9986`/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
+PowerController v3.6.2은 **C++20 Win32 + Microsoft Edge WebView2 하이브리드 엔진** 위에서 동작하며, 목적에 따라 완전히 분리 설치·실행되는 **2종 독립 Windows 앱**으로 배포됩니다.
+* **`PowerController.exe` (`PowerController_Setup_v3.6.2.exe`)**: 일반 사용자용 전원 유틸리티 (`860×630` 기본 창 · 최초 시작 **베이지(Beige)** 테마 · `간편 제어 / 반복 스케줄 / 동작 기록 / 환경 설정` 4개 탭, 네트워크·관리자·라이선스 요소 미노출, `%LOCALAPPDATA%\PowerController`)
+* **`PowerNetworkScheduler.exe` (`PowerNetworkScheduler_Setup_v3.6.2.exe`)**: 실행 즉시 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할 대시보드로 진입하는 원격 통합 관제 타워 (실제 TCP `9988`/`9989`/`9990`·UDP `9985`/`9986`/WOL 통신, `PCR3` 상용 라이선스, `%LOCALAPPDATA%\PowerNetworkScheduler`)
 
 ### 1. ⏱ 실시간 간편 제어 및 시간 타이머 (Timer)
 *   **지연 타이머 예약**: "몇 시간, 몇 분, 몇 초 후에 컴퓨터를 꺼줘"와 같은 시간 차원 지연을 세밀하게 제어할 수 있습니다.
@@ -74,7 +74,7 @@ PowerController v3.6.1은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 *   **간단한 원격 연결 승인 및 해제**: 복잡한 IP·방화벽·라이선스 UI를 메인 화면에 노출하지 않고, **`[환경 설정]` 탭 내부에만** 동일 PC 자동 연동 상태 표시와 원격 관리자의 P-256 ECDH 연결 요청 시 4자리 SAS 코드 **[승인 / 거절]** 및 **[연결 해제]** 카드만 깔끔하게 제공합니다.
 
 ### 12. 🛡️ Windows Defender 방화벽 무음 통과 및 조직 관리 차단 해소
-*   `PowerController_Setup_v3.6.1.exe` 및 `PowerNetworkScheduler_Setup_v3.6.1.exe` 설치 시 또는 앱 기동 시 `FirewallNative.dll` COM 엔진이 두 앱 및 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**) 규칙을 자동 등록하여 "이 설정은 조직에서 관리합니다" 보안 팝업을 방지합니다.
+*   `PowerController_Setup_v3.6.2.exe` 및 `PowerNetworkScheduler_Setup_v3.6.2.exe` 설치 시 또는 앱 기동 시 `FirewallNative.dll` COM 엔진이 두 앱 및 전용 포트(**TCP `9988`/`9989`/`9990`**, **UDP `9985`/`9986`**) 규칙을 자동 등록하여 "이 설정은 조직에서 관리합니다" 보안 팝업을 방지합니다.
 *   포터블 사용자는 프로그램 폴더의 `Register_Firewall_Rules.bat` 파일을 마우스 우클릭 후 **[관리자 권한으로 실행]**하여 원클릭으로 방화벽을 영구 승인할 수 있습니다.
 
 ### 13. 🎯 10대 인기 스케줄 프리셋 원클릭 자동 완성 (v2.9.0)
@@ -172,7 +172,7 @@ PowerController v3.6.1은 **C++20 Win32 + Microsoft Edge WebView2 하이브리�
 *   **파괴적 동작 2단계 인라인 확인 & 호스트 테이블 전체 선택**: 플로팅 위젯 즉시 실행, 스케줄 삭제, 상용 라이선스 Trial 초기화(4초 자동 해제), 50대 관제 일괄 종료/재부팅/절전(5초 자동 해제) 확인 가드와 호스트 테이블 헤더의 표시된 PC 일괄 선택/해제 체크박스를 지원합니다.
 *   **접근성·설정·라이선스 편의**: 주요 모달 `Escape` 닫기, 웹 설정 미저장 변경 배지(`Unsaved changes`), 시크릿 키 표시/숨김 토글 및 `POWERCONTROLLER_MASTER_KEY` 운영자 확인 키 입력(필요 시 자동 표시), 관제 TCP `9988` ACK 콘솔 및 보안 감사 스트림 `복사` 버튼, 웹·데스크톱 양쪽 설정 모달 내 자동 업데이트 확인·건너뛴 버전 초기화 설정을 지원합니다.
 
-### 33. 🕒 OS 데스크탑 상단 독립 알람 시계 오버레이 & 옵션 설정 (v3.4.0 ~ v3.6.1)
+### 33. 🕒 OS 데스크탑 상단 독립 알람 시계 오버레이 & 옵션 설정 (v3.4.0 ~ v3.6.2)
 *   **앱 밖 OS 데스크탑 상단 동작 (`PowerController.exe`)**: 알람 시계는 앱 창 내부나 탭 바에 머물지 않고, Windows 데스크탑 작업 영역(`SPI_GETWORKAREA`) 최상단에 뜨는 **독립 최상위(`HWND_TOPMOST`) GDI 오버레이 창**으로 동작합니다. 메인 창을 최소화하거나 시스템 트레이로 숨겨도 현재 시각·날짜·카운트다운·다음 예약 알람을 계속 표시(`sync_timer_state` 즉시 연동)하며, 드래그 이동·더블클릭 제어 창 복원·우클릭 컨텍스트 메뉴(상단 좌/중앙/우 배치, 24시간제, 초 표시, 숨김)를 지원합니다.
 *   **브라우저 미리보기 & 맞춤 옵션**: 일반 웹 브라우저 실행 시에는 화면 최상단 중앙(`top-2`) 기준으로 동작하며(등록된 규칙의 다음 알람 자동 표시), 환경 설정에서 시계 ON/OFF, 표시 모드(`데스크탑 상단` / `플로팅`), 위치 5곳(상단 좌/중앙/우·하단 좌/우), 12/24시간제, 초·날짜·다음 알람 배지, 크기 및 투명도를 자유롭게 조절할 수 있습니다.
 

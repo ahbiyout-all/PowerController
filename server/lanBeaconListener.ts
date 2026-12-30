@@ -1,16 +1,22 @@
 import dgram from 'dgram';
-import { lookupArpTable } from './lanTransport';
+import { enumerateSubnetBroadcasts, lookupArpTable } from './lanTransport';
 import {
+  choosePreferredHostname,
   isAllowedLanIpv4,
   normalizeMac,
   parsePort,
   sanitizeText,
 } from './networkUtils';
-import type { LanListenersContext, ServerFleetHost } from './lanListeners';
+import {
+  absorbDuplicateHwidEntries,
+  resolveEffectiveIncomingIp,
+  type LanListenersContext,
+  type ServerFleetHost,
+} from './lanListeners';
 
 export function startUdpBeaconReceiver(
   ctx: LanListenersContext,
-  migrate: (newIp: string, hwid: string) => boolean,
+  _migrate: (newIp: string, hwid: string) => boolean,
   onSocketCreated: (socket: dgram.Socket) => void,
   onActiveChange: (active: boolean) => void
 ): void {
@@ -34,23 +40,45 @@ export function startUdpBeaconReceiver(
       try {
         const parsed = JSON.parse(vr.plaintext) as Record<string, unknown>;
         const rawHwid = sanitizeText(parsed.hwid, 32, vr.env?.sender_hwid || '');
-        migrate(rinfo.address, rawHwid);
-        const preExisting = ctx.fleetRoster.get(rinfo.address);
+        const payloadIp = typeof parsed.ip === 'string' ? parsed.ip.trim() : undefined;
+        const activeSubnets = enumerateSubnetBroadcasts();
+        const effectiveIp = resolveEffectiveIncomingIp(
+          ctx.fleetRoster,
+          rinfo.address,
+          payloadIp,
+          rawHwid,
+          activeSubnets
+        );
+        const removedDups = absorbDuplicateHwidEntries(
+          ctx.fleetRoster,
+          ctx.cachedRulesByIp,
+          ctx.pendingQueue,
+          ctx.activeSessions,
+          effectiveIp,
+          rawHwid
+        );
+        const preExisting = ctx.fleetRoster.get(effectiveIp);
         let arpMac = '';
         if (!normalizeMac(parsed.mac) && !preExisting?.mac) {
           const arp = await lookupArpTable();
-          arpMac = arp.get(rinfo.address) || '';
+          arpMac = arp.get(effectiveIp) || arp.get(rinfo.address) || '';
         }
-        const existing = ctx.fleetRoster.get(rinfo.address);
+        const existing = ctx.fleetRoster.get(effectiveIp);
         const mac = normalizeMac(parsed.mac) || existing?.mac || arpMac || '';
         const isNew = !existing;
         const countAfter = ctx.fleetRoster.size + (isNew ? 1 : 0);
         const hwid = rawHwid || existing?.hwid || '';
+        const sessionActive =
+          ctx.activeSessions.has(effectiveIp) ||
+          ctx.activeSessions.has(rinfo.address) ||
+          Array.from(ctx.activeSessions.values()).some(
+            s => s.reportedIp === effectiveIp || (Boolean(hwid) && s.peerHwid === hwid)
+          );
         const rec: ServerFleetHost = {
-          ip: rinfo.address,
+          ip: effectiveIp,
           port: parsePort(parsed.port ?? parsed.tcp_port, existing?.port || ctx.defaultTcpPort),
           seatNo: existing?.seatNo || `PC-${String(countAfter).padStart(2, '0')}`,
-          hostname: sanitizeText(parsed.hostname, 64, existing?.hostname || rinfo.address),
+          hostname: choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp),
           mac,
           group: existing?.group || 'LAN',
           tags: existing?.tags || [],
@@ -87,21 +115,21 @@ export function startUdpBeaconReceiver(
             typeof parsed.same_pc_linked === 'boolean'
               ? parsed.same_pc_linked
               : existing?.samePcLinked || false,
-          sessionConnected: ctx.activeSessions.has(rinfo.address) || Boolean(parsed.session_connected),
+          sessionConnected: sessionActive || Boolean(parsed.session_connected),
           queuedCount: existing?.queuedCount || 0,
           lastAck: 'Beacon v3.0',
           lastError: undefined,
           lastSeenUtc: Math.floor(Date.now() / 1000),
         };
-        ctx.fleetRoster.set(rinfo.address, rec);
-        if (isNew) ctx.saveRosterToDisk();
+        ctx.fleetRoster.set(effectiveIp, rec);
+        if (isNew || removedDups > 0) ctx.saveRosterToDisk();
         ctx.broadcastWsEvent({ event: 'fleet_update' });
         if (
           ctx.pendingQueue.some(
-            q => q.status === 'queued' && (q.targetIp === rinfo.address || (hwid && q.targetHwid === hwid))
+            q => q.status === 'queued' && (q.targetIp === effectiveIp || (hwid && q.targetHwid === hwid))
           )
         ) {
-          void ctx.flushPendingQueueForHost(rinfo.address, hwid);
+          void ctx.flushPendingQueueForHost(effectiveIp, hwid);
         }
       } catch {
         // Ignore invalid telemetry payload

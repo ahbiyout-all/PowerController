@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import dgram from 'dgram';
 import type express from 'express';
 import {
+  choosePreferredHostname,
   expandIpv4Range,
   isAllowedLanIpv4,
   normalizeMac,
@@ -23,7 +24,7 @@ import {
   serverHwid,
 } from './lanTransport';
 import type { FleetRoutesContext } from './fleetRoutes';
-import type { OutgoingPairingSession } from './lanListeners';
+import { scoreHostIpForRoster, type OutgoingPairingSession } from './lanListeners';
 
 export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetRoutesContext): void {
   const {
@@ -57,6 +58,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
 
   router.post('/api/fleet/discover', async (req, res) => {
     const nic = detectLocalInterface();
+    const activeSubnets = enumerateSubnetBroadcasts();
     const body = (req.body || {}) as Record<string, unknown>;
     const port = parsePort(body.port, defaultTcpPort);
     const probePayload = {
@@ -84,11 +86,18 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
             const hwid = sanitizeText(ackJson.hwid, 32, '');
             if (appRole === 'scheduler') return;
             if (appRole !== 'client' && hwid === serverHwid() && rinfo.address !== '127.0.0.1') return;
-            udpFound.set(rinfo.address, {
-              ip: rinfo.address,
+            const reportedIp = sanitizeText(ackJson.ip, 32, '');
+            const preferredIp =
+              reportedIp &&
+              isAllowedLanIpv4(reportedIp) &&
+              scoreHostIpForRoster(reportedIp, activeSubnets) > scoreHostIpForRoster(rinfo.address, activeSubnets)
+                ? reportedIp
+                : rinfo.address;
+            udpFound.set(preferredIp, {
+              ip: preferredIp,
               port: parsePort(ackJson.tcp_port, port),
               hwid,
-              hostname: sanitizeText(ackJson.hostname, 64, rinfo.address),
+              hostname: choosePreferredHostname(undefined, ackJson.hostname, preferredIp),
               mac: normalizeMac(ackJson.mac) || '',
               paired: Boolean(ackJson.paired),
               same_pc_linked: Boolean(ackJson.same_pc_linked),
@@ -101,7 +110,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
         sock.bind(0, () => {
           try { sock?.setBroadcast(true); } catch {}
           const buf = Buffer.from(JSON.stringify(probePayload), 'utf8');
-          for (const sn of enumerateSubnetBroadcasts()) {
+          for (const sn of activeSubnets) {
             sock?.send(buf, defaultBeaconPort, sn.broadcastIp);
           }
           setTimeout(() => {
@@ -114,15 +123,20 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
       }
     });
 
-    const candidateSet = new Set<string>(['127.0.0.1']);
-    if (isAllowedLanIpv4(nic.ip) && nic.ip !== '127.0.0.1') {
+    const candidateSet = new Set<string>();
+    const hasNonLoopbackNic = isAllowedLanIpv4(nic.ip) && nic.ip !== '127.0.0.1';
+    if (!hasNonLoopbackNic) {
+      candidateSet.add('127.0.0.1');
+    } else {
       const prefix = nic.ip.split('.').slice(0, 3).join('.');
       for (const ip of expandIpv4Range(`${prefix}.1`, `${prefix}.254`, 254)) {
         candidateSet.add(ip);
       }
     }
     for (const ip of fleetRoster.keys()) {
-      if (isAllowedLanIpv4(ip)) candidateSet.add(ip);
+      if (!isAllowedLanIpv4(ip)) continue;
+      if (hasNonLoopbackNic && scoreHostIpForRoster(ip, activeSubnets) <= 30) continue;
+      candidateSet.add(ip);
     }
 
     const candidates = Array.from(candidateSet);
@@ -141,12 +155,24 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
         const hwid = sanitizeText(ack.ackJson.hwid, 32, '');
         if (appRole === 'scheduler') return;
         if (appRole !== 'client' && hwid === serverHwid() && ip !== '127.0.0.1') return;
-        foundMap.set(ip, {
-          ip,
+        const reportedIp = sanitizeText(ack.ackJson.ip, 32, '');
+        const preferredIp =
+          reportedIp &&
+          isAllowedLanIpv4(reportedIp) &&
+          scoreHostIpForRoster(reportedIp, activeSubnets) > scoreHostIpForRoster(ip, activeSubnets)
+            ? reportedIp
+            : ip;
+        const prev = foundMap.get(preferredIp);
+        foundMap.set(preferredIp, {
+          ip: preferredIp,
           port: parsePort(ack.ackJson.tcp_port, targetPort),
           hwid,
-          hostname: sanitizeText(ack.ackJson.hostname, 64, ip),
-          mac: normalizeMac(ack.ackJson.mac) || arp.get(ip) || '',
+          hostname: choosePreferredHostname(
+            typeof prev?.hostname === 'string' ? prev.hostname : undefined,
+            ack.ackJson.hostname,
+            preferredIp
+          ),
+          mac: normalizeMac(ack.ackJson.mac) || arp.get(preferredIp) || arp.get(ip) || (typeof prev?.mac === 'string' ? prev.mac : '') || '',
           paired: Boolean(ack.ackJson.paired),
           same_pc_linked: Boolean(ack.ackJson.same_pc_linked),
           latency_ms: probe.latencyMs,
@@ -154,7 +180,46 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
       }
     });
 
-    res.json({ ok: true, agents: Array.from(foundMap.values()) });
+    // Deduplicate discovered agents sharing the same HWID, keeping the highest-scored active LAN IP
+    const dedupByHwid = new Map<string, Record<string, unknown>>();
+    const anonymousAgents: Record<string, unknown>[] = [];
+    for (const agent of foundMap.values()) {
+      const hwid = typeof agent.hwid === 'string' ? agent.hwid : '';
+      if (!hwid) {
+        anonymousAgents.push(agent);
+        continue;
+      }
+      const existing = dedupByHwid.get(hwid);
+      if (!existing) {
+        dedupByHwid.set(hwid, agent);
+        continue;
+      }
+      const curIp = typeof agent.ip === 'string' ? agent.ip : '';
+      const exIp = typeof existing.ip === 'string' ? existing.ip : '';
+      if (scoreHostIpForRoster(curIp, activeSubnets) > scoreHostIpForRoster(exIp, activeSubnets)) {
+        dedupByHwid.set(hwid, {
+          ...agent,
+          hostname: choosePreferredHostname(
+            typeof existing.hostname === 'string' ? existing.hostname : undefined,
+            agent.hostname,
+            curIp
+          ),
+          mac: (typeof agent.mac === 'string' && agent.mac) || existing.mac || '',
+        });
+      } else {
+        dedupByHwid.set(hwid, {
+          ...existing,
+          hostname: choosePreferredHostname(
+            typeof existing.hostname === 'string' ? existing.hostname : undefined,
+            agent.hostname,
+            exIp
+          ),
+          mac: (typeof existing.mac === 'string' && existing.mac) || agent.mac || '',
+        });
+      }
+    }
+
+    res.json({ ok: true, agents: [...dedupByHwid.values(), ...anonymousAgents] });
   });
 
   router.post('/api/fleet/pair', async (req, res) => {

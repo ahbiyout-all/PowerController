@@ -1,7 +1,7 @@
 # PowerController 9대 핵심 순수 창작 네이티브 DLL 동작원리 및 아키텍처 기술 명세서
 # (Pure Custom Native DLL Architecture, Operating Principles & Audit Report)
 
-**문서 버전**: v3.6.1  
+**문서 버전**: v3.6.2  
 **갱신 일자**: 2026-12-29  
 **프로젝트**: PowerController Commercial Suite (`PowerController.exe`, `PowerNetworkScheduler.exe`)  
 **저작권 / 소속**: Copyright (c) 2026 AhBiYout · (주)청운정보시스템 (https://www.cisnet.co.kr)
@@ -153,7 +153,7 @@ v2.9.2 전수 감사에서 발견된 C/C++ DLL 메모리·스레딩·보안·네
 | 컴파일 방식 | 실행 스크립트 | 산출 위치 |
 | :--- | :--- | :--- |
 | **원클릭 통합 빌드 (Windows)** | `build_cpp.bat` | `build_cpp/`, `dist\PowerController\`, `dist\PowerNetworkScheduler\` (9개 핵심 DLL 자동 빌드 & 복사) |
-| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 9개 핵심 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.6.1.exe` & `PowerNetworkScheduler_Setup_v3.6.1.exe` |
+| **CI/CD 패키지 빌더 (Python)** | `python scripts/build_packages.py` | 9개 핵심 DLL + C++20 EXE 2종 + WebView2 `dist/` 자산 + `PowerController_Setup_v3.6.2.exe` & `PowerNetworkScheduler_Setup_v3.6.2.exe` |
 | **설치 마법사 (Inno Setup 6)** | `PowerController.iss` · `PowerNetworkScheduler.iss` | `{app}\*.dll` (9개 핵심 DLL Unpacked Multi-File 배포) |
 
 > **참고**: 상세 C ABI 시그니처와 개별 파라미터 규격은 [`docs/dll_specification.md`](./dll_specification.md)를 참조하십시오.

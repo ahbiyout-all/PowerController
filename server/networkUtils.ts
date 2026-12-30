@@ -64,6 +64,30 @@ export function sanitizeText(val: unknown, maxLen = 64, fallback = ''): string {
   return clean ? clean.slice(0, maxLen) : fallback;
 }
 
+export function choosePreferredHostname(
+  current: string | undefined,
+  incoming: unknown,
+  ip: string
+): string {
+  const curClean = sanitizeText(current, 64, '');
+  const incClean = sanitizeText(incoming, 64, '');
+  if (incClean) {
+    const currentWeak = !curClean || curClean === ip || curClean.includes('\uFFFD');
+    const incomingClean = incClean !== ip && !incClean.includes('\uFFFD');
+    if (incomingClean || currentWeak) {
+      return incClean;
+    }
+  }
+  return curClean || ip;
+}
+
+export function isIpInSubnet(ip: string, subnetIp: string, netmask: string): boolean {
+  if (!isValidIpv4(ip) || !isValidIpv4(subnetIp) || !isValidIpv4(netmask)) return false;
+  const maskInt = ipToInt(netmask);
+  if (maskInt === 0) return false;
+  return ((ipToInt(ip) & maskInt) >>> 0) === ((ipToInt(subnetIp) & maskInt) >>> 0);
+}
+
 export function parsePort(val: unknown, fallback = DEFAULT_NETWORK_TCP_PORT): number {
   const n = typeof val === 'number' ? val : Number(val);
   if (!Number.isInteger(n) || n < 1 || n > 65535) return fallback;

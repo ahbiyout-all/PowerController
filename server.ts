@@ -11,6 +11,7 @@ import {
 } from './src/utils/protocolV3';
 import { createRuntimeSecurityManager } from './server/systemSecurity';
 import {
+  choosePreferredHostname,
   DEFAULT_NETWORK_TCP_PORT,
   isAllowedLanIpv4,
   normalizeMac,
@@ -35,6 +36,7 @@ import {
 } from './server/lanTransport';
 import {
   createLanListeners,
+  deduplicateRosterByHwid,
   type ActiveTcpSession,
   type OutgoingPairingSession,
   type ServerFleetHost,
@@ -225,7 +227,18 @@ function enqueuePendingCommand(
 }
 
 function sendSessionFrame(ip: string, payloadObj: Record<string, unknown>): boolean {
-  const sess = activeSessions.get(ip);
+  let sess = activeSessions.get(ip);
+  if (!sess || sess.socket.destroyed || !sess.socket.writable) {
+    const targetHwid = fleetRoster.get(ip)?.hwid;
+    sess = undefined;
+    for (const cand of activeSessions.values()) {
+      if (cand.socket.destroyed || !cand.socket.writable) continue;
+      if (cand.reportedIp === ip || (targetHwid && cand.peerHwid === targetHwid) || cand.peerHwid === ip) {
+        sess = cand;
+        break;
+      }
+    }
+  }
   if (!sess || sess.socket.destroyed || !sess.socket.writable) return false;
   try {
     const env = buildEnvelopeV3(JSON.stringify(payloadObj), getRuntimeSiteSecret().secret, serverHwid(), ip);
@@ -324,7 +337,7 @@ function loadRosterFromDisk() {
           ip: cleanIp,
           port: parsePort(item.port, DEFAULT_TCP_PORT),
           seatNo: sanitizeText(item.seatNo, 24, String(fleetRoster.size + 1).padStart(2, '0')),
-          hostname: sanitizeText(item.hostname, 64, cleanIp),
+          hostname: choosePreferredHostname(undefined, item.hostname, cleanIp),
           mac: normalizeMac(item.mac),
           group: sanitizeText(item.group, 48, 'Default'),
           tags,
@@ -350,6 +363,10 @@ function loadRosterFromDisk() {
           lastSeenUtc: typeof item.lastSeenUtc === 'number' ? item.lastSeenUtc : undefined,
         });
       }
+    }
+    const dedupRemoved = deduplicateRosterByHwid(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions);
+    if (dedupRemoved > 0) {
+      saveRosterToDisk();
     }
   } catch {
     // Ignore malformed saved file cleanly

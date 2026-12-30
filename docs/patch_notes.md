@@ -5,6 +5,15 @@
 
 ---
 
+## [v3.6.2] - 2026-12-29 (한글 호스트명 UTF-8 복구 · 가상 NIC 필터링 및 실사용 LAN IP 단일 관제)
+
+### 🔧 1. 한글 깨짐(`◆x◆-123`) & 다중 가상 IP 중복 노출 해결 (`TS-48-01`, `testUtf8AndActiveLanFiltering`)
+- **Windows Unicode 호스트명 UTF-8 변환 (`crypto_v3.hpp/.cpp`, `net_v3_transport.cpp`, `networkUtils.ts`)**: `GetComputerNameExW`/`GetComputerNameW`/`GetNameInfoW` + `CP_ACP` → `CP_UTF8` 정규화(`normalizeToUtf8`, `jsonEscape`)로 한글 호스트명의 `U+FFFD` 치환 깨짐을 방지하고, `choosePreferredHostname` / `mergeHostnameField`로 손상 문자열 덮어쓰기 차단.
+- **가상 어댑터 필터링 & 실사용 LAN 대역 우선 선택 (`net_v3_transport.cpp`, `lanTransport.ts`, `power_controller_main.cpp`)**: `GetAdaptersAddresses(GAA_FLAG_INCLUDE_GATEWAYS)` 및 `/proc/net/route`를 통해 `WSL`/`Hyper-V`/`VirtualBox`/`VMware`/`Docker`/`Tailscale`/`Loopback` 가상 인터페이스를 제외하고 기본 게이트웨이 물리 LAN IP를 우선 선택·브로드캐스트.
+- **동일 HWID 중복 행 자동 병합 (`network_scheduler_main.cpp`, `lanListeners.ts`, `lanBeaconListener.ts`, `lanSessionListener.ts`, `fleetDiscoveryRoutes.ts`, `fleetRosterRoutes.ts`, `server.ts`)**: 비콘·TCP `9989` 세션(`reported_ip`)·LAN 탐지·디스크 로드 시 동일 `HWID`의 루프백/가상 IP 중복을 실사용 LAN IP 단일 행으로 통합(`102/102` 단위 · `6/6` API · C++20 `13/13`).
+
+---
+
 ## [v3.6.1] - 2026-12-29 (전수 자아성찰 Deep Audit · Win32 MSVC 컴파일 수정 · 데스크탑 시계/정시 예약 동기화 · 마스터 키 UI · 9대 DLL 문서 일원화)
 
 ### 🔧 1. Deep Audit 수정 & 문서/버전 SSOT 일원화 (`TS-47-01`, `TS-08-05`)
