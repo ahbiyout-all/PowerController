@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronDown, Play, Volume2, VolumeX } from 'lucide-react';
 import { SoundTheme, ThemeType } from '../../types';
 import { soundEngine, SOUND_THEMES } from '../../utils/soundEngine';
-import { AppLang } from '../../utils/i18n';
+import { AppLang, detectBrowserLanguage } from '../../utils/i18n';
 import type { DraftSettingsState, SoundTestTrigger } from '../WebSettingsModal';
 
 export interface WebSettingsGeneralSectionsProps {
@@ -10,8 +10,6 @@ export interface WebSettingsGeneralSectionsProps {
   setDraftSettings: React.Dispatch<React.SetStateAction<DraftSettingsState | null>>;
   lang: AppLang;
   langSource: 'auto' | 'manual';
-  onLangChange: (nextLang: AppLang) => void;
-  onResetLangAuto: () => void;
   webSoundTestTrigger: SoundTestTrigger;
   setWebSoundTestTrigger: (tr: SoundTestTrigger) => void;
 }
@@ -21,11 +19,14 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
   setDraftSettings,
   lang,
   langSource,
-  onLangChange,
-  onResetLangAuto,
   webSoundTestTrigger,
   setWebSoundTestTrigger,
 }) => {
+  const activeLang = draftSettings.lang ?? lang;
+  const activeLangSource = draftSettings.langSource ?? langSource;
+  const previewDraftSound = (theme: SoundTheme, trigger: 'preview' | 'warningTick' | 'hourlyChime' | 'timerAlarm' | 'actionSuccess' | 'buttonClick') => {
+    soundEngine.previewPlay(theme, trigger, draftSettings.soundVolume);
+  };
   return (
     <>
       {/* 0. Language Auto-Detection & Manual Override */}
@@ -35,7 +36,7 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
             {lang === 'en' ? 'Display & Script Language' : '화면 및 생성 스크립트 언어'}
           </span>
           <span className="text-[10.5px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono">
-            {langSource === 'auto'
+            {activeLangSource === 'auto'
               ? lang === 'en' ? 'Auto-Detected' : '브라우저 자동 감지'
               : lang === 'en' ? 'Manual Selection' : '사용자 수동 설정'}
           </span>
@@ -43,9 +44,9 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
         <div className="flex items-center gap-2 mt-0.5">
           <button
             type="button"
-            onClick={() => onLangChange('ko')}
+            onClick={() => setDraftSettings({ ...draftSettings, lang: 'ko', langSource: 'manual' })}
             className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-              lang === 'ko'
+              activeLang === 'ko'
                 ? 'bg-blue-600 text-white border-blue-500'
                 : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700'
             }`}
@@ -54,9 +55,9 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
           </button>
           <button
             type="button"
-            onClick={() => onLangChange('en')}
+            onClick={() => setDraftSettings({ ...draftSettings, lang: 'en', langSource: 'manual' })}
             className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-              lang === 'en'
+              activeLang === 'en'
                 ? 'bg-blue-600 text-white border-blue-500'
                 : 'bg-gray-800/80 text-gray-300 border-gray-700 hover:bg-gray-700'
             }`}
@@ -65,7 +66,13 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
           </button>
           <button
             type="button"
-            onClick={onResetLangAuto}
+            onClick={() =>
+              setDraftSettings({
+                ...draftSettings,
+                lang: detectBrowserLanguage().lang,
+                langSource: 'auto',
+              })
+            }
             className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             {lang === 'en' ? 'Auto Reset' : '자동 감지'}
@@ -124,7 +131,6 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
             onClick={() => {
               const newVol = draftSettings.soundVolume === 0 ? 80 : 0;
               setDraftSettings({ ...draftSettings, soundVolume: newVol });
-              soundEngine.setVolume(newVol);
             }}
             className="p-1 rounded hover:bg-white/10 text-gray-300 text-xs font-bold"
             title={lang === 'en' ? 'Mute / Unmute' : '음소거 / 해제'}
@@ -145,7 +151,6 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
             onChange={(e) => {
               const val = parseInt(e.target.value, 10);
               setDraftSettings({ ...draftSettings, soundVolume: val });
-              soundEngine.setVolume(val);
             }}
             className="w-full accent-emerald-500 cursor-pointer h-1.5 bg-gray-700 rounded-lg"
           />
@@ -172,7 +177,7 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
                 onChange={(e) => {
                   const newTh = e.target.value as SoundTheme;
                   setDraftSettings({ ...draftSettings, soundTheme: newTh });
-                  soundEngine.play(newTh, 'preview');
+                  previewDraftSound(newTh, 'preview');
                 }}
                 className="w-full bg-gray-800/90 border border-gray-700 hover:border-emerald-500/70 rounded-lg px-3 py-2 text-xs font-bold text-gray-100 appearance-none focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer pl-8 pr-8 shadow-inner"
               >
@@ -187,7 +192,7 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
             </div>
             <button
               type="button"
-              onClick={() => soundEngine.play(draftSettings.soundTheme, 'timerAlarm')}
+              onClick={() => previewDraftSound(draftSettings.soundTheme, 'timerAlarm')}
               className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow shrink-0"
               title={lang === 'en' ? 'Play Test Selected Alarm Sound' : '선택된 알림음 즉시 테스트 재생'}
             >
@@ -233,7 +238,7 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
             </div>
             <button
               type="button"
-              onClick={() => soundEngine.play(draftSettings.soundTheme, webSoundTestTrigger)}
+              onClick={() => previewDraftSound(draftSettings.soundTheme, webSoundTestTrigger)}
               className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow shrink-0"
             >
               <Play className="w-3 h-3 fill-white" />
@@ -259,7 +264,7 @@ export const WebSettingsGeneralSections: React.FC<WebSettingsGeneralSectionsProp
               checked={draftSettings.soundFeedbackEnabled}
               onChange={(e) => {
                 setDraftSettings({ ...draftSettings, soundFeedbackEnabled: e.target.checked });
-                if (e.target.checked) soundEngine.play(draftSettings.soundTheme, 'buttonClick');
+                if (e.target.checked) previewDraftSound(draftSettings.soundTheme, 'buttonClick');
               }}
               className="sr-only peer"
             />

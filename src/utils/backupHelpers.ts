@@ -17,6 +17,12 @@ import {
   sanitizeCustomQuickPresets,
 } from './quickPresets';
 import {
+  SCHEDULE_EXCEPTIONS_EVENT,
+  SCHEDULE_EXCEPTIONS_STORAGE_KEY,
+  loadScheduleExceptions,
+  normalizeScheduleExceptions,
+} from './schedulerHolidays';
+import {
   BACKUP_APP_ID,
   BACKUP_RESTORED_EVENT,
   BACKUP_SCHEMA_VERSION,
@@ -138,7 +144,7 @@ export function createBackupSnapshot(
       const idleEnabled = readBool(STORAGE_KEYS.idleLockEnabled);
       if (idleEnabled !== undefined) preferences.idleLockEnabled = idleEnabled;
 
-      const idleMin = readClampedInt(STORAGE_KEYS.idleLockMinutes, 1, 120);
+      const idleMin = readClampedInt(STORAGE_KEYS.idleLockMinutes, 1, 1440);
       if (idleMin !== undefined) preferences.idleLockMinutes = idleMin;
 
       const autoCheck = readBool(AUTO_CHECK_UPDATES_KEY);
@@ -197,6 +203,11 @@ export function createBackupSnapshot(
       const customPresets = loadCustomQuickPresets(target);
       if (customPresets.length > 0) {
         preferences.customPresets = customPresets;
+      }
+
+      const scheduleExceptions = loadScheduleExceptions(target);
+      if (scheduleExceptions.length > 0) {
+        preferences.scheduleExceptions = scheduleExceptions;
       }
     } catch {
       // Skip malformed individual keys while preserving valid backup sections
@@ -266,7 +277,7 @@ export function parseAndValidateBackup(
   if (typeof rawPrefs.powerSavingMode === 'boolean') preferences.powerSavingMode = rawPrefs.powerSavingMode;
   if (typeof rawPrefs.idleLockEnabled === 'boolean') preferences.idleLockEnabled = rawPrefs.idleLockEnabled;
   if (typeof rawPrefs.idleLockMinutes === 'number' && Number.isFinite(rawPrefs.idleLockMinutes)) {
-    preferences.idleLockMinutes = clampInt(rawPrefs.idleLockMinutes, 1, 120);
+    preferences.idleLockMinutes = clampInt(rawPrefs.idleLockMinutes, 1, 1440);
   }
   if (typeof rawPrefs.autoCheckOnStartup === 'boolean') {
     preferences.autoCheckOnStartup = rawPrefs.autoCheckOnStartup;
@@ -313,6 +324,9 @@ export function parseAndValidateBackup(
   }
   if (Array.isArray(rawPrefs.customPresets)) {
     preferences.customPresets = sanitizeCustomQuickPresets(rawPrefs.customPresets);
+  }
+  if (Array.isArray(rawPrefs.scheduleExceptions)) {
+    preferences.scheduleExceptions = normalizeScheduleExceptions(rawPrefs.scheduleExceptions);
   }
 
   return {
@@ -371,7 +385,7 @@ export function applyBackupSnapshot(
         write(STORAGE_KEYS.idleLockEnabled, p.idleLockEnabled ? 'true' : 'false');
       }
       if (typeof p.idleLockMinutes === 'number') {
-        write(STORAGE_KEYS.idleLockMinutes, String(clampInt(p.idleLockMinutes, 1, 120)));
+        write(STORAGE_KEYS.idleLockMinutes, String(clampInt(p.idleLockMinutes, 1, 1440)));
       }
       if (typeof p.autoCheckOnStartup === 'boolean') {
         write(AUTO_CHECK_UPDATES_KEY, p.autoCheckOnStartup ? 'true' : 'false');
@@ -428,6 +442,21 @@ export function applyBackupSnapshot(
         write(CUSTOM_QUICK_PRESETS_STORAGE_KEY, JSON.stringify(nextCustomPresetsForEvent));
       }
 
+      let nextScheduleExceptions = Array.isArray(p.scheduleExceptions)
+        ? normalizeScheduleExceptions(p.scheduleExceptions)
+        : null;
+      if (nextScheduleExceptions) {
+        if (mode === 'merge') {
+          const existingExceptions = loadScheduleExceptions(target);
+          const mergedExc = mergeBackupObjectLists(
+            existingExceptions as unknown as Record<string, unknown>[],
+            nextScheduleExceptions as unknown as Record<string, unknown>[]
+          );
+          nextScheduleExceptions = normalizeScheduleExceptions(mergedExc.merged);
+        }
+        write(SCHEDULE_EXCEPTIONS_STORAGE_KEY, JSON.stringify(nextScheduleExceptions));
+      }
+
       if (mode === 'merge') {
         const webRes = mergeBackupObjectLists(safeReadJsonArray(target, STORAGE_KEYS.webRules), snapshot.schedules);
         const deskRes = mergeBackupObjectLists(
@@ -467,6 +496,12 @@ export function applyBackupSnapshot(
     if (Array.isArray(snapshot.preferences?.customPresets)) {
       const eventPresets = target ? loadCustomQuickPresets(target) : sanitizeCustomQuickPresets(snapshot.preferences.customPresets);
       window.dispatchEvent(new CustomEvent(CUSTOM_QUICK_PRESETS_EVENT, { detail: eventPresets }));
+    }
+    if (Array.isArray(snapshot.preferences?.scheduleExceptions)) {
+      const eventExceptions = target
+        ? loadScheduleExceptions(target)
+        : normalizeScheduleExceptions(snapshot.preferences.scheduleExceptions);
+      window.dispatchEvent(new CustomEvent(SCHEDULE_EXCEPTIONS_EVENT, { detail: eventExceptions }));
     }
   }
 

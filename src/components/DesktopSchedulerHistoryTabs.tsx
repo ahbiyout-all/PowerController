@@ -1,7 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Check, Copy, LayoutList, Plus, Search, Trash2 } from 'lucide-react';
 import type { ScheduleRuleItem as DesktopSharedScheduleRuleItem } from '../utils/desktopHelpers';
 import { WeeklyScheduleTimeline } from './scheduler/WeeklyScheduleTimeline';
+import { ScheduleExceptionsCard } from './scheduler/ScheduleExceptionsCard';
+import {
+  SCHEDULE_EXCEPTIONS_EVENT,
+  loadScheduleExceptions,
+  normalizeScheduleExceptions,
+  saveScheduleExceptions,
+  type ScheduleExceptionEntry,
+} from '../utils/schedulerHolidays';
 import type { ThemeType } from '../types';
 import {
   countOverlappingRuleTimes,
@@ -19,6 +27,8 @@ export interface DesktopSchedulerTabProps {
   rules: DesktopSharedScheduleRuleItem[];
   setRules: React.Dispatch<React.SetStateAction<DesktopSharedScheduleRuleItem[]>>;
   persistScheduleRules: (nextRules: DesktopSharedScheduleRuleItem[]) => void;
+  scheduleExceptions?: ScheduleExceptionEntry[];
+  onScheduleExceptionsChange?: (next: ScheduleExceptionEntry[]) => void;
   forceClose: boolean;
   setLogs: React.Dispatch<React.SetStateAction<string[]>>;
   playSoundEffect: (trigger: 'buttonClick' | 'actionSuccess') => void;
@@ -41,6 +51,8 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   rules,
   setRules,
   persistScheduleRules,
+  scheduleExceptions,
+  onScheduleExceptionsChange,
   forceClose,
   setLogs,
   playSoundEffect,
@@ -51,6 +63,28 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
   primaryText,
   secondaryText,
 }) => {
+  const [fallbackExceptions, setFallbackExceptions] = useState<ScheduleExceptionEntry[]>(() =>
+    loadScheduleExceptions()
+  );
+  const resolvedExceptions = scheduleExceptions ?? fallbackExceptions;
+  const handleExceptionsChange = (next: ScheduleExceptionEntry[]) => {
+    const normalized = normalizeScheduleExceptions(next);
+    if (onScheduleExceptionsChange) {
+      onScheduleExceptionsChange(normalized);
+    } else {
+      saveScheduleExceptions(normalized);
+      setFallbackExceptions(normalized);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(SCHEDULE_EXCEPTIONS_EVENT, { detail: normalized }));
+      }
+    }
+    showInAppToast(
+      L(
+        `예외 날짜가 저장되었습니다 (${normalized.length}건).`,
+        `Date exceptions saved (${normalized.length} total).`
+      )
+    );
+  };
   const [newRuleName, setNewRuleName] = useState(() => (isEn ? 'Night Auto Shutdown' : '야간 자동 종료'));
   const [newRuleTime, setNewRuleTime] = useState('23:00');
   const [newRuleMode, setNewRuleMode] = useState<'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm'>('shutdown');
@@ -249,6 +283,15 @@ export const DesktopSchedulerTab: React.FC<DesktopSchedulerTabProps> = ({
           </div>
         </div>
       )}
+
+      <ScheduleExceptionsCard
+        lang={isEn ? 'en' : 'ko'}
+        exceptions={resolvedExceptions}
+        onChange={handleExceptionsChange}
+        cardClassName={panelBg}
+        inputClassName={inputFieldBg}
+        subtextClassName={secondaryText}
+      />
 
       {viewMode === 'timeline' ? (
         <WeeklyScheduleTimeline
@@ -491,6 +534,15 @@ export const DesktopHistoryTab: React.FC<DesktopHistoryTabProps> = ({
 }) => {
   const [logQuery, setLogQuery] = useState('');
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const visibleLogs = useMemo(() => filterActivityLogs(logs, logQuery), [logs, logQuery]);
 
@@ -502,9 +554,19 @@ export const DesktopHistoryTab: React.FC<DesktopHistoryTabProps> = ({
       }
       await navigator.clipboard.writeText(visibleLogs.join('\n'));
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1600);
       showInAppToast(L(`${visibleLogs.length}건의 로그를 클립보드에 복사했습니다.`, `Copied ${visibleLogs.length} log entries.`));
     } catch {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
       setCopied(false);
       showInAppToast(
         L(

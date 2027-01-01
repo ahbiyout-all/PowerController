@@ -10,13 +10,21 @@ import {
 } from '../utils/alarmClockHelpers';
 import {
   isCppWebView2Runtime,
+  type NativeAppRole,
   postCppHostRpc,
   subscribeCppHostEvents,
 } from '../utils/cppWebViewBridge';
+import {
+  serializeRulesForCpp,
+  type ScheduleRuleItem,
+} from '../utils/desktopHelpers';
+import { loadScheduleExceptions } from '../utils/schedulerHolidays';
+import { loadPreShutdownGuards } from '../utils/preShutdownGuards';
 import { useBackupRestoreSync } from './useBackupRestoreSync';
 
 interface UseWebRuntimeSyncParams {
   viewMode: 'desktop' | 'web';
+  lockedNativeRole?: NativeAppRole | null;
   timerState: TimerState;
   secondsRemaining: number;
   powerMode: PowerMode;
@@ -41,6 +49,7 @@ interface UseWebRuntimeSyncParams {
 export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
   const {
     viewMode,
+    lockedNativeRole = null,
     timerState,
     secondsRemaining,
     powerMode,
@@ -138,6 +147,16 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
     }
     if (p.selectedFont) setSelectedFont(p.selectedFont);
     syncDraftWithBackup(p);
+
+    if (viewMode === 'web' && isCppWebView2Runtime() && lockedNativeRole !== 'scheduler') {
+      const nextDesktopRules = snapshot.desktopSchedules as unknown as ScheduleRuleItem[];
+      postCppHostRpc('save_rules', { rules: serializeRulesForCpp(nextDesktopRules) });
+      if (typeof p.forceCloseEnabled === 'boolean') {
+        postCppHostRpc('save_agent_prefs', { force_close: p.forceCloseEnabled });
+      }
+      postCppHostRpc('save_schedule_exceptions', { exceptions: loadScheduleExceptions() });
+      postCppHostRpc('save_pre_shutdown_guards', { guards: loadPreShutdownGuards() });
+    }
 
     const activeLang = p.lang ?? lang;
     addLog(

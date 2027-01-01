@@ -47,9 +47,9 @@ export interface DesktopOverlaysProps {
   subtleBtnBg: string;
   subtleDivider: string;
   autoStart: boolean;
-  handleAutoStartChange: (enabled: boolean) => void;
+  handleAutoStartChange: (enabled: boolean, overrideBootToTray?: boolean) => void | Promise<boolean | void>;
   bootToTray: boolean;
-  handleBootToTrayChange: (enabled: boolean) => void;
+  handleBootToTrayChange: (enabled: boolean, overrideAutoStart?: boolean) => void;
   minimizeToTray: boolean;
   handleMinimizeToTrayChange: (enabled: boolean) => void;
   forceClose: boolean;
@@ -57,13 +57,14 @@ export interface DesktopOverlaysProps {
   alarmClockSettings: AlarmClockSettings;
   handleAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
   networkReceive: boolean;
-  handleNetworkReceiveToggle: (enabled: boolean) => void;
+  handleNetworkReceiveToggle: (enabled: boolean) => boolean | void | Promise<boolean | void>;
   secretStatus: DesktopSecretStatus | null;
   settingsSecretDraft: string;
   setSettingsSecretDraft: (val: string) => void;
   masterRecoveryKey?: string;
   setMasterRecoveryKey?: (val: string) => void;
   setHostAuthToken: (token: string) => void;
+  setSchedulerAuthToken?: (token: string) => void;
   refreshSecretStatus: () => Promise<void>;
   currentSoundTheme: SoundTheme;
   handleSelectSoundTheme: (theme: SoundTheme) => void;
@@ -158,6 +159,7 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
   masterRecoveryKey = '',
   setMasterRecoveryKey,
   setHostAuthToken,
+  setSchedulerAuthToken,
   refreshSecretStatus,
   currentSoundTheme,
   handleSelectSoundTheme,
@@ -224,7 +226,9 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       currentTheme={currentTheme}
       onThemeSelect={(newTh) => {
         setCurrentTheme(newTh);
-        localStorage.setItem('power_theme', newTh);
+        try {
+          localStorage.setItem('power_theme', newTh);
+        } catch {}
         onThemeChange?.(newTh);
         showInAppToast(L(`테마가 [${newTh}]로 변경되었습니다.`, `Theme changed to [${newTh}].`));
       }}
@@ -256,6 +260,7 @@ export const DesktopOverlays: React.FC<DesktopOverlaysProps> = ({
       masterRecoveryKey={masterRecoveryKey}
       onMasterRecoveryKeyChange={setMasterRecoveryKey}
       onHostAuthTokenSaved={setHostAuthToken}
+      onSchedulerAuthTokenSaved={setSchedulerAuthToken}
       onRefreshSecretStatus={refreshSecretStatus}
       currentSoundTheme={currentSoundTheme}
       onSelectSoundTheme={handleSelectSoundTheme}

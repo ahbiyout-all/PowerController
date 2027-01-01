@@ -13,7 +13,7 @@
 | **Git 등록 이메일 (보안 전용)** | **`ahbiyout-all@users.noreply.github.com`** | 🔒 개인정보 완벽 보호 & 스팸 봇 차단 공식 이메일 |
 | **원격 저장소 (Remote URL)** | `https://github.com/AhBiYout-all/PowerController.git` | GitHub 원격 저장소 주소 |
 | **기본 브랜치 (Default Branch)** | `main` | 기본 메인 배포 브랜치 |
-| **현재 앱 버전 (Dynamic Version)** | **`v3.6.2`** | `package.json`에서 자동 파싱 (Single Source of Truth) |
+| **현재 앱 버전 (Dynamic Version)** | **`v3.6.3`** | `package.json`에서 자동 파싱 (Single Source of Truth) |
 
 ---
 
@@ -60,12 +60,12 @@ $$\mathbf{MAJOR}.\mathbf{MINOR}.\mathbf{PATCH}$$
 
 ## 💻 PC (Windows) 공식 릴리스 에셋 (Release Assets - 이중 인스톨러 전용)
 
-GitHub Releases에는 사용자가 용도에 따라 안전하게 선택 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램 2종(`PowerController_Setup_v3.6.2.exe`, `PowerNetworkScheduler_Setup_v3.6.2.exe`)만 빌드 및 배포**됩니다:
+GitHub Releases에는 사용자가 용도에 따라 안전하게 선택 설치할 수 있도록 **Inno Setup 6 기반 공식 설치 프로그램 2종(`PowerController_Setup_v3.6.3.exe`, `PowerNetworkScheduler_Setup_v3.6.3.exe`)만 빌드 및 배포**됩니다:
 
 | 파일명 | 종류 | 내용 및 특징 |
 | :--- | :--- | :--- |
-| **`PowerController_Setup_v3.6.2.exe`** | **일반 사용자용 설치 프로그램** | C++20 Win32+WebView2 공식 설치 마법사 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)<br>• 베이지 기본 860×630 간편 유틸리티 UI (OS 데스크탑 상단 시계 오버레이 & 설정 탭 내 연결 승인/해제 포함)<br>• 제어판 등록, 방화벽 예외 자동 등록(TCP 9988/9989, UDP 9985/9986), 무인 설치(`/VERYSILENT`, `/CLEAN=1`) |
-| **`PowerNetworkScheduler_Setup_v3.6.2.exe`** | **관리자용 50대 관제 설치 프로그램** | C++20 Win32+WebView2 50대 네트워크 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`)<br>• 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할<br>• LAN 자동 탐지(P-256 ECDH+SAS), TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화, `PCR3` 라이선스 |
+| **`PowerController_Setup_v3.6.3.exe`** | **일반 사용자용 설치 프로그램** | C++20 Win32+WebView2 공식 설치 마법사 (`%ProgramFiles%\PowerController`, `%LOCALAPPDATA%\PowerController`)<br>• 베이지 기본 860×630 간편 유틸리티 UI (OS 데스크탑 상단 시계 오버레이 & 설정 탭 내 연결 승인/해제 포함)<br>• 제어판 등록, 방화벽 예외 자동 등록(TCP 9988/9989, UDP 9985/9986), 무인 설치(`/VERYSILENT`, `/CLEAN=1`) |
+| **`PowerNetworkScheduler_Setup_v3.6.3.exe`** | **관리자용 50대 관제 설치 프로그램** | C++20 Win32+WebView2 50대 네트워크 관제 타워 (`%ProgramFiles%\PowerNetworkScheduler`, `%LOCALAPPDATA%\PowerNetworkScheduler`)<br>• 좌측 50대 좌석맵 + 우측 고정 제어 패널 2단 분할<br>• LAN 자동 탐지(P-256 ECDH+SAS), TCP `9989` 상시 세션, 오프라인 대기 큐, 원격 규칙·타이머 동기화, `PCR3` 라이선스 |
 
 * 불필요한 임시 압축 파일이나 비공식 패키지를 제거하고 오직 신뢰할 수 있는 **정식 인스톨러(.exe) 1개만 깔끔하게 제공**합니다.
 * 모바일(스마트폰/태블릿)에서는 웹 브라우저 접속을 통해 모바일 반응형 원격 리모컨(PWA)으로 실시간 PC 전원 제어가 가능합니다.
@@ -75,6 +75,6 @@ GitHub Releases에는 사용자가 용도에 따라 안전하게 선택 설치�
 ## 🛠️ 버전 동기화 및 GitHub 릴리스 배포 실행 방법
 
 1. `package.json`의 `"version"`을 SemVer 2.0.0 규칙에 맞게 올린 뒤 `python scripts/sync_version.py`를 실행해 전 컴포넌트 버전을 동기화합니다.
-2. 변경 사항을 검토하고 커밋한 뒤 `git push origin main` 및 버전 태그(`git tag v3.6.2 && git push origin v3.6.2`)를 푸시합니다.
+2. 변경 사항을 검토하고 커밋한 뒤 `git push origin main` 및 버전 태그(`git tag v3.6.3 && git push origin v3.6.3`)를 푸시합니다.
 3. GitHub Actions가 클라우드에서 C++20 Windows 실행파일(`.exe`), 9대 핵심 DLL, Inno Setup 6 설치 프로그램을 자동 빌드하고 Releases 페이지에 등록을 완료합니다.
 4. 구형 릴리스 에셋 정리가 필요하면 `python scripts/clean_github_release_assets.py` 또는 `clean_release_assets.bat`을 실행합니다.

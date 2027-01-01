@@ -220,10 +220,20 @@ public:
         int connect_timeout_ms = 900,
         int io_timeout_ms = 2500
     );
+    struct UdpRawReply {
+        std::string sender_ip;
+        std::string payload;
+    };
     static bool sendUdpRaw(
         const std::string& target_ip,
         uint16_t port,
         const std::string& raw_json
+    );
+    static std::vector<UdpRawReply> discoverUdpRaw(
+        const std::vector<std::string>& broadcast_ips,
+        uint16_t port,
+        const std::string& raw_json,
+        int wait_ms = 320
     );
 
     // 102-byte Wake-on-LAN Magic Packet (6x 0xFF + 16x MAC)

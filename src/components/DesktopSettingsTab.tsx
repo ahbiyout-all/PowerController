@@ -167,7 +167,9 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
             onChange={(e) => {
               const newTh = e.target.value as ThemeType;
               setCurrentTheme(newTh);
-              localStorage.setItem('power_theme', newTh);
+              try {
+                localStorage.setItem('power_theme', newTh);
+              } catch {}
               onThemeChange?.(newTh);
               showInAppToast(L(`테마가 [${newTh}]로 변경되었습니다.`, `Theme changed to [${newTh}].`));
             }}
@@ -299,7 +301,7 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
       </div>
 
       {/* Top-Right Alarm Clock Options */}
-      <div className="sm:col-span-2">
+      <div className="md:col-span-2">
         <AlarmClockOptionsCard
           settings={alarmClockSettings}
           onChange={onAlarmClockSettingsChange}
@@ -315,7 +317,7 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
       </div>
 
       {/* JSON Backup & Restore */}
-      <div className="sm:col-span-2">
+      <div className="md:col-span-2">
         <BackupRestoreCard
           L={L}
           isLight={isLight}
@@ -328,7 +330,7 @@ export const DesktopSettingsTab: React.FC<DesktopSettingsTabProps> = ({
       </div>
 
       {/* Remote Control Tower Connection (Settings Only) */}
-      <div className="sm:col-span-2">
+      <div className="md:col-span-2">
         <DesktopSettingsConnectionCard
           isLight={isLight}
           L={L}

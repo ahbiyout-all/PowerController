@@ -285,3 +285,324 @@ test('TS-08-05: POWERCONTROLLER_MASTER_KEY enforces 403 rejection on missing/inv
   }
 });
 
+test('TS-08-06: Operator RBAC auth, audit log CSV, WOL diagnostics, and verify-state endpoints', async () => {
+  assert.ok(fs.existsSync(serverBundlePath), 'dist/server.cjs must exist before running API tests');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-api-rbac-test-'));
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let child: ChildProcess | null = null;
+
+  try {
+    child = spawn(process.execPath, [serverBundlePath], {
+      cwd: tmpDir,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        CUSTOM_PORT: String(port),
+        POWERCONTROLLER_SUITE_DATA_DIR: tmpDir,
+        POWERCONTROLLER_SITE_SECRET: '',
+        POWERCONTROLLER_MASTER_KEY: '',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    await waitForServer(baseUrl);
+
+    // 1. Initial auth status requires first-run setup
+    const initStatus = await fetch(`${baseUrl}/api/auth/status`);
+    assert.equal(initStatus.status, 200);
+    const initJson = (await initStatus.json()) as { authEnabled: boolean; setupRequired: boolean };
+    assert.equal(initJson.authEnabled, false);
+    assert.equal(initJson.setupRequired, true);
+
+    // 2. WOL diagnose works and flags missing MAC + cross-VLAN warning
+    const diagRes = await fetch(`${baseUrl}/api/fleet/wol/diagnose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targets: [
+          { ip: '192.168.10.20', mac: '' },
+          { ip: '10.99.88.77', mac: '00:11:22:33:44:55' },
+        ],
+      }),
+    });
+    assert.equal(diagRes.status, 200);
+    const diagJson = (await diagRes.json()) as {
+      ok: boolean;
+      total: number;
+      missingMacCount: number;
+      crossVlanCount: number;
+      checklist: string[];
+    };
+    assert.equal(diagJson.ok, true);
+    assert.equal(diagJson.total, 2);
+    assert.equal(diagJson.missingMacCount, 1);
+    assert.ok(Array.isArray(diagJson.checklist) && diagJson.checklist.length >= 2);
+
+    // 3. First-run admin setup enables RBAC and locks repeat setup
+    const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin1', password: 'StrongPassword!123' }),
+    });
+    assert.equal(setupRes.status, 201);
+    const setupJson = (await setupRes.json()) as { ok: boolean; token: string; user: { username: string; role: string } };
+    assert.equal(setupJson.ok, true);
+    assert.equal(setupJson.user.role, 'admin');
+    const adminToken = setupJson.token;
+
+    const repeatSetup = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'attacker', password: 'StrongPassword!123' }),
+    });
+    assert.equal(repeatSetup.status, 409);
+
+    // 4. Unauthenticated mutations now return 401
+    const unauthDispatch = await fetch(`${baseUrl}/api/fleet/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: ['127.0.0.1'], cmd: 'alarm' }),
+    });
+    assert.equal(unauthDispatch.status, 401);
+
+    for (const [routePath, payload] of [
+      ['/api/fleet/scan', { startIp: '127.0.0.1', endIp: '127.0.0.1' }],
+      ['/api/fleet/discover', { timeoutMs: 200 }],
+      ['/api/fleet/pair', { targetIp: '127.0.0.1', port: 9988 }],
+    ] as const) {
+      const res = await fetch(`${baseUrl}${routePath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, 401, `Expected 401 unauthenticated for ${routePath}`);
+    }
+
+    // 5. Admin creates a viewer user; viewer can verify-state & read audit, but cannot dispatch/scan/discover/pair (403)
+    const createViewer = await fetch(`${baseUrl}/api/auth/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ username: 'viewer1', password: 'ViewerPassword!123', role: 'viewer' }),
+    });
+    assert.equal(createViewer.status, 200);
+
+    const viewerLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'viewer1', password: 'ViewerPassword!123' }),
+    });
+    assert.equal(viewerLogin.status, 200);
+    const viewerToken = ((await viewerLogin.json()) as { token: string }).token;
+
+    const viewerDispatch = await fetch(`${baseUrl}/api/fleet/dispatch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${viewerToken}`,
+      },
+      body: JSON.stringify({ targets: ['127.0.0.1'], cmd: 'alarm' }),
+    });
+    assert.equal(viewerDispatch.status, 403);
+
+    for (const [routePath, payload] of [
+      ['/api/fleet/scan', { startIp: '127.0.0.1', endIp: '127.0.0.1' }],
+      ['/api/fleet/discover', { timeoutMs: 200 }],
+      ['/api/fleet/pair', { targetIp: '127.0.0.1', port: 9988 }],
+    ] as const) {
+      const res = await fetch(`${baseUrl}${routePath}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${viewerToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, 403, `Expected 403 for viewer on ${routePath}`);
+    }
+
+    const verifyEmpty = await fetch(`${baseUrl}/api/fleet/verify-state`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${viewerToken}`,
+      },
+      body: JSON.stringify({ targets: [], expectedState: 'offline' }),
+    });
+    assert.equal(verifyEmpty.status, 400);
+
+    const verifyRes = await fetch(`${baseUrl}/api/fleet/verify-state`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${viewerToken}`,
+      },
+      body: JSON.stringify({ targets: ['127.0.0.1'], expectedState: 'offline' }),
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = (await verifyRes.json()) as { ok: boolean; expectedState: string; total: number };
+    assert.equal(verifyJson.ok, true);
+    assert.equal(verifyJson.expectedState, 'offline');
+    assert.equal(verifyJson.total, 1);
+
+    // 6. Audit log JSON & CSV endpoints return entries
+    const auditRes = await fetch(`${baseUrl}/api/fleet/audit?limit=20`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(auditRes.status, 200);
+    const auditJson = (await auditRes.json()) as { ok: boolean; items: unknown[] };
+    assert.equal(auditJson.ok, true);
+    assert.ok(Array.isArray(auditJson.items) && auditJson.items.length >= 2);
+
+    const auditCsvRes = await fetch(`${baseUrl}/api/fleet/audit?format=csv`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(auditCsvRes.status, 200);
+    const auditCsv = await auditCsvRes.text();
+    assert.ok(auditCsv.includes('timestamp,actor,role,action,outcome,targets,detail,clientIp'));
+
+    // 7. Logout invalidates token
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(logoutRes.status, 200);
+    const afterLogout = await fetch(`${baseUrl}/api/fleet/audit`, {
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(afterLogout.status, 401);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>(resolve => {
+        const killTimer = setTimeout(() => {
+          child?.kill('SIGKILL');
+          resolve();
+        }, 2000);
+        child!.once('exit', () => {
+          clearTimeout(killTimer);
+          resolve();
+        });
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TS-08-07: POWERCONTROLLER_MASTER_KEY allows initial RBAC admin bootstrap via verified masterKey and rejects missing/wrong key', async () => {
+  assert.ok(fs.existsSync(serverBundlePath), 'dist/server.cjs must exist before running API tests');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-api-master-bootstrap-'));
+  const port = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const masterKey = 'BootstrapMasterKey_2026!';
+  let child: ChildProcess | null = null;
+
+  try {
+    child = spawn(process.execPath, [serverBundlePath], {
+      cwd: tmpDir,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        CUSTOM_PORT: String(port),
+        POWERCONTROLLER_SUITE_DATA_DIR: tmpDir,
+        POWERCONTROLLER_SITE_SECRET: '',
+        POWERCONTROLLER_MASTER_KEY: masterKey,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    await waitForServer(baseUrl);
+
+    const statusRes = await fetch(`${baseUrl}/api/auth/status`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      authEnabled: boolean;
+      setupRequired: boolean;
+      masterKeyRequired?: boolean;
+    };
+    assert.equal(statusJson.authEnabled, false);
+    assert.equal(statusJson.setupRequired, true);
+    assert.equal(statusJson.masterKeyRequired, true);
+
+    const missingKeyRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin1', password: 'StrongPassword!123' }),
+    });
+    assert.equal(missingKeyRes.status, 403);
+
+    const wrongKeyRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'admin1',
+        password: 'StrongPassword!123',
+        masterKey: 'WrongMasterKey_999!',
+      }),
+    });
+    assert.equal(wrongKeyRes.status, 403);
+
+    const validKeyRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'admin1',
+        password: 'StrongPassword!123',
+        masterKey,
+      }),
+    });
+    assert.equal(validKeyRes.status, 201);
+    const validJson = (await validKeyRes.json()) as {
+      ok: boolean;
+      token: string;
+      user: { username: string; role: string };
+    };
+    assert.equal(validJson.ok, true);
+    assert.equal(validJson.user.username, 'admin1');
+    assert.equal(validJson.user.role, 'admin');
+    assert.ok(typeof validJson.token === 'string' && validJson.token.length > 10);
+
+    const afterStatusRes = await fetch(`${baseUrl}/api/auth/status`);
+    assert.equal(afterStatusRes.status, 200);
+    const afterStatusJson = (await afterStatusRes.json()) as {
+      authEnabled: boolean;
+      setupRequired: boolean;
+      masterKeyRequired?: boolean;
+    };
+    assert.equal(afterStatusJson.authEnabled, true);
+    assert.equal(afterStatusJson.setupRequired, false);
+    assert.equal(afterStatusJson.masterKeyRequired, true);
+
+    const repeatRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'attacker',
+        password: 'StrongPassword!123',
+        masterKey,
+      }),
+    });
+    assert.equal(repeatRes.status, 409);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise<void>(resolve => {
+        const killTimer = setTimeout(() => {
+          child?.kill('SIGKILL');
+          resolve();
+        }, 2000);
+        child!.once('exit', () => {
+          clearTimeout(killTimer);
+          resolve();
+        });
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
+

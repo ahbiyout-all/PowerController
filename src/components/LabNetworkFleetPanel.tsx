@@ -1,11 +1,25 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LabDevice,
   LicenseInfo,
   ThemeType,
 } from '../types';
 import { AppLang } from '../utils/i18n';
-import { LAB_SCHEDULE_PROFILES, parseTagsInput } from '../utils/fleetRosterUtils';
+import { isCppWebView2Runtime } from '../utils/cppWebViewBridge';
+import {
+  clearOperatorBearerToken,
+  getOperatorAuthHeaders,
+  getOperatorBearerToken,
+  getOperatorUser,
+  setOperatorSession,
+} from '../utils/operatorSession';
+import {
+  type BackendHostItem,
+  LAB_SCHEDULE_PROFILES,
+  mapBackendHost,
+  normalizeMacInput,
+  parseTagsInput,
+} from '../utils/fleetRosterUtils';
 import { useLabNetworkFleet } from '../hooks/useLabNetworkFleet';
 import { FleetRangeScannerDrawer } from './FleetRangeScannerDrawer';
 import { FleetDiscoveryDrawer } from './FleetDiscoveryDrawer';
@@ -16,6 +30,9 @@ import { FleetHostMatrix } from './FleetHostMatrix';
 import { FleetCommandRail } from './FleetCommandRail';
 import { FleetTopToolbar } from './FleetTopToolbar';
 import { FleetGroupSummaryStrip } from './fleet/FleetGroupSummaryStrip';
+import { FleetAuditLogDrawer } from './fleet/FleetAuditLogDrawer';
+import { FleetEnergyReportDrawer } from './fleet/FleetEnergyReportDrawer';
+import { FleetOperatorAuthDrawer, type OperatorUser } from './fleet/FleetOperatorAuthDrawer';
 
 export { LAB_SCHEDULE_PROFILES };
 
@@ -64,9 +81,51 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
 }) => {
   const isLight = theme === 'white' || theme === 'beige';
 
+  // Operator session token lives strictly in JS/React memory (never persisted to localStorage)
+  const [authBearerToken, setAuthBearerToken] = useState<string>(() => getOperatorBearerToken() || '');
+  const [operatorUser, setOperatorUser] = useState<OperatorUser | null>(() => getOperatorUser());
+  const [operatorAuthEnabled, setOperatorAuthEnabled] = useState(false);
+  const [operatorSetupRequired, setOperatorSetupRequired] = useState(false);
+  const [operatorMasterKeyRequired, setOperatorMasterKeyRequired] = useState(false);
+  const [showOperatorAuth, setShowOperatorAuth] = useState(false);
+  const [showAuditDrawer, setShowAuditDrawer] = useState(false);
+  const [showEnergyDrawer, setShowEnergyDrawer] = useState(false);
+
+  useEffect(() => {
+    if (isCppWebView2Runtime()) return;
+    let active = true;
+    fetch('/api/auth/status', { headers: getOperatorAuthHeaders() })
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: {
+        authEnabled?: boolean;
+        setupRequired?: boolean;
+        masterKeyRequired?: boolean;
+        user?: OperatorUser | null;
+      } | null) => {
+        if (!active || !data) return;
+        const enabled = Boolean(data.authEnabled);
+        setOperatorAuthEnabled(enabled);
+        setOperatorSetupRequired(Boolean(data.setupRequired));
+        setOperatorMasterKeyRequired(Boolean(data.masterKeyRequired));
+        if (data.user) {
+          setOperatorUser(data.user);
+          setOperatorSession(getOperatorBearerToken(), data.user);
+        } else if (enabled && getOperatorBearerToken()) {
+          clearOperatorBearerToken();
+          setAuthBearerToken('');
+          setOperatorUser(null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const {
     L,
     devices,
+    setDevices,
     selectedIps,
     setSelectedIps,
     localInterface,
@@ -181,12 +240,134 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
     onAppendConsoleLog,
     onClearConsoleLogs,
     authToken,
+    authBearerToken,
     licenseInfo,
     onOpenCommercialLicense,
     onToast,
     onPlaySound,
     onTargetIpsSync,
   });
+
+  const handleDiagnoseWol = async () => {
+    try {
+      const targetList =
+        selectedIps.length > 0 ? devices.filter(d => selectedIps.includes(d.ip)) : devices;
+      if (isCppWebView2Runtime()) {
+        const localPrefix =
+          localInterface?.ip && localInterface.ip !== '127.0.0.1'
+            ? localInterface.ip.split('.').slice(0, 3).join('.')
+            : '';
+        let readyCount = 0;
+        let missingMacCount = 0;
+        let crossVlanCount = 0;
+        for (const d of targetList) {
+          const validMac = Boolean(normalizeMacInput(d.mac || ''));
+          if (!validMac) {
+            missingMacCount += 1;
+            continue;
+          }
+          const devPrefix = d.ip.split('.').slice(0, 3).join('.');
+          if (localPrefix && devPrefix !== localPrefix) {
+            crossVlanCount += 1;
+          } else {
+            readyCount += 1;
+          }
+        }
+        const summary = L(
+          `WOL 사전 진단(로컬): ${readyCount}/${targetList.length}대 준비 · MAC 누락 ${missingMacCount}대 · 다른 VLAN 주의 ${crossVlanCount}대 (BIOS WOL / 빠른 시작 해제 권장)`,
+          `WOL Check (local): ${readyCount}/${targetList.length} ready · ${missingMacCount} missing MAC · ${crossVlanCount} cross-VLAN (verify BIOS WOL & Fast Startup off)`
+        );
+        onToast?.(summary, missingMacCount > 0 || crossVlanCount > 0 ? 'info' : 'success');
+        return;
+      }
+      const res = await fetch('/api/fleet/wol/diagnose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targets: targetList.map(d => ({ ip: d.ip, mac: d.mac })),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        total?: number;
+        readyCount?: number;
+        crossVlanCount?: number;
+        missingMacCount?: number;
+        message?: string;
+      };
+      if (!res.ok || !data.ok) throw new Error(data.message || L('WOL 진단 실패', 'WOL diagnostic failed'));
+      const summary = L(
+        `WOL 사전 진단: ${data.readyCount ?? 0}/${data.total ?? 0}대 준비 · MAC 누락 ${data.missingMacCount ?? 0}대 · 다른 VLAN 주의 ${data.crossVlanCount ?? 0}대`,
+        `WOL Check: ${data.readyCount ?? 0}/${data.total ?? 0} ready · ${data.missingMacCount ?? 0} missing MAC · ${data.crossVlanCount ?? 0} cross-VLAN`
+      );
+      onToast?.(summary, (data.missingMacCount ?? 0) > 0 || (data.crossVlanCount ?? 0) > 0 ? 'info' : 'success');
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleVerifyState = async (expectedState: 'online' | 'offline') => {
+    try {
+      const label = expectedState === 'online' ? L('온라인', 'ONLINE') : L('종료', 'OFFLINE');
+      if (isCppWebView2Runtime()) {
+        const targetIps = selectedIps.length > 0 ? selectedIps : devices.map(d => d.ip);
+        if (targetIps.length === 0) {
+          onToast?.(L('검증할 대상 PC가 없습니다.', 'No target PCs to verify.'), 'info');
+          return;
+        }
+        await runBatchOnTargets(`Verify ${label}`, targetIps, { kind: 'poll', silent: true });
+        const targetSet = new Set(targetIps);
+        let notified = false;
+        setDevices(prev => {
+          if (!notified) {
+            notified = true;
+            const targetsNow = prev.filter(d => targetSet.has(d.ip));
+            const matched = targetsNow.filter(d =>
+              expectedState === 'online' ? d.status === 'online' : d.status !== 'online'
+            ).length;
+            const pending = targetsNow.length - matched;
+            const msg = L(
+              `${label} 검증(폴링): ${matched}/${targetsNow.length}대 일치 (대기 ${pending}대)`,
+              `Verify ${label} (poll): ${matched}/${targetsNow.length} matched (${pending} pending)`
+            );
+            const tone: 'info' | 'success' = pending > 0 ? 'info' : 'success';
+            queueMicrotask(() => onToast?.(msg, tone));
+          }
+          return prev;
+        });
+        return;
+      }
+      const res = await fetch('/api/fleet/verify-state', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+        },
+        body: JSON.stringify({ targets: selectedIps, expectedState }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        matched?: number;
+        total?: number;
+        pending?: number;
+        message?: string;
+        hosts?: BackendHostItem[];
+      };
+      if (!res.ok || !data.ok) throw new Error(data.message || L('상태 검증 실패', 'State verification failed'));
+      if (Array.isArray(data.hosts)) {
+        setDevices(data.hosts.map((h, i) => mapBackendHost(h, i)));
+      }
+      onToast?.(
+        L(
+          `${label} 검증: ${data.matched ?? 0}/${data.total ?? 0}대 일치 (대기 ${data.pending ?? 0}대)`,
+          `Verify ${label}: ${data.matched ?? 0}/${data.total ?? 0} matched (${data.pending ?? 0} pending)`
+        ),
+        (data.pending ?? 0) > 0 ? 'info' : 'success'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const panelSurface =
     theme === 'dark'
@@ -270,6 +451,10 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
         selectedCount={selectedIps.length}
         onRemoveSelectedHosts={handleRemoveSelectedHosts}
         onOpenMainController={onOpenMainController}
+        onToggleAuditDrawer={() => setShowAuditDrawer(v => !v)}
+        onToggleEnergyDrawer={() => setShowEnergyDrawer(v => !v)}
+        onToggleOperatorAuth={() => setShowOperatorAuth(v => !v)}
+        operatorLabel={operatorUser ? `${operatorUser.username}` : operatorAuthEnabled ? L('로그인', 'Login') : L('운영자', 'Auth')}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         groupFilter={groupFilter}
@@ -286,6 +471,60 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
       >
         {/* Optional Collapsible Admin Security Auth Drawer */}
         {authDrawerContent}
+
+        {showOperatorAuth && (
+          <FleetOperatorAuthDrawer
+            L={L}
+            authBearerToken={authBearerToken}
+            currentUser={operatorUser}
+            authEnabled={operatorAuthEnabled}
+            setupRequired={operatorSetupRequired && !operatorAuthEnabled}
+            masterKeyRequired={operatorMasterKeyRequired}
+            onSessionChange={(token, user, enabled) => {
+              setOperatorSession(token, user);
+              setAuthBearerToken(token);
+              setOperatorUser(user);
+              setOperatorAuthEnabled(enabled);
+              if (enabled) setOperatorSetupRequired(false);
+            }}
+            cardSurface={cardSurface}
+            inputSurface={inputSurface}
+            subtleBtn={subtleBtn}
+            subText={subText}
+            dividerBorder={dividerBorder}
+            onClose={() => setShowOperatorAuth(false)}
+          />
+        )}
+
+        {showAuditDrawer && (
+          <FleetAuditLogDrawer
+            L={L}
+            authBearerToken={authBearerToken}
+            cardSurface={cardSurface}
+            inputSurface={inputSurface}
+            subtleBtn={subtleBtn}
+            subText={subText}
+            dividerBorder={dividerBorder}
+            onOpenAuth={() => {
+              setShowAuditDrawer(false);
+              setShowOperatorAuth(true);
+            }}
+            onClose={() => setShowAuditDrawer(false)}
+          />
+        )}
+
+        {showEnergyDrawer && (
+          <FleetEnergyReportDrawer
+            L={L}
+            hostCount={devices.length}
+            cardSurface={cardSurface}
+            inputSurface={inputSurface}
+            subtleBtn={subtleBtn}
+            subText={subText}
+            dividerBorder={dividerBorder}
+            onClose={() => setShowEnergyDrawer(false)}
+          />
+        )}
 
         {/* Collapsible Direct Host Registration Drawer */}
         {showAddHost && (
@@ -515,7 +754,10 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           onOpenRemoteRules={handleOpenRemoteRules}
           onRetryFailed={() => {
             if (lastBatchAction) {
-              void runBatchOnTargets(`Retry ${lastBatchAction.label}`, failedIps, lastBatchAction);
+              const retryLabel = lastBatchAction.label.startsWith('Retry ')
+                ? lastBatchAction.label
+                : `Retry ${lastBatchAction.label}`;
+              void runBatchOnTargets(retryLabel, failedIps, lastBatchAction);
             }
           }}
           onClearRoster={handleClearRoster}
@@ -547,6 +789,8 @@ export const LabNetworkFleetPanel: React.FC<LabNetworkFleetPanelProps> = ({
           onOpenRemoteRules={handleOpenRemoteRules}
           onSelectedProfileIdChange={setSelectedProfileId}
           onClearConsoleLogs={handleClearConsoleLogs}
+          onDiagnoseWol={handleDiagnoseWol}
+          onVerifyState={handleVerifyState}
         />
       </div>
     </div>

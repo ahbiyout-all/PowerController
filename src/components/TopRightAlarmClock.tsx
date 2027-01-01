@@ -77,10 +77,11 @@ export const TopRightAlarmClock: React.FC<TopRightAlarmClockProps> = ({
     };
   }, [popoverOpen]);
 
+  const minuteBucket = Math.floor(now.getTime() / 60000);
   const nextAlarmInfo = useMemo(() => {
     if (!settings.showNextAlarm || rules.length === 0) return { text: '', label: '' };
     return computeNextAlarmForDesktopClock(rules, now);
-  }, [rules, now.getMinutes(), settings.showNextAlarm]);
+  }, [rules, minuteBucket, settings.showNextAlarm]);
 
   if (!settings.enabled) return null;
 

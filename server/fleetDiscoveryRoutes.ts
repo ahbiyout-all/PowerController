@@ -34,6 +34,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
     pairingSessions,
     activeSessions,
     securityManager,
+    operatorAuth,
     lanListeners,
     refreshQueuedCounts,
     broadcastWsEvent,
@@ -56,7 +57,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
     });
   });
 
-  router.post('/api/fleet/discover', async (req, res) => {
+  router.post('/api/fleet/discover', operatorAuth.requireRole('operator'), async (req, res) => {
     const nic = detectLocalInterface();
     const activeSubnets = enumerateSubnetBroadcasts();
     const body = (req.body || {}) as Record<string, unknown>;
@@ -71,11 +72,22 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
     const udpFound = new Map<string, Record<string, unknown>>();
     await new Promise<void>(resolve => {
       let sock: dgram.Socket | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        try { sock?.close(); } catch {}
+        resolve();
+      };
       try {
         sock = dgram.createSocket('udp4');
         sock.on('error', () => {
-          try { sock?.close(); } catch {}
-          resolve();
+          done();
         });
         sock.on('message', (msg, rinfo) => {
           if (!isAllowedLanIpv4(rinfo.address)) return;
@@ -111,15 +123,18 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
           try { sock?.setBroadcast(true); } catch {}
           const buf = Buffer.from(JSON.stringify(probePayload), 'utf8');
           for (const sn of activeSubnets) {
-            sock?.send(buf, defaultBeaconPort, sn.broadcastIp);
+            try {
+              sock?.send(buf, defaultBeaconPort, sn.broadcastIp, () => {
+                // Ignore individual broadcast send errors so remaining subnets and replies complete
+              });
+            } catch {
+              // Ignore synchronous send errors
+            }
           }
-          setTimeout(() => {
-            try { sock?.close(); } catch {}
-            resolve();
-          }, 320);
+          timer = setTimeout(done, 320);
         });
       } catch {
-        resolve();
+        done();
       }
     });
 
@@ -222,7 +237,7 @@ export function registerFleetDiscoveryRoutes(router: express.Router, ctx: FleetR
     res.json({ ok: true, agents: [...dedupByHwid.values(), ...anonymousAgents] });
   });
 
-  router.post('/api/fleet/pair', async (req, res) => {
+  router.post('/api/fleet/pair', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawIp = body.targetIp ?? body.target_ip ?? body.ip;
     if (!isAllowedLanIpv4(rawIp)) {

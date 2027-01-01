@@ -448,8 +448,9 @@ LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             std::wstring hint = st->allow_cancel_shutdown
                 ? L"\n\nClick 'Cancel Action' to abort, or closing in " + std::to_wstring(st->remaining) + L"s..."
                 : L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
-            std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
-                                L"\nAction: " + st->mode_name + hint;
+            std::wstring text = (st->mode_name == L"announce")
+                ? (L"[Notice from Network Control Tower]\n" + st->rule_name + hint)
+                : (L"[Network Rule Triggered]\nRule: " + st->rule_name + L"\nAction: " + st->mode_name + hint);
             st->label_hwnd = CreateWindowExW(
                 0, L"STATIC", text.c_str(),
                 WS_CHILD | WS_VISIBLE | SS_LEFT,
@@ -490,8 +491,9 @@ LRESULT CALLBACK RuleModalWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 std::wstring hint = st->allow_cancel_shutdown
                     ? L"\n\nClick 'Cancel Action' to abort, or closing in " + std::to_wstring(st->remaining) + L"s..."
                     : L"\n\nAuto-closing in " + std::to_wstring(st->remaining) + L"s...";
-                std::wstring text = L"[Network Rule Triggered]\nRule: " + st->rule_name +
-                                    L"\nAction: " + st->mode_name + hint;
+                std::wstring text = (st->mode_name == L"announce")
+                    ? (L"[Notice from Network Control Tower]\n" + st->rule_name + hint)
+                    : (L"[Network Rule Triggered]\nRule: " + st->rule_name + L"\nAction: " + st->mode_name + hint);
                 SetWindowTextW(st->label_hwnd, text.c_str());
             }
             return 0;
@@ -1391,10 +1393,13 @@ void Win32WebView2Host::showRuleNotificationModal30s(
         };
         int sw = GetSystemMetrics(SM_CXSCREEN);
         int sh = GetSystemMetrics(SM_CYSCREEN);
+        const wchar_t* win_title = (action_mode == "announce")
+            ? L"PowerController v3.0 — Notice"
+            : L"PowerController v3.0 — Network Rule Alert";
         HWND hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             wc.lpszClassName,
-            L"PowerController v3.0 — Network Rule Alert",
+            win_title,
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             (sw - 410) / 2, (sh - 220) / 2, 410, 220,
             nullptr, nullptr, hInst, st

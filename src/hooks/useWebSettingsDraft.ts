@@ -7,10 +7,14 @@ import type { BackupPreferences } from '../utils/backupHelpers';
 import { soundEngine } from '../utils/soundEngine';
 import { applyWebThemeStyles } from '../utils/themeConfigs';
 import { isWebSettingsDirty } from '../utils/uxHelpers';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
 import type { WebNotificationType } from './useWebLogsAndNotifications';
 
 interface UseWebSettingsDraftOptions {
   lang: AppLang;
+  langSource?: 'auto' | 'manual';
+  onLangChange?: (nextLang: AppLang) => void;
+  onResetLangAuto?: () => void;
   addLog: (msg: string) => void;
   triggerNotification: (message: string, type?: WebNotificationType) => void;
   theme: ThemeType;
@@ -54,9 +58,11 @@ interface UseWebSettingsDraftOptions {
   idleLockMinutes: number;
   setIdleLockMinutes: (v: number) => void;
   networkReceiveEnabled: boolean;
-  handleNetworkReceiveChange: (enabled: boolean) => void;
+  handleNetworkReceiveChange: (enabled: boolean) => boolean | void | Promise<boolean | void>;
   hostAuthToken: string;
   handleApplySiteSecret: (secret: string) => Promise<{ ok: boolean; message: string }>;
+  alarmClockSettings: AlarmClockSettings;
+  onAlarmClockSettingsChange: (next: AlarmClockSettings) => void;
 }
 
 export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
@@ -86,6 +92,9 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     idleLockMinutes: opts.idleLockMinutes,
     networkReceiveEnabled: opts.networkReceiveEnabled,
     hostAuthToken: '',
+    alarmClockSettings: opts.alarmClockSettings,
+    lang: opts.lang,
+    langSource: opts.langSource ?? 'auto',
   };
 
   const handleOpenSettings = () => {
@@ -108,6 +117,21 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
         opts.triggerNotification(secretRes.message, 'error');
         return;
       }
+    }
+    if (draftSettings.networkReceiveEnabled !== opts.networkReceiveEnabled) {
+      const receiveOk = await opts.handleNetworkReceiveChange(draftSettings.networkReceiveEnabled);
+      if (receiveOk === false) {
+        return;
+      }
+    }
+    const baseLangSource = opts.langSource ?? 'auto';
+    if (draftSettings.langSource === 'auto' && baseLangSource !== 'auto') {
+      opts.onResetLangAuto?.();
+    } else if (
+      draftSettings.lang &&
+      (draftSettings.lang !== opts.lang || (draftSettings.langSource && draftSettings.langSource !== baseLangSource))
+    ) {
+      opts.onLangChange?.(draftSettings.lang);
     }
     if (draftSettings.theme !== opts.theme) {
       opts.setTheme(draftSettings.theme);
@@ -193,8 +217,11 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
       opts.setIdleLockMinutes(draftSettings.idleLockMinutes);
       localStorage.setItem('power_idle_lock_minutes', draftSettings.idleLockMinutes.toString());
     }
-    if (draftSettings.networkReceiveEnabled !== opts.networkReceiveEnabled) {
-      opts.handleNetworkReceiveChange(draftSettings.networkReceiveEnabled);
+    if (
+      draftSettings.alarmClockSettings &&
+      JSON.stringify(draftSettings.alarmClockSettings) !== JSON.stringify(opts.alarmClockSettings)
+    ) {
+      opts.onAlarmClockSettingsChange(draftSettings.alarmClockSettings);
     }
 
     opts.addLog(
@@ -234,6 +261,7 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
             graceSeconds: typeof p.graceSeconds === 'number' ? p.graceSeconds : prev.graceSeconds,
             forceCloseEnabled:
               typeof p.forceCloseEnabled === 'boolean' ? p.forceCloseEnabled : prev.forceCloseEnabled,
+            alarmClockSettings: p.alarmClock ?? prev.alarmClockSettings,
           }
         : prev
     );

@@ -1,6 +1,6 @@
-# PowerController v3.6.2 테스트 시나리오 및 단위 테스트 명세
+# PowerController v3.6.3 테스트 시나리오 및 단위 테스트 명세
 
-본 문서는 **PowerController v3.6.2** 및 **PowerNetworkScheduler v3.6.2**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, 패키징·SSOT Python 유틸리티를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `102/102` — `unit.test.ts` `91/91` · `backupHelpers.test.ts` `11/11`, API 통합 검증 `6/6`, C++20 스위트 `13/13` 전 항목 통과)
+본 문서는 **PowerController v3.6.3** 및 **PowerNetworkScheduler v3.6.3**의 TypeScript 프런트엔드 유틸리티, C++20 네이티브 코어, 패키징·SSOT Python 유틸리티를 검증하기 위한 단위 테스트 시나리오를 정의합니다. (현재 검증 기준: 단위 테스트 `122/122` — `unit.test.ts` `110/110` · `backupHelpers.test.ts` `12/12`, API 통합 검증 `8/8`, C++20 스위트 `13/13` 전 항목 통과)
 
 ---
 
@@ -15,7 +15,7 @@
 | **TS-05** | 카운트다운 타이머, 마지막 10초 펄스 & 최종 경고 오버레이 | `tests/unit.test.ts` | `1~10초` 실행 상태 펄스·오버레이 표시 조건, 숨김/잠금/일시정지 차단, +1분/+5분 연장 클램핑, 시간 포맷 및 정시 롤오버 |
 | **TS-06** | C++20 네이티브 호스트·소켓·업데이터·하드웨어 제어 | `cpp/tests/cpp_v3_test.cpp` | Loopback TCP 9988/9989 & UDP 9985/9986, ECDH P-256 + SAS, 업데이터 SHA-256/MZ, 트레이/하드웨어 RPC (제거된 데드 RPC 거부 포함) |
 | **TS-07** | 패키징/SSOT Python 유틸리티 문법 검증 | `python3 -m py_compile` | `scripts/*.py` (`sync_version.py`, `build_packages.py`, `clean_github_release_assets.py`) 바이트코드 컴파일 |
-| **TS-08** | Express REST API 통합 테스트 (`TS-08-01`~`TS-08-05`) | `tests/api.test.ts` | 격리 임시 디렉터리에서 서버 기동, `/api/system-status`, `/api/fleet/security` 비밀키 은닉 및 `POWERCONTROLLER_MASTER_KEY` 403/200 가드, 제거된 `/api/license/demo-key` 404 검증·`/api/license/verify` 거부 검증, `/api/fleet/host` SSRF 차단 및 CRUD |
+| **TS-08** | Express REST API 통합 테스트 (`TS-08-01`~`TS-08-07`) | `tests/api.test.ts` | 격리 임시 디렉터리에서 서버 기동, `/api/system-status`, `/api/fleet/security` 비밀키 은닉 및 `POWERCONTROLLER_MASTER_KEY` 403/200 가드, 운영자 RBAC/감사 로그 CSV/WOL 진단/`verify-state` 및 초기 `admin` 부트스트랩 검증 |
 | **TS-09** | 서버 네트워크·SSRF·WOL 유틸리티 | `tests/unit.test.ts` | `server/networkUtils.ts` IPv4 검증, RFC1918/CGNAT/루프백 허용, 메타데이터·공인 IP 차단, 범위 확장, MAC 정규화, 문자열 정제, 포트 검증, 102바이트 WOL 매직 패킷 |
 | **TS-10** | 서버 ECDH 페어링 암호화 & WebSocket 프레임 | `tests/unit.test.ts` | `server/pairingCrypto.ts` ECDH P-256 공유 비밀키 대칭성·비정상 키 거부·4자리 SAS 순서 독립성·랩 키 결정성, `server/wsFrame.ts` RFC 6455 소/중/대형 프레임 인코딩 |
 | **TS-11** | Fleet 로스터·CSV·프로필·호스트 매핑 | `tests/unit.test.ts` | `src/utils/fleetRosterUtils.ts` RFC-4180 CSV 파싱/이스케이프, 잘못된 IP 행 필터링, 백엔드 호스트 매핑, 프로필 정합성, IP 정수 변환, 단축 타이머 포맷 |
@@ -45,6 +45,7 @@
 | **TS-42~TS-46 / BK-11** | `v3.3.1`~`v3.4.0` 업데이터·매니페스트·데스크탑 알람 시계 오버레이 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `cpp/tests/cpp_v3_test.cpp` | 서명 CDN URL·TLS 1.2 폴백·매니페스트 검증·부분 파일 정리, OS 데스크탑 상단 GDI 오버레이(`HWND_TOPMOST`) & `BK-11` 백업 호환 |
 | **TS-47** | `v3.6.1` Deep Audit & MSVC/시계/정시 예약/마스터 키 UI 회귀 | `tests/unit.test.ts`, `tests/api.test.ts` | `static_cast<int>(sz.cx)` & `9-DLL` 표기, `sync_timer_state` 데스크탑 시계 즉시 갱신, Web 대기 정시 예약 실시간 sync/reset, `masterKeyRequired` 조건부 UI & `TS-08-05` API 가드, 요일 필/알람 규칙 전달 |
 | **TS-48** | `v3.6.2` 한글 UTF-8 호스트명 · 가상 NIC 필터링 & HWID 중복 제거 | `tests/unit.test.ts`, `cpp/tests/cpp_v3_test.cpp` | `isValidUtf8`/`normalizeToUtf8`·`choosePreferredHostname`, `isVirtualAdapterName`·게이트웨이 물리 NIC 선택·실사용 서브넷 판별, `reported_ip` 세션 전달 및 동일 HWID 다중 IP 1행 병합 |
+| **TS-49 ~ TS-53 / BK-12** | `v3.6.3` 암호/라이선스/예외/에너지/감사 회귀 | `tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `tests/api.test.ts` | AES-256-GCM v3.1·Ed25519 `PCR4`·휴일 예외(`BK-12`)·절전 리포트·RBAC/부트스트랩(`TS-08-06`/`TS-08-07`)·웹 스케줄러/Smart Guard/`guard_defers_used`·설정 취소 롤백 회귀 |
 
 ---
 
@@ -282,19 +283,25 @@
 - **TS-48-01 (`tests/unit.test.ts`)**: `choosePreferredHostname`이 정상 한글 호스트명을 `U+FFFD` 치환 문자·원시 IP 덮어쓰기로부터 보호하고 손상 값을 복구하는지 검증, `isVirtualInterfaceName`(`vEthernet`/`WSL`/`VirtualBox`/`VMware`/`docker0`/`veth`/`Tailscale` vs `이더넷`/`Wi-Fi`), `selectPreferredInterface`·`selectActiveSubnetBroadcasts`·`isIpInActiveLanSubnets`가 게이트웨이 물리 NIC(`192.168.219.105`)만 선택하고 가상 대역을 배제하는지 검증, `deduplicateRosterByHwid`가 동일 `HWID` 5개 중복 행(`127.0.0.1`, `172.27.144.1`, `192.168.219.105`, `172.28.32.1`, `192.168.56.1`)을 실사용 LAN IP 1행으로 병합·큐/규칙 이관하는지 검증.
 - **`testUtf8AndActiveLanFiltering` (`cpp/tests/cpp_v3_test.cpp`)**: C++20 `isValidUtf8`/`containsUtf8ReplacementChar`/`normalizeToUtf8`·`jsonEscape`/`jsonExtractString` 한글 UTF-8 왕복 검증, `NetV3Transport::isVirtualAdapterName`·`selectPreferredInterface`·`selectActiveSubnetBroadcasts` 검증, TCP `9989` 세션에서 `reported_ip` 기반 역방향 제어 프레임 전달 검증.
 
+### TS-49 ~ TS-53 & BK-12: `v3.6.3` 상용·운영 하드닝 & Deep Audit 회귀 (`tests/unit.test.ts`, `tests/backupHelpers.test.ts`, `tests/api.test.ts`)
+- **TS-49-01..04 (`tests/unit.test.ts`)**: `AES-256-GCM` v3.1 봉투 왕복·변조/시각 편차 거부, `Ed25519 PCR4` 라이선스 서명/HWID/만료 검증, 휴일/시험기간 예외(`skip`/`only`) 판정, 절전 에너지 절감량(kWh/KRW/CO2/CSV) 계산 검증.
+- **TS-50-01 / TS-51-01 / TS-53-01 (`tests/unit.test.ts`)**: `operatorSession` 사용자/토큰 영속화, 마스터 키 기반 초기 `admin` 부트스트랩, `announce`·재시도·WebView2 안내·C++ `PCR4`/트레이 Smart Guard, 웹 스케줄러 영속화·`guard_defers_used` 동기화·`DesktopSettingsModal` 취소 복원 회귀 검증.
+- **BK-12 (`tests/backupHelpers.test.ts`)**: Backup Schema v1 `scheduleExceptions` 내보내기·검증·병합·복원 검증.
+- **TS-08-06 / TS-08-07 (`tests/api.test.ts`)**: 운영자 RBAC(`viewer`/`operator`/`admin`), 감사 로그 CSV, WOL 진단, `verify-state`, `POWERCONTROLLER_MASTER_KEY` 기반 초기 `admin` 부트스트랩(미입력/오입력 거부) 검증.
+
 ---
 
 ## 3. 테스트 실행 방법
 
 ```bash
-# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 102/102 = unit 91 + backupHelpers 11)
+# 1) TypeScript 단위 테스트 전체 (Node.js + tsx, 122/122 = unit 110 + backupHelpers 12)
 npm test
 
 # 2) TypeScript 타입 검사 & 프로덕션 빌드 검증
 npm run lint
 npm run build
 
-# 3) Express REST API 통합 테스트 (빌드 후 실행, 6/6)
+# 3) Express REST API 통합 테스트 (빌드 후 실행, 8/8)
 npm run test:api
 
 # 4) C++20 네이티브 코어 단위 테스트 (GCC / G++, 13/13)

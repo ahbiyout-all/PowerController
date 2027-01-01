@@ -9,10 +9,13 @@ import {
   isCppWebView2Runtime,
   postCppHostRpc,
 } from '../utils/cppWebViewBridge';
+import { getOperatorAuthHeaders } from '../utils/operatorSession';
 
 export interface UseDesktopHostPrefsParams {
   propNetworkReceive?: boolean;
-  onNetworkReceiveChange?: (enabled: boolean) => void;
+  onNetworkReceiveChange?: (enabled: boolean) => boolean | void | Promise<boolean | void>;
+  onForceCloseChange?: (enabled: boolean) => void;
+  onAlarmClockSettingsChange?: (next: AlarmClockSettings) => void;
   propHostAuthToken?: string;
   onHostAuthTokenChange?: (token: string) => void;
   propSchedulerAuthToken?: string;
@@ -26,6 +29,8 @@ export interface UseDesktopHostPrefsParams {
 export function useDesktopHostPrefs({
   propNetworkReceive,
   onNetworkReceiveChange,
+  onForceCloseChange,
+  onAlarmClockSettingsChange,
   propHostAuthToken,
   onHostAuthTokenChange,
   propSchedulerAuthToken,
@@ -65,7 +70,6 @@ export function useDesktopHostPrefs({
   const networkReceive = propNetworkReceive ?? internalNetworkReceive;
   const setNetworkReceive = (enabled: boolean) => {
     setInternalNetworkReceive(enabled);
-    onNetworkReceiveChange?.(enabled);
   };
 
   const [internalHostAuthToken, setInternalHostAuthToken] = useState<string>('');
@@ -92,13 +96,14 @@ export function useDesktopHostPrefs({
   const handleAlarmClockSettingsChange = (next: AlarmClockSettings) => {
     setAlarmClockSettings(next);
     saveAlarmClockSettings(next);
+    onAlarmClockSettingsChange?.(next);
   };
 
-  const handleAutoStartChange = async (enabled: boolean) => {
+  const handleAutoStartChange = async (enabled: boolean, overrideBootToTray?: boolean): Promise<boolean> => {
     if (isCppWebView2Runtime()) {
       const resp = await invokeCppHostRpc<{ id: string; ok: boolean; enabled?: boolean }>('set_auto_start', {
         enabled,
-        start_in_tray: bootToTray,
+        start_in_tray: overrideBootToTray ?? bootToTray,
       });
       const actual = typeof resp?.enabled === 'boolean' ? resp.enabled : enabled;
       setAutoStart(actual);
@@ -108,20 +113,24 @@ export function useDesktopHostPrefs({
             ? L('Windows 시작 프로그램에 등록되었습니다.', 'Added to Windows startup registry.')
             : L('Windows 시작 프로그램에서 해제되었습니다.', 'Removed from Windows startup registry.')
         );
+        return true;
       } else {
         showInAppToast(L('시작 프로그램 레지스트리 설정에 실패했습니다.', 'Failed to update startup registry.'));
+        return false;
       }
     } else {
       setAutoStart(enabled);
       writePreviewBool('power_desktop_auto_start', enabled);
+      return true;
     }
   };
 
-  const handleBootToTrayChange = (enabled: boolean) => {
+  const handleBootToTrayChange = (enabled: boolean, overrideAutoStart?: boolean) => {
+    const effectiveAutoStart = overrideAutoStart ?? autoStart;
     setBootToTray(enabled);
     if (isCppWebView2Runtime()) {
       postCppHostRpc('save_agent_prefs', { boot_to_tray: enabled });
-      if (autoStart) {
+      if (effectiveAutoStart) {
         postCppHostRpc('set_auto_start', { enabled: true, start_in_tray: enabled });
       }
     } else {
@@ -140,6 +149,7 @@ export function useDesktopHostPrefs({
 
   const handleForceCloseChange = (enabled: boolean) => {
     setForceClose(enabled);
+    onForceCloseChange?.(enabled);
     if (isCppWebView2Runtime()) {
       postCppHostRpc('save_agent_prefs', { force_close: enabled });
     } else {
@@ -147,17 +157,53 @@ export function useDesktopHostPrefs({
     }
   };
 
-  const handleNetworkReceiveToggle = (enabled: boolean) => {
-    setNetworkReceive(enabled);
+  const handleNetworkReceiveToggle = async (enabled: boolean): Promise<boolean> => {
+    if (onNetworkReceiveChange) {
+      setInternalNetworkReceive(enabled);
+      const res = await onNetworkReceiveChange(enabled);
+      if (res === false) {
+        setInternalNetworkReceive(!enabled);
+        showInAppToast(
+          L(
+            '원격 수신 설정을 변경할 수 없습니다. 관리자(admin) 로그인 여부를 확인하세요.',
+            'Failed to update remote receiver setting. Verify admin sign-in.'
+          )
+        );
+        return false;
+      }
+      return true;
+    }
+
+    setInternalNetworkReceive(enabled);
     if (isCppWebView2Runtime()) {
       postCppHostRpc('set_receiver_enabled', { enabled });
       postCppHostRpc('save_agent_prefs', { receiver_enabled: enabled });
+      return true;
     } else {
-      void fetch('/api/fleet/security', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ receiverEnabled: enabled }),
-      }).catch(() => undefined);
+      try {
+        const res = await fetch('/api/fleet/security', {
+          method: 'POST',
+          headers: getOperatorAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ receiverEnabled: enabled }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+        if (!res.ok || data.ok === false) {
+          setInternalNetworkReceive(!enabled);
+          showInAppToast(
+            data.message ||
+              L(
+                '원격 수신 설정을 변경하려면 관리자(admin) 운영자 로그인이 필요합니다.',
+                'Admin operator sign-in is required to update remote receiver settings.'
+              )
+          );
+          return false;
+        }
+        return true;
+      } catch {
+        setInternalNetworkReceive(!enabled);
+        showInAppToast(L('원격 수신 설정 저장 중 네트워크 오류가 발생했습니다.', 'Network error updating remote receiver.'));
+        return false;
+      }
     }
   };
 

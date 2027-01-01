@@ -457,10 +457,19 @@ export const WebTimerControlTab: React.FC<WebTimerControlTabProps> = ({
           </div>
         ) : (
           <div className="text-center py-1.5 text-[13.5px] text-blue-500 dark:text-blue-400 font-bold bg-blue-500/10 rounded-lg border border-blue-500/20 select-none">
-            {scheduledTimePrefix}{' '}
-            <span className="font-mono tabular-nums">
-              {new Date(Date.now() + secondsRemaining * 1000).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR')}
-            </span>
+            {timerState === 'paused' ? (
+              <>
+                {lang === 'en' ? 'Paused — Remaining:' : '일시정지 — 남은 시간:'}{' '}
+                <span className="font-mono tabular-nums">{formatTimeStr(secondsRemaining)}</span>
+              </>
+            ) : (
+              <>
+                {scheduledTimePrefix}{' '}
+                <span className="font-mono tabular-nums">
+                  {new Date(nowDate.getTime() + secondsRemaining * 1000).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ko-KR')}
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>

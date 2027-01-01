@@ -7,7 +7,7 @@ import {
   sanitizeText,
   sendWolUdpPacket,
 } from './networkUtils';
-import { enumerateSubnetBroadcasts, runPool } from './lanTransport';
+import { enumerateSubnetBroadcasts, probeTcpPort, runPool } from './lanTransport';
 import type { ServerFleetHost } from './lanListeners';
 import type { FleetRoutesContext } from './fleetRoutes';
 
@@ -22,6 +22,8 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
     cachedRulesByIp,
     activeSessions,
     securityManager,
+    operatorAuth,
+    auditLogger,
     saveRosterToDisk,
     enqueuePendingCommand,
     sendSessionFrame,
@@ -31,7 +33,7 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
 
   const getRuntimeSiteSecret = () => securityManager.getRuntimeSiteSecret();
 
-  router.post('/api/fleet/dispatch', async (req, res) => {
+  router.post('/api/fleet/dispatch', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawList = Array.isArray(body.targets) ? body.targets : [];
     const rawTargets = rawList.map(t =>
@@ -59,6 +61,17 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
     if (kind === 'poll') wireType = 'query_status';
     else if (kind === 'profile') wireType = 'add_rules';
     else if (kind === 'clear') wireType = 'clear_rules';
+    else if (kind === 'announce') wireType = 'announce';
+
+    const announceMessage = sanitizeText(body.message, 200, '');
+    const announceDurationSec =
+      typeof body.durationSec === 'number' && Number.isFinite(body.durationSec)
+        ? Math.min(300, Math.max(5, Math.floor(body.durationSec)))
+        : 30;
+    if (kind === 'announce' && !announceMessage) {
+      res.status(400).json({ ok: false, message: '전송할 안내 메시지를 입력하세요.' });
+      return;
+    }
 
     const rawProfileRules = Array.isArray(body.profileRules) ? body.profileRules : [];
     const sanitizedRules = rawProfileRules
@@ -84,9 +97,12 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
 
     const payloadObj: Record<string, unknown> = {
       type: wireType,
-      cmd,
-      rule_name: ruleName,
+      cmd: kind === 'announce' ? 'announce' : cmd,
+      rule_name: kind === 'announce' ? announceMessage : ruleName,
       rules_added: sanitizedRules.length > 0 ? sanitizedRules.length : rulesAdded,
+      ...(kind === 'announce'
+        ? { message: announceMessage, duration_sec: announceDurationSec }
+        : {}),
       ...(sanitizedRules.length > 0 ? { rules: sanitizedRules } : {}),
     };
 
@@ -213,6 +229,21 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
     });
 
     saveRosterToDisk();
+    if (kind !== 'poll') {
+      const actor = operatorAuth.getActorLabel(req);
+      auditLogger.record({
+        actor: actor.actor,
+        role: actor.role,
+        action: `dispatch.${kind}.${cmd}`,
+        targets,
+        outcome: failed === 0 ? 'ok' : succeeded > 0 ? 'partial' : 'failed',
+        detail:
+          kind === 'announce'
+            ? `Broadcast notice (${announceDurationSec}s): ${announceMessage.slice(0, 80)} (${succeeded}/${targets.length} ok)`
+            : `${ruleName}: ${succeeded} ok, ${failed} failed, ${queued} queued`,
+        clientIp: req.ip,
+      });
+    }
     broadcastWsEvent({ event: 'fleet_update' });
     res.json({
       ok: true,
@@ -225,7 +256,103 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
     });
   });
 
-  router.post('/api/fleet/wol', async (req, res) => {
+  // Post-command actual power state verification (probes whether hosts are online/offline as expected)
+  router.post('/api/fleet/verify-state', operatorAuth.requireRole('viewer'), async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const expectedState = body.expectedState === 'offline' ? 'offline' : 'online';
+    const rawList = Array.isArray(body.targets) ? body.targets : [];
+    const targets = rawList
+      .filter((t): t is string => isAllowedLanIpv4(t))
+      .map(t => t.trim())
+      .slice(0, 254);
+    if (targets.length === 0) {
+      res.status(400).json({ ok: false, message: '검증 대상 IPv4 목록이 비어 있습니다.' });
+      return;
+    }
+
+    const checks = await runPool(targets, 24, async ip => {
+      const host = fleetRoster.get(ip);
+      const port = host?.port || defaultTcpPort;
+      const probe = await probeTcpPort(ip, port, 700);
+      const actualState: 'online' | 'offline' = probe.reachable ? 'online' : 'offline';
+      if (host) {
+        host.status = actualState;
+        host.latencyMs = probe.reachable ? probe.latencyMs : undefined;
+        host.lastAck =
+          actualState === expectedState
+            ? `Verified ${actualState.toUpperCase()}`
+            : `Pending (${actualState.toUpperCase()})`;
+        if (probe.reachable) host.lastSeenUtc = Math.floor(Date.now() / 1000);
+        fleetRoster.set(ip, host);
+      }
+      return {
+        ip,
+        expectedState,
+        actualState,
+        matched: actualState === expectedState,
+        latencyMs: probe.latencyMs,
+      };
+    });
+
+    const matched = checks.filter(c => c.matched).length;
+    saveRosterToDisk();
+    broadcastWsEvent({ event: 'fleet_update' });
+    res.json({
+      ok: true,
+      expectedState,
+      total: checks.length,
+      matched,
+      pending: checks.length - matched,
+      results: checks,
+      hosts: Array.from(fleetRoster.values()),
+    });
+  });
+
+  // WOL subnet & configuration preflight diagnostics
+  router.post('/api/fleet/wol/diagnose', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+    const subnets = enumerateSubnetBroadcasts();
+    const localPrefixes = new Set(subnets.map(s => s.ip.split('.').slice(0, 3).join('.')));
+
+    const items = rawTargets.slice(0, 254).map(entry => {
+      const obj = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      const ip = isAllowedLanIpv4(obj.ip) ? obj.ip.trim() : '';
+      const mac = normalizeMac(obj.mac) || (ip ? fleetRoster.get(ip)?.mac || '' : '');
+      const ipPrefix = ip ? ip.split('.').slice(0, 3).join('.') : '';
+      const sameSubnet = ipPrefix ? localPrefixes.has(ipPrefix) : false;
+      const warnings: string[] = [];
+      if (!mac) warnings.push('유효한 MAC 주소가 없습니다. 온라인 상태에서 폴링/ARP 수집이 필요합니다.');
+      if (ip && !sameSubnet && localPrefixes.size > 0) {
+        warnings.push('다른 서브넷(VLAN) 대상일 수 있습니다. L2 브로드캐스트 WOL은 라우터를 통과하지 못하므로 서브넷 릴레이가 필요합니다.');
+      }
+      return {
+        ip,
+        mac,
+        sameSubnet,
+        ready: Boolean(mac) && (sameSubnet || localPrefixes.size === 0),
+        warnings,
+      };
+    });
+
+    res.json({
+      ok: true,
+      localSubnets: subnets.map(s => ({ ip: s.ip, broadcastIp: s.broadcastIp })),
+      total: items.length,
+      readyCount: items.filter(x => x.ready).length,
+      crossVlanCount: items.filter(x => x.ip && !x.sameSubnet).length,
+      missingMacCount: items.filter(x => !x.mac).length,
+      checklist: [
+        'BIOS/UEFI에서 Wake on LAN(PME Event Wake Up) 활성화',
+        'ErP / Deep Sleep 비활성화 (종료 시 랜카드 대기전력 유지)',
+        'Windows 빠른 시작(Fast Startup) 해제 및 장치 관리자 Wake 허용 체크',
+        'Wi-Fi 어댑터가 아닌 유선 이더넷 연결 권장',
+      ],
+      items,
+    });
+  });
+
+  router.post('/api/fleet/wol', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawTargets = Array.isArray(body.targets) ? body.targets : [];
     const stepMs = typeof body.stepMs === 'number' ? Math.min(1500, Math.max(100, body.stepMs)) : 250;
@@ -271,6 +398,16 @@ export function registerFleetDispatchRoutes(router: express.Router, ctx: FleetRo
       }
     }
     saveRosterToDisk();
+    const actor = operatorAuth.getActorLabel(req);
+    auditLogger.record({
+      actor: actor.actor,
+      role: actor.role,
+      action: 'wol.send',
+      targets: results.map(r => r.ip || r.mac).filter(Boolean),
+      outcome: sent === targets.length ? 'ok' : sent > 0 ? 'partial' : 'failed',
+      detail: `Staggered WOL sent ${sent}/${targets.length} (step=${stepMs}ms)`,
+      clientIp: req.ip,
+    });
     res.json({ ok: true, total: targets.length, sent, stepMs, results, hosts: Array.from(fleetRoster.values()) });
   });
 }

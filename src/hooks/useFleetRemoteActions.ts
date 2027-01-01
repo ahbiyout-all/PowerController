@@ -15,6 +15,7 @@ import {
 
 export interface UseFleetRemoteActionsParams {
   L: (ko: string, en: string) => string;
+  authBearerToken?: string;
   selectedIps: string[];
   getPortForIp: (ip: string) => number;
   setDevices: React.Dispatch<React.SetStateAction<LabDevice[]>>;
@@ -29,6 +30,7 @@ export interface UseFleetRemoteActionsParams {
 
 export function useFleetRemoteActions({
   L,
+  authBearerToken = '',
   selectedIps,
   getPortForIp,
   setDevices,
@@ -88,7 +90,10 @@ export function useFleetRemoteActions({
       } else {
         const res = await fetch('/api/fleet/discover', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ timeoutMs: 1500 }),
         });
         const data = (await res.json()) as { ok: boolean; agents?: Record<string, unknown>[]; message?: string };
@@ -131,7 +136,10 @@ export function useFleetRemoteActions({
       } else {
         const res = await fetch('/api/fleet/pair', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ targetIp: agent.ip, port: agent.port || 9988 }),
         });
         const data = (await res.json()) as Record<string, unknown>;
@@ -152,7 +160,10 @@ export function useFleetRemoteActions({
         const resp = await invokeCppHostRpc<{ ok: boolean }>('cancel_pending_command', { queue_id: queueId });
         if (!resp?.ok) throw new Error(L('대기 명령 취소 실패', 'Failed to cancel queued command'));
       } else {
-        const res = await fetch(`/api/fleet/queue/${encodeURIComponent(queueId)}`, { method: 'DELETE' });
+        const res = await fetch(`/api/fleet/queue/${encodeURIComponent(queueId)}`, {
+          method: 'DELETE',
+          headers: authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : undefined,
+        });
         if (!res.ok) throw new Error(L('대기 명령 취소 실패', 'Failed to cancel queued command'));
       }
       await refreshPendingQueue();
@@ -191,7 +202,10 @@ export function useFleetRemoteActions({
       } else {
         const res = await fetch('/api/fleet/rules', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ ip, port }),
         });
         const data = (await res.json()) as {
@@ -227,10 +241,16 @@ export function useFleetRemoteActions({
     const port = getPortForIp(rulesTargetIp);
     try {
       if (isCppWebView2Runtime()) {
-        const resp = await invokeCppHostRpc<{ ok: boolean; queued?: boolean; message?: string }>(
+        const targetIp = rulesTargetIp;
+        const resp = await invokeCppHostRpc<{
+          ok: boolean;
+          queued?: boolean;
+          message?: string;
+          rules?: Record<string, unknown>[];
+        }>(
           'sync_device_rules',
           {
-            ip: rulesTargetIp,
+            ip: targetIp,
             port,
             op: 'replace',
             queue_if_offline: true,
@@ -248,6 +268,9 @@ export function useFleetRemoteActions({
           4000
         );
         if (!resp?.ok && !resp?.queued) throw new Error(resp?.message || L('규칙 동기화 실패', 'Rule sync failed'));
+        if (Array.isArray(resp.rules) && rulesTargetIpRef.current === targetIp) {
+          setRemoteRules(resp.rules.map(normalizeRemoteRule));
+        }
         onPlaySound?.('actionSuccess');
         appendLog(
           resp.queued
@@ -263,7 +286,10 @@ export function useFleetRemoteActions({
       } else {
         const res = await fetch('/api/fleet/rules/sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({
             ip: rulesTargetIp,
             port,
@@ -340,7 +366,10 @@ export function useFleetRemoteActions({
       } else {
         const res = await fetch('/api/fleet/timer-control', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ targets: selectedIps, action, queueIfOffline: true }),
         });
         const data = (await res.json()) as {

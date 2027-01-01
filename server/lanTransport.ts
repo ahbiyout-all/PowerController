@@ -4,7 +4,7 @@ import net from 'net';
 import dgram from 'dgram';
 import crypto from 'crypto';
 import dns from 'dns/promises';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import {
   buildEnvelopeV3,
@@ -117,20 +117,18 @@ export function selectActiveSubnetBroadcasts(candidates: AdapterCandidate[]): Su
   const out: SubnetBroadcastEntry[] = [];
   const seen = new Set<string>();
   let anyNonVirtual = false;
-  let anyNonVirtualGateway = false;
   for (const c of candidates) {
     if (scoreAdapterCandidate(c) < 0) continue;
     const virt = c.isVirtual || isVirtualInterfaceName(c.name);
     if (!virt) {
       anyNonVirtual = true;
-      if (c.hasGateway) anyNonVirtualGateway = true;
+      break;
     }
   }
   for (const c of candidates) {
     if (scoreAdapterCandidate(c) < 0) continue;
     const virt = c.isVirtual || isVirtualInterfaceName(c.name);
     if (anyNonVirtual && virt) continue;
-    if (anyNonVirtualGateway && !c.hasGateway) continue;
     const mask = c.netmask && isValidIpv4(c.netmask) ? c.netmask : '255.255.255.0';
     const bcast =
       c.broadcastIp && isValidIpv4(c.broadcastIp)
@@ -156,32 +154,78 @@ export function isIpInActiveLanSubnets(ip: string, subnets: SubnetBroadcastEntry
   return false;
 }
 
-function getDefaultGatewayInterfaces(): Set<string> {
-  const set = new Set<string>();
+export function parseWindowsRoutePrintGatewayIps(output: string): Set<string> {
+  const ips = new Set<string>();
+  for (const line of output.split(/\r?\n/)) {
+    const cols = line.trim().split(/\s+/);
+    if (
+      cols.length >= 4 &&
+      cols[0] === '0.0.0.0' &&
+      cols[1] === '0.0.0.0' &&
+      isValidIpv4(cols[2]) &&
+      cols[2] !== '0.0.0.0' &&
+      isValidIpv4(cols[3]) &&
+      cols[3] !== '0.0.0.0'
+    ) {
+      ips.add(cols[3]);
+    }
+  }
+  return ips;
+}
+
+interface GatewayCacheEntry {
+  ifNames: Set<string>;
+  ifIps: Set<string>;
+  expiresAt: number;
+}
+
+let gatewayCache: GatewayCacheEntry | null = null;
+
+function getDefaultGatewayInfo(): { ifNames: Set<string>; ifIps: Set<string> } {
+  const now = Date.now();
+  if (gatewayCache && now < gatewayCache.expiresAt) {
+    return gatewayCache;
+  }
+  const ifNames = new Set<string>();
+  const ifIps = new Set<string>();
   if (process.platform === 'linux' && fs.existsSync('/proc/net/route')) {
     try {
       const lines = fs.readFileSync('/proc/net/route', 'utf8').split(/\r?\n/).slice(1);
       for (const line of lines) {
         const cols = line.trim().split(/\s+/);
         if (cols.length >= 2 && cols[1] === '00000000' && cols[0]) {
-          set.add(cols[0]);
+          ifNames.add(cols[0]);
         }
       }
     } catch {
       // Ignore proc route read errors
     }
+  } else if (process.platform === 'win32') {
+    try {
+      const stdout = execFileSync('route', ['print', '0.0.0.0'], {
+        encoding: 'utf8',
+        timeout: 1200,
+        windowsHide: true,
+      });
+      for (const ip of parseWindowsRoutePrintGatewayIps(stdout)) {
+        ifIps.add(ip);
+      }
+    } catch {
+      // Ignore route print errors in restricted environments
+    }
   }
-  return set;
+  gatewayCache = { ifNames, ifIps, expiresAt: now + 15000 };
+  return gatewayCache;
 }
 
 function collectAdapterCandidates(): AdapterCandidate[] {
   const nets = os.networkInterfaces();
-  const gwIfaces = getDefaultGatewayInterfaces();
+  const gwInfo = getDefaultGatewayInfo();
   const out: AdapterCandidate[] = [];
   for (const [ifName, entries] of Object.entries(nets)) {
     if (!entries) continue;
     const isVirtual = isVirtualInterfaceName(ifName);
-    const hasGateway = gwIfaces.has(ifName);
+    const ifHasGateway = gwInfo.ifNames.has(ifName);
     for (const info of entries) {
       if (info.family !== 'IPv4' || info.internal || !info.address) continue;
       if (info.address.startsWith('127.') || info.address.startsWith('169.254.')) continue;
@@ -193,7 +237,7 @@ function collectAdapterCandidates(): AdapterCandidate[] {
         netmask: mask,
         broadcastIp: bcast,
         mac: normalizeMac(info.mac),
-        hasGateway,
+        hasGateway: ifHasGateway || gwInfo.ifIps.has(info.address),
         isVirtual,
       });
     }

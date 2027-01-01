@@ -5,6 +5,14 @@
 
 ---
 
+## [v3.6.3] - 2027-01-01 (전수 자아성찰 Deep Audit · 보안/RBAC/페어링 하드닝 · 스테일 클로저 및 상태 동기화 수정)
+
+### 🔧 1. 보안 · RBAC · 페어링 · 안정성 종합 감사 수정
+- **보안 & RBAC (`lanPairingListener.ts`, `network_scheduler_main.cpp`, `operatorAuth.ts`, `fleetSecurityRoutes.ts`, `fleetRosterRoutes.ts`, `fleetRulesRoutes.ts`, `auditLog.ts`)**: `pair_confirm` 상태/만료/HWID/공개키 검증, 마지막 `admin` 강등 차단, `upsertUser` 시 기존 세션 무효화 및 본인 변경 자동 로그아웃, 감사 로그 호출자 사전 캡처, CSV 수식 인젝션 방어, `/api/fleet/rules`·`/api/fleet/poll` `viewer` 권한 가드 및 Bearer 헤더 통일.
+- **프런트엔드/서버 동기화 & UX (`useDesktopHostSync.ts`, `useDesktopController.ts`, `DesktopSettingsModal.tsx`, `WebSimulatorOverlay.tsx`, `WebTimerControlTab.tsx`, `WebLogsTab.tsx`, `CommercialLicenseModal.tsx`, `DesktopSettingsTab.tsx`, `DesktopOverlays.tsx`)**: ref 기반 스테일 클로저 해소, `isSelf` 미변경 시 배열 재할당 방지, 설정 부분 저장 `baselineRef` 갱신, `POST /api/fleet/host` HWID 병합 시 온라인 프로브 상태 보존, `soundEngine.previewPlay` 전환, 일시정지 남은 시간 표시, `localStorage` 오류 보호 및 복사 타이머 정리(`122/122` 단위 · `8/8` API · C++20 `13/13`).
+
+---
+
 ## [v3.6.2] - 2026-12-29 (한글 호스트명 UTF-8 복구 · 가상 NIC 필터링 및 실사용 LAN IP 단일 관제)
 
 ### 🔧 1. 한글 깨짐(`◆x◆-123`) & 다중 가상 IP 중복 노출 해결 (`TS-48-01`, `testUtf8AndActiveLanFiltering`)

@@ -213,7 +213,7 @@ export const CompactStandardView: React.FC<CompactDesignSharedProps> = ({
           )}
           <span
             style={{ fontSize: `${timerFontSize}px` }}
-            className={`font-mono font-bold tracking-tight tabnum leading-none transition-all duration-300 ease-in-out ${
+            className={`font-mono font-bold tracking-tight tabular-nums leading-none transition-all duration-300 ease-in-out ${
               isFinalTenSeconds
                 ? `${isLightTheme ? 'text-rose-600' : 'text-rose-400'} animate-countdown-pulse drop-shadow-[0_0_10px_rgba(244,63,94,0.5)]`
                 : isLightTheme

@@ -9,6 +9,15 @@ import {
   buildDefaultDesktopLogs,
 } from '../utils/desktopHelpers';
 import type { AppLang } from '../utils/i18n';
+import {
+  SCHEDULE_EXCEPTIONS_EVENT,
+  SCHEDULE_EXCEPTIONS_STORAGE_KEY,
+  evaluateDateException,
+  loadScheduleExceptions,
+  normalizeScheduleExceptions,
+  saveScheduleExceptions,
+  type ScheduleExceptionEntry,
+} from '../utils/schedulerHolidays';
 
 export interface UseDesktopRulesAndEcoParams {
   lockedRole?: NativeAppRole | null;
@@ -26,6 +35,7 @@ export interface UseDesktopRulesAndEcoParams {
   };
   showInAppToast: (msg: string) => void;
   onRuleBeforeTrigger?: (rule: ScheduleRuleItem) => boolean;
+  onRuleTriggerPreview?: (rule: ScheduleRuleItem) => void;
 }
 
 export function useDesktopRulesAndEco({
@@ -40,6 +50,7 @@ export function useDesktopRulesAndEco({
   battery,
   showInAppToast,
   onRuleBeforeTrigger,
+  onRuleTriggerPreview,
 }: UseDesktopRulesAndEcoParams) {
   const [rules, setRules] = useState<ScheduleRuleItem[]>(() => {
     try {
@@ -62,7 +73,10 @@ export function useDesktopRulesAndEco({
       // Ignore storage quota errors
     }
     if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
-      postCppHostRpc('save_rules', { rules: serializeRulesForCpp(nextRules) });
+      postCppHostRpc('save_rules', {
+        rules: serializeRulesForCpp(nextRules),
+        exceptions: loadScheduleExceptions(),
+      });
     }
   };
 
@@ -101,10 +115,52 @@ export function useDesktopRulesAndEco({
 
   const onRuleBeforeTriggerRef = useRef(onRuleBeforeTrigger);
   onRuleBeforeTriggerRef.current = onRuleBeforeTrigger;
+  const onRuleTriggerPreviewRef = useRef(onRuleTriggerPreview);
+  onRuleTriggerPreviewRef.current = onRuleTriggerPreview;
   const showInAppToastRef = useRef(showInAppToast);
   showInAppToastRef.current = showInAppToast;
   const labelFnRef = useRef(L);
   labelFnRef.current = L;
+
+  const [scheduleExceptions, setScheduleExceptions] = useState<ScheduleExceptionEntry[]>(() =>
+    loadScheduleExceptions()
+  );
+
+  const updateScheduleExceptions = (next: ScheduleExceptionEntry[]) => {
+    const normalized = normalizeScheduleExceptions(next);
+    saveScheduleExceptions(normalized);
+    setScheduleExceptions(normalized);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(SCHEDULE_EXCEPTIONS_EVENT, { detail: { exceptions: normalized, source: 'self' } }));
+    }
+    if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+      postCppHostRpc('save_schedule_exceptions', { exceptions: normalized });
+    }
+  };
+
+  useEffect(() => {
+    const syncExceptions = (ev?: Event) => {
+      const rawDetail = (ev as CustomEvent<ScheduleExceptionEntry[] | { exceptions?: ScheduleExceptionEntry[]; source?: string }> | undefined)?.detail;
+      const isSelf = !Array.isArray(rawDetail) && rawDetail?.source === 'self';
+      const detailList = Array.isArray(rawDetail) ? rawDetail : rawDetail?.exceptions;
+      const next = Array.isArray(detailList) ? normalizeScheduleExceptions(detailList) : loadScheduleExceptions();
+      setScheduleExceptions(next);
+      if (!isSelf && isCppWebView2Runtime() && lockedRole !== 'scheduler') {
+        postCppHostRpc('save_schedule_exceptions', { exceptions: next });
+      }
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === SCHEDULE_EXCEPTIONS_STORAGE_KEY) {
+        syncExceptions();
+      }
+    };
+    window.addEventListener(SCHEDULE_EXCEPTIONS_EVENT, syncExceptions);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SCHEDULE_EXCEPTIONS_EVENT, syncExceptions);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [lockedRole]);
 
   const lastFiredRuleMinuteRef = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -115,16 +171,40 @@ export function useDesktopRulesAndEco({
       const mm = String(now.getMinutes()).padStart(2, '0');
       const hhmm = `${hh}:${mm}`;
       const dow = String(now.getDay());
-      const dateStamp = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${hhmm}`;
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const dateStamp = `${todayIso} ${hhmm}`;
+      const exceptionCheck = evaluateDateException(todayIso, scheduleExceptions);
 
       rules.forEach(rule => {
         if (!rule.enabled || rule.time !== hhmm) return;
         const allowedDays = encodeDaysCsv(rule.days).split(',');
         if (!allowedDays.includes(dow)) return;
         if (lastFiredRuleMinuteRef.current[rule.id] === dateStamp) return;
+        if (!exceptionCheck.allowed) {
+          lastFiredRuleMinuteRef.current[rule.id] = dateStamp;
+          const ts = now.toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+          const reasonLabel =
+            exceptionCheck.reason === 'skip_holiday'
+              ? exceptionCheck.matched?.label || todayIso
+              : isEn
+              ? 'outside active window'
+              : '실행 허용 기간 외';
+          setLogs(prev => [
+            isEn
+              ? `[${ts}] [Schedule Skipped] '${rule.name}' skipped due to exception (${reasonLabel})`
+              : `[${ts}] [예외일 건너뜀] '${rule.name}' 규칙(${hhmm}) 실행 생략 (${reasonLabel})`,
+            ...prev.slice(0, 49),
+          ]);
+          return;
+        }
         lastFiredRuleMinuteRef.current[rule.id] = dateStamp;
 
         if (onRuleBeforeTriggerRef.current?.(rule)) {
+          return;
+        }
+
+        if (onRuleTriggerPreviewRef.current) {
+          onRuleTriggerPreviewRef.current(rule);
           return;
         }
 
@@ -145,12 +225,15 @@ export function useDesktopRulesAndEco({
       });
     }, 1000);
     return () => clearInterval(checker);
-  }, [rules, currentSoundTheme, lockedRole, isEn]);
+  }, [rules, scheduleExceptions, currentSoundTheme, lockedRole, isEn]);
 
   return {
     rules,
     setRules,
     persistScheduleRules,
+    scheduleExceptions,
+    setScheduleExceptions,
+    updateScheduleExceptions,
     logs,
     setLogs,
     effectiveEcoActive,

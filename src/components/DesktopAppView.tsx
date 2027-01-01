@@ -8,6 +8,7 @@ import {
 } from '../types';
 import type { NativeAppRole } from '../utils/cppWebViewBridge';
 import type { AppLang } from '../utils/i18n';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
 import { useDesktopController, DesktopWindowType } from '../hooks/useDesktopController';
 import type { SystemTelemetrySnapshot } from '../hooks/useSystemTelemetry';
 import { DesktopTopToolbar } from './DesktopTopToolbar';
@@ -54,7 +55,12 @@ interface DesktopAppViewProps {
   onAppendRemoteLog?: (line: string) => void;
   onClearRemoteLogs?: () => void;
   networkReceive?: boolean;
-  onNetworkReceiveChange?: (enabled: boolean) => void;
+  onNetworkReceiveChange?: (enabled: boolean) => boolean | void | Promise<boolean | void>;
+  onForceCloseChange?: (enabled: boolean) => void;
+  onPowerSavingChange?: (enabled: boolean) => void;
+  onIdleLockEnabledChange?: (enabled: boolean) => void;
+  onIdleLockMinutesChange?: (minutes: number) => void;
+  onAlarmClockSettingsChange?: (next: AlarmClockSettings) => void;
   hostAuthToken?: string;
   onHostAuthTokenChange?: (token: string) => void;
   schedulerAuthToken?: string;
@@ -108,6 +114,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
   onClearRemoteLogs,
   networkReceive: propNetworkReceive,
   onNetworkReceiveChange,
+  onForceCloseChange,
+  onPowerSavingChange,
+  onIdleLockEnabledChange,
+  onIdleLockMinutesChange,
+  onAlarmClockSettingsChange,
   hostAuthToken: propHostAuthToken,
   onHostAuthTokenChange,
   schedulerAuthToken: propSchedulerAuthToken,
@@ -151,6 +162,11 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
     onClearRemoteLogs,
     propNetworkReceive,
     onNetworkReceiveChange,
+    onForceCloseChange,
+    onPowerSavingChange,
+    onIdleLockEnabledChange,
+    onIdleLockMinutesChange,
+    onAlarmClockSettingsChange,
     propHostAuthToken,
     onHostAuthTokenChange,
     propSchedulerAuthToken,
@@ -316,6 +332,8 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
               rules: c.rules,
               setRules: c.setRules,
               persistScheduleRules: c.persistScheduleRules,
+              scheduleExceptions: c.scheduleExceptions,
+              onScheduleExceptionsChange: c.updateScheduleExceptions,
               forceClose: c.forceClose,
               setLogs: c.setLogs,
               playSoundEffect: c.playSoundEffect,
@@ -488,6 +506,7 @@ export const DesktopAppView: React.FC<DesktopAppViewProps> = ({
         masterRecoveryKey={c.masterRecoveryKey}
         setMasterRecoveryKey={c.setMasterRecoveryKey}
         setHostAuthToken={c.setHostAuthToken}
+        setSchedulerAuthToken={c.setSchedulerAuthToken}
         refreshSecretStatus={c.refreshSecretStatus}
         currentSoundTheme={c.currentSoundTheme}
         handleSelectSoundTheme={c.handleSelectSoundTheme}

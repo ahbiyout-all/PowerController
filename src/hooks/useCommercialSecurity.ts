@@ -14,6 +14,7 @@ import {
   postCppHostRpc,
 } from '../utils/cppWebViewBridge';
 import { AppLang } from '../utils/i18n';
+import { getOperatorAuthHeaders } from '../utils/operatorSession';
 import { useCommercialLicenseState } from './useCommercialLicenseState';
 import { createHostCommandHandlers } from './useHostCommandExecutor';
 
@@ -113,6 +114,22 @@ export function useCommercialSecurity({
   }, [licenseState.deviceHwid]);
 
   useEffect(() => {
+    if (isCppWebView2Runtime() || !hostAuthToken) return;
+    let cancelled = false;
+    fetch('/api/fleet/security')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((secData: { ok?: boolean; masterKeyRequired?: boolean } | null) => {
+        if (!cancelled && secData?.ok && typeof secData.masterKeyRequired === 'boolean') {
+          setMasterKeyRequired(secData.masterKeyRequired);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [hostAuthToken]);
+
+  useEffect(() => {
     if (!isCppWebView2Runtime()) return;
     let cancelled = false;
     (async () => {
@@ -168,26 +185,73 @@ export function useCommercialSecurity({
     ]);
   };
 
-  const handleNetworkReceiveChange = (enabled: boolean) => {
+  const handleNetworkReceiveChange = async (enabled: boolean): Promise<boolean> => {
     setNetworkReceiveEnabled(enabled);
-    try {
-      localStorage.setItem('power_network_receive_enabled', String(enabled));
-    } catch {}
     if (isCppWebView2Runtime()) {
+      try {
+        localStorage.setItem('power_network_receive_enabled', String(enabled));
+      } catch {}
       postCppHostRpc('set_receiver_enabled', { enabled });
       postCppHostRpc('save_agent_prefs', { receiver_enabled: enabled });
-    } else {
-      void fetch('/api/fleet/security', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ receiverEnabled: enabled }),
-      }).catch(() => undefined);
+      addLog(
+        lang === 'en'
+          ? `Remote command receiver (TCP 9988) ${enabled ? 'enabled' : 'disabled'}.`
+          : `원격 명령 수신 서버 (TCP 9988) ${enabled ? '활성화됨' : '비활성화됨'}.`
+      );
+      return true;
     }
-    addLog(
-      lang === 'en'
-        ? `Remote command receiver (TCP 9988) ${enabled ? 'enabled' : 'disabled'}.`
-        : `원격 명령 수신 서버 (TCP 9988) ${enabled ? '활성화됨' : '비활성화됨'}.`
-    );
+
+    try {
+      const res = await fetch('/api/fleet/security', {
+        method: 'POST',
+        headers: getOperatorAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ receiverEnabled: enabled }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; receiverEnabled?: boolean };
+      if (!res.ok || data.ok === false) {
+        const errMsg =
+          data.message ||
+          (res.status === 401 || res.status === 403
+            ? lang === 'en'
+              ? 'Admin operator sign-in is required to change remote receiver settings.'
+              : '원격 수신 설정을 변경하려면 관리자(admin) 운영자 로그인이 필요합니다.'
+            : lang === 'en'
+              ? `Failed to update remote receiver setting (HTTP ${res.status}).`
+              : `원격 수신 설정 변경 실패 (HTTP ${res.status})`);
+        setNetworkReceiveEnabled(!enabled);
+        try {
+          localStorage.setItem('power_network_receive_enabled', String(!enabled));
+        } catch {}
+        addLog(`[Security] ${errMsg}`);
+        triggerNotification(errMsg, 'error');
+        return false;
+      }
+      const persisted = typeof data.receiverEnabled === 'boolean' ? data.receiverEnabled : enabled;
+      setNetworkReceiveEnabled(persisted);
+      try {
+        localStorage.setItem('power_network_receive_enabled', String(persisted));
+      } catch {}
+      addLog(
+        lang === 'en'
+          ? `Remote command receiver (TCP 9988) ${persisted ? 'enabled' : 'disabled'}.`
+          : `원격 명령 수신 서버 (TCP 9988) ${persisted ? '활성화됨' : '비활성화됨'}.`
+      );
+      return true;
+    } catch (err) {
+      setNetworkReceiveEnabled(!enabled);
+      try {
+        localStorage.setItem('power_network_receive_enabled', String(!enabled));
+      } catch {}
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Network error while updating remote receiver setting.'
+            : '원격 수신 설정 변경 중 네트워크 오류가 발생했습니다.';
+      addLog(`[Security] ${errMsg}`);
+      triggerNotification(errMsg, 'error');
+      return false;
+    }
   };
 
   const handleApplySiteSecret = async (nextSecret: string): Promise<{ ok: boolean; message: string }> => {
@@ -209,7 +273,7 @@ export function useCommercialSecurity({
       } else {
         const res = await fetch('/api/fleet/security', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getOperatorAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             siteSecret: trimmed,
             masterKey: masterRecoveryKey.trim() || undefined,

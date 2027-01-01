@@ -1,5 +1,7 @@
 import express from 'express';
 import type { createRuntimeSecurityManager } from './systemSecurity';
+import type { createOperatorAuthManager } from './operatorAuth';
+import type { createFleetAuditLogger } from './auditLog';
 import type {
   PendingCommandEntry,
   RemoteScheduleRule,
@@ -32,6 +34,8 @@ export interface FleetRoutesContext {
   cachedRulesByIp: Map<string, RemoteScheduleRule[]>;
   activeSessions: Map<string, ActiveTcpSession>;
   securityManager: ReturnType<typeof createRuntimeSecurityManager>;
+  operatorAuth: ReturnType<typeof createOperatorAuthManager>;
+  auditLogger: ReturnType<typeof createFleetAuditLogger>;
   updateRuntimeSiteSecret: (nextSecret: string) => void;
   lanListeners: LanListenersController;
   refreshQueuedCounts: () => void;

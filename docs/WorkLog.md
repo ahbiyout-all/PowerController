@@ -1,7 +1,7 @@
 # PowerController 작업 로그 및 모듈화 로드맵 (WorkLog & Roadmap)
 
 ## 📌 문서 개요
-본 문서는 **PowerController v3.6.2 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, **9대 핵심 순수 창작 DLL** 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·경량화/보안/UX 안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
+본 문서는 **PowerController v3.6.3 Commercial**의 C++20 Win32+WebView2 상용 전환, Commercial Protocol v3.0 암호화·라이선스 아키텍처, **9대 핵심 순수 창작 DLL** 분리 설계 로드맵과 전수 자아성찰(Deep Audit)·경량화/보안/UX 안전 자동화 작업 로그를 기록하고 관리하는 공식 문서입니다.  
 개발 행동 강령의 **모듈화, 단계별 순차 진행, 자아검증 수칙, 실현 가능성 원칙**을 엄격히 준수합니다.
 
 ---
@@ -28,6 +28,22 @@
 ---
 
 ## 📝 작업 로그 (Work Log)
+
+### 📅 [2027-01-01] - v3.6.3 패치 릴리즈: 전수 자아성찰(Deep Audit Rounds 1~6+) · 보안/RBAC/페어링 하드닝 · 상태 동기화 결함 수정
+
+1. **보안 · RBAC · 감사 로그 · 페어링 검증 강화**:
+   - `lanPairingListener.ts`, `network_scheduler_main.cpp`: `pair_confirm` 승인 시 `pending` 상태·만료 시각·클라이언트 HWID/공개키 일치 검증.
+   - `operatorAuth.ts`, `fleetSecurityRoutes.ts`, `FleetOperatorAuthDrawer.tsx`: 마지막 `admin` 강등 차단, `upsertUser` 시 세션 무효화 및 본인 변경 시 자동 로그아웃, 감사 로그 호출자 사전 캡처, 비밀키 로테이션/수신 토글 감사 로그 분리.
+   - `auditLog.ts`: CSV 수식 인젝션 방어(`=`, `+`, `-`, `@`, `\t`, `\r` 이스케이프).
+   - `fleetRulesRoutes.ts`, `fleetRosterRoutes.ts`, `DesktopNetworkSchedulerWindow.tsx`, `useFleetRemoteActions.ts`: `POST /api/fleet/rules`·`/api/fleet/poll` `viewer` 권한 가드 및 Bearer 헤더 전송 통일.
+2. **프런트엔드/서버 안정성 · 스테일 클로저 · 부분 저장 복구**:
+   - `useDesktopHostSync.ts`, `WebSimulatorOverlay.tsx`, `StartupTodayTasksModal.tsx`: ref 기반 최신 콜백/상태 참조로 스테일 클로저 제거.
+   - `useDesktopController.ts`: `isSelf` 타이머 동기화 시 실제 변경이 없을 때 기존 배열 참조 유지로 불필요한 매초 리렌더 제거.
+   - `DesktopSettingsModal.tsx`: `soundEngine.previewPlay()` 전환 및 `networkReceive`/`autoStart` 저장 성공 시 `baselineRef` 즉시 갱신.
+   - `fleetRosterRoutes.ts`: `POST /api/fleet/host` 동일 HWID 병합 시 최신 온라인 프로브 텔레메트리(`latencyMs`, `rulesCount`, 타이머 상태, `lastAck`) 보존.
+   - `WebTimerControlTab.tsx`, `WebLogsTab.tsx`, `CommercialLicenseModal.tsx`, `FleetCommandRail.tsx`, `DesktopSchedulerHistoryTabs.tsx`, `DesktopSettingsTab.tsx`, `DesktopOverlays.tsx`: 일시정지 남은 시간 표시, `nowDate.getTime()` 일관 사용, 타이머 cleanup 및 `localStorage` `try/catch` 보호(`npm test` **122/122**, `npm run test:api` **8/8**, C++20 **13/13** 통과).
+
+---
 
 ### 📅 [2026-12-29] - v3.6.2 패치 릴리즈: 한글 호스트명 UTF-8 깨짐 복구 · 가상 어댑터 필터링 및 실사용 LAN IP 단일 관제 (`TS-48-01`)
 

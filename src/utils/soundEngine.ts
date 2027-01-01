@@ -186,6 +186,24 @@ class SoundEngine {
     this.executeSound(ctx, resolvedTheme, trigger);
   }
 
+  /**
+   * Preview a sound at a temporary volume without mutating persisted masterVolume
+   */
+  public previewPlay(theme: SoundTheme = 'classic', trigger: SoundTriggerType = 'preview', percent?: number) {
+    if (percent === undefined || !Number.isFinite(percent)) {
+      this.play(theme, trigger);
+      return;
+    }
+    const prevVol = this.masterVolume;
+    const clamped = Math.min(100, Math.max(0, Math.round(percent)));
+    this.masterVolume = clamped / 100;
+    try {
+      this.play(theme, trigger);
+    } finally {
+      this.masterVolume = prevVol;
+    }
+  }
+
   private executeSound(ctx: AudioContext, theme: SoundTheme, trigger: SoundTriggerType) {
     try {
       const now = ctx.currentTime;

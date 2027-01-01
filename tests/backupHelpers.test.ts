@@ -21,6 +21,7 @@ import {
   type BackupPreferences,
   type PowerControllerBackupV1,
 } from '../src/utils/backupHelpers';
+import { SCHEDULE_EXCEPTIONS_STORAGE_KEY } from '../src/utils/schedulerHolidays';
 import {
   VALID_FONTS,
   VALID_LANGS,
@@ -364,7 +365,7 @@ test('BK-05: createBackupSnapshot tolerates null storage, invalid prefs, malform
     [STORAGE_KEYS.soundFeedback]: 'false',
     [STORAGE_KEYS.powerSavingMode]: 'true',
     [STORAGE_KEYS.idleLockEnabled]: 'false',
-    [STORAGE_KEYS.idleLockMinutes]: '999',
+    [STORAGE_KEYS.idleLockMinutes]: '9999',
     [AUTO_CHECK_UPDATES_KEY]: 'false',
     [STORAGE_KEYS.widgetDesign]: 'slim',
     [STORAGE_KEYS.widgetWidth]: '100',
@@ -393,7 +394,7 @@ test('BK-05: createBackupSnapshot tolerates null storage, invalid prefs, malform
   assert.equal(snap.preferences.soundFeedbackEnabled, false);
   assert.equal(snap.preferences.powerSavingMode, true);
   assert.equal(snap.preferences.idleLockEnabled, false);
-  assert.equal(snap.preferences.idleLockMinutes, 120);
+  assert.equal(snap.preferences.idleLockMinutes, 1440);
   assert.equal(snap.preferences.autoCheckOnStartup, false);
   assert.equal(snap.preferences.widgetDesign, 'minimal_bar');
   assert.equal(snap.preferences.widgetWidth, 260);
@@ -795,4 +796,43 @@ test('BK-11: Schema v1 preserves desktop-top/top-center and legacy docked alarmC
     assert.equal(legacyParsed.data.preferences.alarmClock?.opacity, 45);
   }
 });
+
+test('BK-12: Schema v1 exports, validates, merges, and restores scheduleExceptions', () => {
+  const src = createMemoryStorage({
+    [SCHEDULE_EXCEPTIONS_STORAGE_KEY]: JSON.stringify([
+      { id: 'exc-1', label: 'Winter Break', startDate: '2026-12-24', endDate: '2026-12-26', mode: 'skip' },
+      { id: 'exc-bad', label: 'Invalid', startDate: '2026-02-30', endDate: '2026-02-30', mode: 'skip' },
+    ]),
+  });
+
+  const snap = createBackupSnapshot('3.6.2', src);
+  assert.equal(snap.preferences.scheduleExceptions?.length, 1);
+  assert.equal(snap.preferences.scheduleExceptions?.[0].id, 'exc-1');
+  const summary = summarizeBackupSnapshot(snap);
+  assert.equal(summary.scheduleExceptionsCount, 1);
+
+  const reparsed = parseAndValidateBackup(serializeBackupSnapshot(snap));
+  assert.equal(reparsed.ok, true);
+  if (!reparsed.ok) return;
+
+  // Replace restore
+  const dstReplace = createMemoryStorage();
+  applyBackupSnapshot(reparsed.data, dstReplace, { mode: 'replace' });
+  const replaced = JSON.parse(dstReplace.getItem(SCHEDULE_EXCEPTIONS_STORAGE_KEY)!);
+  assert.equal(replaced.length, 1);
+  assert.equal(replaced[0].label, 'Winter Break');
+
+  // Merge restore preserves existing unique exception IDs while appending incoming entries
+  const dstMerge = createMemoryStorage({
+    [SCHEDULE_EXCEPTIONS_STORAGE_KEY]: JSON.stringify([
+      { id: 'exc-existing', label: 'Exam Week', startDate: '2026-11-10', endDate: '2026-11-14', mode: 'only' },
+    ]),
+  });
+  applyBackupSnapshot(reparsed.data, dstMerge, { mode: 'merge' });
+  const merged = JSON.parse(dstMerge.getItem(SCHEDULE_EXCEPTIONS_STORAGE_KEY)!);
+  assert.equal(merged.length, 2);
+  assert.ok(merged.some((e: { id: string }) => e.id === 'exc-existing'));
+  assert.ok(merged.some((e: { id: string }) => e.id === 'exc-1'));
+});
+
 

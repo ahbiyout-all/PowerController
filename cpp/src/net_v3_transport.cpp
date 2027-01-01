@@ -997,9 +997,15 @@ void NetV3Transport::startSessionClient(
                 auto now_tp = std::chrono::steady_clock::now();
                 if (std::chrono::duration_cast<std::chrono::seconds>(now_tp - last_hb).count() >= 10) {
                     last_hb = now_tp;
+                    auto hb_nic = detectPrimaryInterface();
+                    std::string hb_host = (!host.empty() && !containsUtf8ReplacementChar(host))
+                        ? normalizeToUtf8(host)
+                        : hb_nic.hostname;
                     std::string hb_plain = "{\"type\":\"heartbeat\",\"hwid\":\"" +
                         jsonEscape(license_engine_.deviceHwid()) + "\",\"hostname\":\"" +
-                        jsonEscape(host) + "\"}";
+                        jsonEscape(hb_host) + "\",\"ip\":\"" +
+                        jsonEscape(hb_nic.ip) + "\",\"mac\":\"" +
+                        jsonEscape(hb_nic.mac) + "\",\"tcp_port\":" + std::to_string(activeTcpPort()) + "}";
                     if (!sendClientSessionFrame(hb_plain)) {
                         break;
                     }
@@ -1384,6 +1390,74 @@ bool NetV3Transport::sendUdpRaw(
     return sent == static_cast<decltype(sent)>(raw_json.size());
 }
 
+std::vector<NetV3Transport::UdpRawReply> NetV3Transport::discoverUdpRaw(
+    const std::vector<std::string>& broadcast_ips,
+    uint16_t port,
+    const std::string& raw_json,
+    int wait_ms
+) {
+    ensureSocketsInit();
+    std::vector<UdpRawReply> replies;
+    NativeSocket sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32
+    if (sock == INVALID_SOCKET) return replies;
+#else
+    if (sock < 0) return replies;
+#endif
+    int broadcast = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
+
+    sockaddr_in bind_addr{};
+    bind_addr.sin_family = AF_INET;
+    bind_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    bind_addr.sin_port = htons(0);
+    if (::bind(sock, reinterpret_cast<const sockaddr*>(&bind_addr), sizeof(bind_addr)) != 0) {
+        closeSocket(sock);
+        return replies;
+    }
+
+    const uint16_t target_port = port > 0 ? port : 9986;
+    for (const auto& ip : broadcast_ips) {
+        if (!isAllowedLanIpv4(ip, true)) continue;
+        sockaddr_in dst{};
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons(target_port);
+        if (inet_pton(AF_INET, ip.c_str(), &dst.sin_addr) != 1) continue;
+        (void)::sendto(sock, raw_json.data(), static_cast<int>(raw_json.size()), 0,
+                       reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+    }
+
+    const int clamped_wait = std::clamp(wait_ms, 50, 2000);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(clamped_wait);
+    char buf[8192];
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) break;
+        int remain_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+        if (remain_ms <= 0) break;
+        int wrc = waitSocketReadable(sock, std::min(remain_ms, 80));
+        if (wrc < 0) break;
+        if (wrc == 0) continue;
+
+        sockaddr_in from{};
+#ifdef _WIN32
+        int from_len = sizeof(from);
+        int n = ::recvfrom(sock, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+#else
+        socklen_t from_len = sizeof(from);
+        ssize_t n = ::recvfrom(sock, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+#endif
+        if (n <= 0) continue;
+        std::string sender_ip = ipToString(from);
+        if (!isAllowedLanIpv4(sender_ip, false)) continue;
+        replies.push_back(UdpRawReply{std::move(sender_ip), std::string(buf, static_cast<size_t>(n))});
+        if (replies.size() >= 256) break;
+    }
+
+    closeSocket(sock);
+    return replies;
+}
+
 bool NetV3Transport::sendUdpBypassV3(
     const std::string& target_ip,
     uint16_t port,
@@ -1502,6 +1576,9 @@ std::vector<std::string> NetV3Transport::expandIpv4Range(
     size_t max_hosts
 ) {
     ensureSocketsInit();
+    if (!isAllowedLanIpv4(start_ip, false) || !isAllowedLanIpv4(end_ip, false)) {
+        return {};
+    }
     in_addr start_addr{};
     in_addr end_addr{};
     if (inet_pton(AF_INET, start_ip.c_str(), &start_addr) != 1 ||
@@ -1522,7 +1599,10 @@ std::vector<std::string> NetV3Transport::expandIpv4Range(
         cur.s_addr = htonl(static_cast<uint32_t>(s + i));
         char buf[INET_ADDRSTRLEN]{};
         if (inet_ntop(AF_INET, &cur, buf, sizeof(buf))) {
-            ips.emplace_back(buf);
+            std::string candidate(buf);
+            if (isAllowedLanIpv4(candidate, false)) {
+                ips.push_back(std::move(candidate));
+            }
         }
     }
     return ips;
@@ -1819,13 +1899,12 @@ std::vector<SubnetBroadcastInfo> NetV3Transport::selectActiveSubnetBroadcasts(
     };
 
     bool any_non_virtual = false;
-    bool any_non_virtual_gateway = false;
     for (const auto& c : candidates) {
         if (scoreAdapterCandidate(c) < 0) continue;
         bool virt = c.is_virtual || isVirtualAdapterName(c.name);
         if (!virt) {
             any_non_virtual = true;
-            if (c.has_gateway) any_non_virtual_gateway = true;
+            break;
         }
     }
 
@@ -1833,7 +1912,6 @@ std::vector<SubnetBroadcastInfo> NetV3Transport::selectActiveSubnetBroadcasts(
         if (scoreAdapterCandidate(c) < 0) continue;
         bool virt = c.is_virtual || isVirtualAdapterName(c.name);
         if (any_non_virtual && virt) continue;
-        if (any_non_virtual_gateway && !c.has_gateway) continue;
 
         std::string bcast = c.broadcast_ip;
         if (bcast.empty()) {
@@ -1986,8 +2064,8 @@ HostProbeResult NetV3Transport::probeTcpHost(const std::string& ip, uint16_t por
 
     res.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     res.reachable = ok;
-    res.mac = lookupArpMac(ip);
     if (ok) {
+        res.mac = lookupArpMac(ip);
         res.hostname = resolveHostname(ip);
     } else {
         res.error_message = "TCP " + std::to_string(res.port) + " unreachable";

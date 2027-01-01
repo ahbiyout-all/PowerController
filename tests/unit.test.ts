@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -40,7 +41,25 @@ import {
   mergeBackupObjectLists,
   resolveBackupMergeStats,
 } from '../src/utils/backupHelpers';
-import { validateCommercialLicenseKeyServer } from '../server/licenseVerifier';
+import { validateCommercialLicenseKeyServer, validateEd25519LicenseKeyServer } from '../server/licenseVerifier';
+import { buildEnvelopeV31Gcm, verifyAndUnsealEnvelopeV31Gcm } from '../server/cryptoGcm';
+import {
+  clearOperatorBearerToken,
+  getOperatorAuthHeaders,
+  getOperatorBearerToken,
+  getOperatorUser,
+  setOperatorBearerToken,
+  setOperatorSession,
+} from '../src/utils/operatorSession';
+import {
+  isValidIsoDate,
+  normalizeScheduleExceptions,
+  evaluateDateException,
+} from '../src/utils/schedulerHolidays';
+import { evaluateAndAdvanceWebSchedules } from '../src/utils/webScheduleRunner';
+import { estimateEnergySavings, buildEnergyReportCsv } from '../src/utils/energyReport';
+import { createOperatorAuthManager } from '../server/operatorAuth';
+import { createFleetAuditLogger } from '../server/auditLog';
 import {
   choosePreferredHostname,
   DEFAULT_NETWORK_TCP_PORT,
@@ -94,6 +113,7 @@ import {
   enumerateSubnetBroadcasts,
   isIpInActiveLanSubnets,
   isVirtualInterfaceName,
+  parseWindowsRoutePrintGatewayIps,
   probeTcpPort,
   runPool,
   selectActiveSubnetBroadcasts,
@@ -1288,6 +1308,8 @@ test('TS-16-01: attachFleetWsUpgrade enforces CSWSH, handles RFC 6455 control fr
       cachedRulesByIp,
       activeSessions,
       securityManager,
+      operatorAuth: createOperatorAuthManager(tmpDir, path.join(tmpDir, 'operators.json'), () => securityManager.isMasterKeyRequired()),
+      auditLogger: createFleetAuditLogger(tmpDir, path.join(tmpDir, 'audit.jsonl')),
       updateRuntimeSiteSecret: (s) => securityManager.updateRuntimeSiteSecret(s),
       lanListeners: {
         startAll: () => {},
@@ -3489,6 +3511,8 @@ test('TS-39-02: Pass 3 server rules_sync cache preservation, scan custom port, p
       cachedRulesByIp,
       activeSessions,
       securityManager: secMgr,
+      operatorAuth: createOperatorAuthManager(tmpDir, path.join(tmpDir, 'operators.json'), () => secMgr.isMasterKeyRequired()),
+      auditLogger: createFleetAuditLogger(tmpDir, path.join(tmpDir, 'audit.jsonl')),
       updateRuntimeSiteSecret: () => undefined,
       lanListeners: {
         activeSessionPort: 0,
@@ -3576,7 +3600,7 @@ test('TS-40-01: v3.2.1 self-reflection audit regressions (clear cache, custom po
   const netMain = fs.readFileSync(path.join(root, 'cpp/apps/network_scheduler_main.cpp'), 'utf8');
   assert.match(netMain, /rec\.port > 0 \? rec\.port : 9988/);
   assert.match(netMain, /bool ack_has_rules_count = false;/);
-  assert.match(netMain, /if \(kind == "clear"\)\s*\{\s*rec\.rules_count = 0;\s*fleet\.cached_rules_by_ip\[item\.ip\] = "\[\]";/);
+  assert.match(netMain, /if \(kind == "clear"\)\s*\{\s*rec\.rules_count = 0;\s*fleet\.cached_rules_by_ip\[effective_ip\] = "\[\]";/);
 
   const pcMain = fs.readFileSync(path.join(root, 'cpp/apps/power_controller_main.cpp'), 'utf8');
   assert.match(pcMain, /showRuleNotificationModal30s\(r\.rule_name, r\.cmd, 15, is_shutdown_action\)/);
@@ -4268,4 +4292,418 @@ test('TS-48-01: Korean UTF-8 hostname protection, virtual NIC filtering, active 
   assert.equal(rulesByIp.get('192.168.219.105')?.length, 1);
   assert.equal(queue[0].targetIp, '192.168.219.105');
   assert.equal(absorbDuplicateHwidEntries(roster, rulesByIp, queue, activeSessions, '192.168.219.105', sharedHwid), 0);
+
+  // 5. Windows route print 0.0.0.0 parser extracts default gateway interface IPs cleanly across locales
+  const winRouteOut = [
+    '===========================================================================',
+    '활성 경로:',
+    '네트워크 대상    네트워크 마스크   게이트웨이      인터페이스       메트릭',
+    '          0.0.0.0          0.0.0.0    192.168.219.1  192.168.219.105     25',
+    '          0.0.0.0          0.0.0.0          0.0.0.0  172.27.144.1        99',
+    '    192.168.219.0    255.255.255.0         연결됨    192.168.219.105    281',
+    '===========================================================================',
+  ].join('\r\n');
+  const winGwIps = parseWindowsRoutePrintGatewayIps(winRouteOut);
+  assert.equal(winGwIps.size, 1);
+  assert.equal(winGwIps.has('192.168.219.105'), true);
+
+  // 6. Secondary physical NIC without gateway (isolated lab LAN) stays in broadcast list while virtual NICs remain excluded
+  const dualPhysical: AdapterCandidate[] = [
+    ...candidates,
+    { name: 'Ethernet 2', ip: '192.168.50.10', netmask: '255.255.255.0', broadcastIp: '192.168.50.255', mac: 'AA:BB:CC:DD:EE:02', hasGateway: false, isVirtual: false },
+  ];
+  const dualBcasts = selectActiveSubnetBroadcasts(dualPhysical);
+  assert.ok(dualBcasts.some(b => b.broadcastIp === '192.168.219.255'));
+  assert.ok(dualBcasts.some(b => b.broadcastIp === '192.168.50.255'));
+  assert.ok(!dualBcasts.some(b => b.broadcastIp === '172.27.159.255'));
+  assert.ok(!dualBcasts.some(b => b.broadcastIp === '192.168.56.255'));
+  assert.equal(selectPreferredInterface(dualPhysical, '한글PC-123').ip, '192.168.219.105');
 });
+
+// ============================================================================
+// TS-49: AES-256-GCM v3.1, Ed25519 PCR4 Licensing, Holidays & Energy Report
+// ============================================================================
+
+test('TS-49-01: AES-256-GCM v3.1 envelope round-trips, rejects tamper, and enforces clock skew', () => {
+  const secret = 'test-site-secret-for-gcm-v31-envelope';
+  const payload = JSON.stringify({ type: 'announce', message: '수업 종료 5분 전입니다', duration_sec: 30 });
+  const now = 1796100000;
+
+  const env = buildEnvelopeV31Gcm(payload, secret, 'PC30-AAAA-BBBB-CCCC', '192.168.0.10', now);
+  assert.equal(env.proto_ver, '3.1');
+  assert.equal(env.alg, 'aes-256-gcm');
+
+  const ok = verifyAndUnsealEnvelopeV31Gcm(env, secret, { overrideNowUtc: now + 10 });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.plaintextJson, payload);
+
+  // Tampering AAD metadata must fail authentication
+  const aadTampered = { ...env, target_ip: '192.168.0.11' };
+  assert.equal(verifyAndUnsealEnvelopeV31Gcm(aadTampered, secret, { overrideNowUtc: now }).ok, false);
+
+  // Wrong secret must fail
+  assert.equal(verifyAndUnsealEnvelopeV31Gcm(env, 'wrong-secret', { overrideNowUtc: now }).ok, false);
+
+  // Timestamp outside +/-300s skew window must fail
+  assert.equal(verifyAndUnsealEnvelopeV31Gcm(env, secret, { overrideNowUtc: now + 400 }).ok, false);
+});
+
+test('TS-49-02: Ed25519 PCR4 license verification validates signature, HWID, expiry, and missing key', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const hwid = 'PC30-1234-5678-9ABC';
+  const hwidCompact = 'PC30123456789ABC';
+
+  const signKey = (canonical: string) => {
+    const sig = crypto.sign(null, Buffer.from(canonical, 'utf8'), privateKey).toString('base64url');
+    return `${canonical}-${sig}`;
+  };
+
+  const validKey = signKey(`PCR4-PRO-50-20271231-${hwidCompact}`);
+  const now = new Date('2026-12-31T00:00:00Z');
+  const ok = validateCommercialLicenseKeyServer(validKey, hwid, 'ignored-legacy-secret', now, pubPem);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.tier, 'PRO');
+  assert.equal(ok.maxSeats, 50);
+  assert.equal(ok.scheme, 'PCR4-ED25519');
+  assert.equal(ok.expiresAt, '2027-12-31');
+
+  // HWID mismatch
+  const hwidMismatch = validateEd25519LicenseKeyServer(validKey, 'PC30-FFFF-EEEE-DDDD', pubPem, now);
+  assert.equal(hwidMismatch.valid, false);
+
+  // Expired
+  const expired = validateEd25519LicenseKeyServer(validKey, hwid, pubPem, new Date('2028-01-01T00:00:00Z'));
+  assert.equal(expired.valid, false);
+
+  // Tampered payload with original signature
+  const tampered = validKey.replace('PRO-50', 'ENT-0');
+  assert.equal(validateEd25519LicenseKeyServer(tampered, hwid, pubPem, now).valid, false);
+
+  // Missing public key
+  const noKey = validateEd25519LicenseKeyServer(validKey, hwid, '', now);
+  assert.equal(noKey.valid, false);
+});
+
+test('TS-49-03: Schedule holiday/exam-week exceptions evaluate skip and only windows accurately', () => {
+  assert.equal(isValidIsoDate('2026-12-31'), true);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+  assert.equal(isValidIsoDate('not-a-date'), false);
+
+  const normalized = normalizeScheduleExceptions([
+    { id: 'e1', label: 'Winter Break', startDate: '2026-12-24', endDate: '2026-12-26', mode: 'skip' },
+    { id: 'e2', label: 'Exam Only', startDate: '2026-12-10', endDate: '2026-12-15', mode: 'only' },
+    { id: 'bad', startDate: '2026-13-01', mode: 'skip' },
+    { id: 'clamp', startDate: '2026-12-20', endDate: '2026-12-18', mode: 'skip' },
+  ]);
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized.find(e => e.id === 'clamp')?.endDate, '2026-12-20');
+
+  assert.equal(evaluateDateException('2026-12-25', normalized).allowed, false);
+  assert.equal(evaluateDateException('2026-12-25', normalized).reason, 'skip_holiday');
+  assert.equal(evaluateDateException('2026-12-12', normalized).allowed, true);
+  assert.equal(evaluateDateException('2026-12-19', normalized).allowed, false);
+  assert.equal(evaluateDateException('2026-12-19', normalized).reason, 'outside_only_window');
+});
+
+test('TS-49-04: Energy savings calculator computes kWh, KRW, CO2, and CSV output', () => {
+  const res = estimateEnergySavings({
+    hostCount: 10,
+    avgActiveWatts: 100,
+    avgStandbyWatts: 0,
+    savedHoursPerDay: 10,
+    operatingDaysPerMonth: 20,
+    electricityRateKrwPerKwh: 150,
+  });
+  assert.equal(res.dailySavedKwh, 10);
+  assert.equal(res.monthlySavedKwh, 200);
+  assert.equal(res.yearlySavedKwh, 2400);
+  assert.equal(res.monthlySavedKrw, 30000);
+  assert.equal(res.yearlySavedKrw, 360000);
+  assert.ok(res.yearlyCo2Kg > 1000);
+
+  const csv = buildEnergyReportCsv(res);
+  assert.ok(csv.startsWith('\uFEFFmetric,value,unit'));
+  assert.ok(csv.includes('yearly_saved_energy,2400,kWh'));
+  assert.ok(csv.includes('yearly_saved_cost,360000,KRW'));
+});
+
+test('TS-50-01: 11-item audit fix parity (operatorSession, 0-host energy, announce/retry, WebView2 notices, C++ PCR4/Notice)', () => {
+  // 1. In-memory operator token store
+  clearOperatorBearerToken();
+  assert.equal(getOperatorBearerToken(), null);
+  assert.deepEqual(getOperatorAuthHeaders({ 'Content-Type': 'application/json' }), {
+    'Content-Type': 'application/json',
+  });
+  setOperatorBearerToken('  tok-123  ');
+  assert.equal(getOperatorBearerToken(), 'tok-123');
+  assert.deepEqual(getOperatorAuthHeaders({ 'Content-Type': 'application/json' }), {
+    'Content-Type': 'application/json',
+    Authorization: 'Bearer tok-123',
+  });
+  clearOperatorBearerToken();
+  assert.equal(getOperatorBearerToken(), null);
+
+  // 2. Energy report accurately computes 0 savings when 0 hosts are registered
+  const zeroReport = estimateEnergySavings({
+    hostCount: 0,
+    avgActiveWatts: 100,
+    avgStandbyWatts: 3,
+    savedHoursPerDay: 8,
+    operatingDaysPerMonth: 22,
+    electricityRateKrwPerKwh: 150,
+  });
+  assert.equal(zeroReport.assumptions.hostCount, 0);
+  assert.equal(zeroReport.monthlySavedKwh, 0);
+  assert.equal(zeroReport.yearlySavedKrw, 0);
+
+  // 3. Static parity checks for C++20 announce, Notice modal, and PCR4 message
+  const netSchedCpp = fs.readFileSync(path.join(process.cwd(), 'cpp/apps/network_scheduler_main.cpp'), 'utf8');
+  assert.match(netSchedCpp, /else if \(kind == "announce"\) wire_type = "announce";/);
+  assert.match(netSchedCpp, /duration_sec/);
+
+  const wv2HostCpp = fs.readFileSync(path.join(process.cwd(), 'cpp/src/win32_webview2_host.cpp'), 'utf8');
+  assert.match(wv2HostCpp, /Notice from Network Control Tower/);
+  assert.match(wv2HostCpp, /PowerController v3\.0 — Notice/);
+
+  const licCpp = fs.readFileSync(path.join(process.cwd(), 'cpp/src/license_engine.cpp'), 'utf8');
+  assert.match(licCpp, /clean\.rfind\("PCR4-", 0\) == 0/);
+  assert.match(licCpp, /standalone C\+\+20 supports PCR3 keys only/);
+
+  // 4. WebView2 announce/retry/session-sync & Express-only drawer notices
+  const fleetHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useLabNetworkFleet.ts'), 'utf8');
+  assert.match(fleetHook, /setOperatorBearerToken\(authBearerToken\)/);
+  assert.match(fleetHook, /duration_sec: opts\.durationSec \?\? 30/);
+  assert.match(fleetHook, /message: opts\.message,\s*durationSec: opts\.durationSec,/);
+
+  for (const rel of [
+    'src/hooks/useCommercialSecurity.ts',
+    'src/hooks/useDesktopHostPrefs.ts',
+    'src/components/DesktopSettingsModal.tsx',
+    'src/components/DesktopNetworkSchedulerWindow.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.match(src, /getOperatorAuthHeaders\(/, `Expected getOperatorAuthHeaders in ${rel}`);
+  }
+
+  const auditDrawer = fs.readFileSync(path.join(process.cwd(), 'src/components/fleet/FleetAuditLogDrawer.tsx'), 'utf8');
+  assert.match(auditDrawer, /isCppWebView2Runtime\(\)/);
+  assert.match(auditDrawer, /onOpenAuth/);
+
+  const authDrawer = fs.readFileSync(path.join(process.cwd(), 'src/components/fleet/FleetOperatorAuthDrawer.tsx'), 'utf8');
+  assert.match(authDrawer, /isCppWebView2Runtime\(\)/);
+
+  const energyDrawer = fs.readFileSync(path.join(process.cwd(), 'src/components/fleet/FleetEnergyReportDrawer.tsx'), 'utf8');
+  assert.doesNotMatch(energyDrawer, /Math\.max\(hostCount,\s*1\)/);
+  assert.match(energyDrawer, /avgStandbyWatts/);
+
+  const desktopRules = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopRulesAndEco.ts'), 'utf8');
+  assert.match(desktopRules, /evaluateDateException\(/);
+  assert.match(desktopRules, /SCHEDULE_EXCEPTIONS_EVENT/);
+});
+
+test('TS-51-01: 6-item batch fix parity (operatorSession user persistence, master-key bootstrap, RBAC receiver revert, Desktop exceptions UI, Web restore C++ sync, C++ tray Smart Guard)', async () => {
+  // 1. In-memory operator session preserves token + user and clears cleanly
+  clearOperatorBearerToken();
+  assert.equal(getOperatorUser(), null);
+  setOperatorSession('  tok-abc  ', { username: 'admin1', role: 'admin' });
+  assert.equal(getOperatorBearerToken(), 'tok-abc');
+  assert.deepEqual(getOperatorUser(), { username: 'admin1', role: 'admin' });
+  clearOperatorBearerToken();
+  assert.equal(getOperatorBearerToken(), null);
+  assert.equal(getOperatorUser(), null);
+
+  // 2. createOperatorAuthManager enforces masterKeyVerified when master key is configured
+  const tmpDir = fs.mkdtempSync(path.join(process.cwd(), '.tmp-auth-master-'));
+  try {
+    const authMgr = createOperatorAuthManager(
+      tmpDir,
+      path.join(tmpDir, 'operator_users.json'),
+      () => true
+    );
+    const rejected = authMgr.setupInitialAdmin('admin1', 'StrongPassword!123');
+    assert.equal(rejected.ok, false);
+    if (!rejected.ok) {
+      assert.equal(rejected.status, 403);
+    }
+
+    const accepted = authMgr.setupInitialAdmin('admin1', 'StrongPassword!123', { masterKeyVerified: true });
+    assert.equal(accepted.ok, true);
+    if (accepted.ok) {
+      assert.ok(accepted.session.token.length > 10);
+      assert.equal(accepted.user.role, 'admin');
+    }
+
+    const repeat = authMgr.setupInitialAdmin('admin2', 'StrongPassword!123', { masterKeyVerified: true });
+    assert.equal(repeat.ok, false);
+    if (!repeat.ok) {
+      assert.equal(repeat.status, 409);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. RBAC 401/403 revert & toast parity across security & draft hooks
+  const secHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useCommercialSecurity.ts'), 'utf8');
+  assert.match(secHook, /setNetworkReceiveEnabled\(!enabled\)/);
+  assert.match(secHook, /triggerNotification\([^)]*'error'\)/);
+
+  const prefsHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useDesktopHostPrefs.ts'), 'utf8');
+  assert.match(prefsHook, /setInternalNetworkReceive\(!enabled\)/);
+  assert.match(prefsHook, /showInAppToast\(/);
+
+  const draftHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useWebSettingsDraft.ts'), 'utf8');
+  assert.match(draftHook, /if\s*\(receiveOk === false\)\s*\{\s*return;\s*\}/);
+
+  // 4. Desktop Scheduler UI includes ScheduleExceptionsCard & syncs exceptions
+  const desktopTabs = fs.readFileSync(path.join(process.cwd(), 'src/components/DesktopSchedulerHistoryTabs.tsx'), 'utf8');
+  assert.match(desktopTabs, /ScheduleExceptionsCard/);
+
+  const webSync = fs.readFileSync(path.join(process.cwd(), 'src/hooks/useWebRuntimeSync.ts'), 'utf8');
+  assert.match(webSync, /save_rules/);
+  assert.match(webSync, /save_agent_prefs/);
+  assert.match(webSync, /save_schedule_exceptions/);
+  assert.match(webSync, /save_pre_shutdown_guards/);
+
+  const guardHook = fs.readFileSync(path.join(process.cwd(), 'src/hooks/usePreShutdownGuards.ts'), 'utf8');
+  assert.match(guardHook, /get_pre_shutdown_guards/);
+  assert.match(guardHook, /save_pre_shutdown_guards/);
+  assert.match(guardHook, /BACKUP_RESTORED_EVENT/);
+
+  // 5. C++ host implements holiday exceptions & tray-mode Smart Guard RPCs and evaluators
+  const pcMainCpp = fs.readFileSync(path.join(process.cwd(), 'cpp/apps/power_controller_main.cpp'), 'utf8');
+  assert.match(pcMainCpp, /get_schedule_exceptions/);
+  assert.match(pcMainCpp, /save_schedule_exceptions/);
+  assert.match(pcMainCpp, /get_pre_shutdown_guards/);
+  assert.match(pcMainCpp, /save_pre_shutdown_guards/);
+  assert.match(pcMainCpp, /evaluateScheduleDateException/);
+  assert.match(pcMainCpp, /evaluateGuardTelemetryCpp/);
+});
+
+test('TS-53-01: persistent web scheduler, visible-window Smart Guard + guard_defers_used sync, web alarm clock settings & DesktopSettingsModal cancel revert', () => {
+  const root = process.cwd();
+
+  // 1. Web background schedule runner evaluates once/daily/weekly/interval, sorts non-destructive first, and disables once rules
+  const now = new Date(2026, 11, 28, 22, 15, 10); // Mon Dec 28 2026 22:15:10
+  const lastFired: Record<string, string> = {};
+  const rules = [
+    {
+      id: 'r-shutdown',
+      label: 'Daily Shutdown',
+      type: 'daily' as const,
+      mode: 'shutdown' as const,
+      time: '22:15',
+      forceCloseApps: true,
+      warningNotification: true,
+      isActive: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: 'r-alarm-once',
+      label: 'One-Time Alarm',
+      type: 'once' as const,
+      mode: 'alarm' as const,
+      date: '2026-12-28',
+      time: '22:15',
+      forceCloseApps: false,
+      warningNotification: true,
+      isActive: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: 'r-weekly-blocked',
+      label: 'Holiday Skipped',
+      type: 'weekly' as const,
+      mode: 'sleep' as const,
+      time: '22:15',
+      days: [1],
+      forceCloseApps: false,
+      warningNotification: true,
+      isActive: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+  const exceptions = [
+    { id: 'exc1', startDate: '2026-12-28', endDate: '2026-12-28', mode: 'skip' as const, label: 'Day Off' },
+  ];
+  const res = evaluateAndAdvanceWebSchedules(rules, exceptions, now, lastFired, 'en');
+  assert.equal(res.listChanged, true);
+  // Once rule ignores skip exception; daily & weekly recurring rules are skipped by holiday exception
+  assert.equal(res.triggeredRules.length, 1);
+  assert.equal(res.triggeredRules[0].id, 'r-alarm-once');
+  assert.equal(res.updatedRules.find((r) => r.id === 'r-alarm-once')?.isActive, false);
+
+  // Non-destructive ordering when multiple rules fire without holiday block
+  const res2 = evaluateAndAdvanceWebSchedules(rules, [], now, {}, 'ko');
+  assert.equal(res2.triggeredRules.length, 3);
+  assert.equal(res2.triggeredRules[0].mode, 'alarm');
+
+  // App.tsx mounts persistent web runner & WebExplorerWindow delegates internal runner
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /useWebScheduleRunner\(/);
+  assert.match(appSrc, /disableInternalScheduleRunner=\{!isDesktopShellActive\}/);
+
+  // 2. C++ host evaluates Smart Guard on scheduled rules even when visible, and syncs guard_defers_used bidirectionally
+  const cppMain = fs.readFileSync(path.join(root, 'cpp/apps/power_controller_main.cpp'), 'utf8');
+  assert.match(cppMain, /\\"guard_defers_used\\":\s*"\s*<<\s*state\.guard_defers_used/);
+  assert.match(cppMain, /if\s*\(guard_cfg_snap\.enabled\)\s*\{\s*for\s*\(const auto&\s*r\s*:\s*to_trigger\)/);
+  assert.doesNotMatch(cppMain, /if\s*\(host_owns_countdown\s*&&\s*isGuardApplicableMode\(r\.cmd\)/);
+  assert.match(cppMain, /jsonExtractInt64\(rpc_json,\s*"guard_defers_used"\)/);
+  assert.match(cppMain, /\\"defer_source\\":\\"rule\\"/);
+
+  const hostSyncSrc = fs.readFileSync(path.join(root, 'src/hooks/useDesktopHostSync.ts'), 'utf8');
+  assert.match(hostSyncSrc, /guard_defers_used/);
+  assert.match(hostSyncSrc, /onApplyHostDeferralNotice/);
+  assert.match(hostSyncSrc, /onSyncGuardDefersUsed/);
+
+  // 3. Web Settings includes AlarmClockOptionsCard and deep-checks alarmClockSettings dirtiness
+  const webSysSrc = fs.readFileSync(path.join(root, 'src/components/settings/WebSettingsSystemSections.tsx'), 'utf8');
+  assert.match(webSysSrc, /AlarmClockOptionsCard/);
+  const baseDraft: DraftSettingsState = {
+    theme: 'beige',
+    soundTheme: 'classic',
+    soundVolume: 80,
+    soundFeedbackEnabled: true,
+    showCurrentTimeCompact: true,
+    widgetOpacity: 95,
+    mainOpacity: 100,
+    selectedFont: 'font-sans',
+    graceSeconds: 60,
+    hourlyChime: false,
+    startupTasksAlert: true,
+    lowBatteryAlert: true,
+    powerSavingMode: false,
+    widgetDesign: 'standard',
+    widgetWidth: 320,
+    clockFontSize: 12,
+    timerFontSize: 24,
+    forceCloseEnabled: true,
+    idleLockEnabled: false,
+    idleLockMinutes: 5,
+    networkReceiveEnabled: true,
+    hostAuthToken: '',
+    alarmClockSettings: { ...DEFAULT_ALARM_CLOCK_SETTINGS },
+  };
+  assert.equal(
+    isWebSettingsDirty({ ...baseDraft, alarmClockSettings: { ...DEFAULT_ALARM_CLOCK_SETTINGS } }, baseDraft),
+    false
+  );
+  assert.equal(
+    isWebSettingsDirty(
+      { ...baseDraft, alarmClockSettings: { ...DEFAULT_ALARM_CLOCK_SETTINGS, enabled: true } },
+      { ...baseDraft, alarmClockSettings: { ...DEFAULT_ALARM_CLOCK_SETTINGS, enabled: false } }
+    ),
+    true
+  );
+
+  // 4. DesktopSettingsModal stages draft edits and only commits changes on Apply & Save
+  const desktopSettingsSrc = fs.readFileSync(path.join(root, 'src/components/DesktopSettingsModal.tsx'), 'utf8');
+  assert.match(desktopSettingsSrc, /baselineRef/);
+  assert.match(desktopSettingsSrc, /patchDraft\(/);
+  assert.match(desktopSettingsSrc, /handleApplyAndSave/);
+  assert.match(desktopSettingsSrc, /handleCancel/);
+});
+
+
+
+

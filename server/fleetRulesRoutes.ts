@@ -22,6 +22,8 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
     fleetRoster,
     cachedRulesByIp,
     securityManager,
+    operatorAuth,
+    auditLogger,
     saveRosterToDisk,
     enqueuePendingCommand,
     sendSessionFrame,
@@ -31,7 +33,7 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
 
   const getRuntimeSiteSecret = () => securityManager.getRuntimeSiteSecret();
 
-  router.post('/api/fleet/rules', async (req, res) => {
+  router.post('/api/fleet/rules', operatorAuth.requireRole('viewer'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     if (!isAllowedLanIpv4(body.ip)) {
       res.status(400).json({ ok: false, message: '유효한 LAN IPv4 주소가 필요합니다.' });
@@ -55,7 +57,7 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
     res.json({ ok: false, offline: true, ip, rules: cachedRulesByIp.get(ip) || [], message: ack.message });
   });
 
-  router.post('/api/fleet/rules/sync', async (req, res) => {
+  router.post('/api/fleet/rules/sync', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     if (!isAllowedLanIpv4(body.ip)) {
       res.status(400).json({ ok: false, message: '유효한 LAN IPv4 주소가 필요합니다.' });
@@ -195,7 +197,7 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
     res.status(502).json({ ok: false, message: ack.message });
   });
 
-  router.post('/api/fleet/timer-control', async (req, res) => {
+  router.post('/api/fleet/timer-control', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawList = Array.isArray(body.targets) ? body.targets : body.ip ? [body.ip] : [];
     const rawIps = rawList.map(t =>
@@ -251,6 +253,16 @@ export function registerFleetRulesRoutes(router: express.Router, ctx: FleetRoute
       }
     });
     saveRosterToDisk();
+    const actor = operatorAuth.getActorLabel(req);
+    auditLogger.record({
+      actor: actor.actor,
+      role: actor.role,
+      action: `timer.${action}`,
+      targets,
+      outcome: delivered === targets.length ? 'ok' : delivered > 0 ? 'partial' : 'failed',
+      detail: `Timer control ${action}: ${delivered} delivered, ${queued} queued`,
+      clientIp: req.ip,
+    });
     broadcastWsEvent({ event: 'fleet_update' });
     res.json({ ok: true, delivered, queued, hosts: Array.from(fleetRoster.values()) });
   });

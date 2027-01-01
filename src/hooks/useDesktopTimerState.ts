@@ -61,6 +61,8 @@ export function useDesktopTimerState({
     defersUsedRef,
     liveEvaluation: guardEvaluation,
     recordAutoDefer,
+    syncDeferState,
+    applyHostDeferralNotice,
     resetDeferralSession,
     dismissDeferralBanner,
   } = usePreShutdownGuards(systemStatus, powerMode);
@@ -247,6 +249,7 @@ export function useDesktopTimerState({
         timer_paused: false,
         remaining_seconds: deferSec,
         active_mode: targetMode === 'restart' ? 'reboot' : targetMode,
+        guard_defers_used: count,
       });
     }
 
@@ -430,7 +433,11 @@ export function useDesktopTimerState({
         ? computeScheduleCountdownSeconds(inputH, inputM)
         : (() => {
             const total = inputH * 3600 + inputM * 60 + inputS;
-            return total > 0 ? total : 30 * 60;
+            if (total > 0) return total;
+            setInputH(0);
+            setInputM(30);
+            setInputS(0);
+            return 30 * 60;
           })();
     setRemainingSeconds(nextTotal);
     setTotalSeconds(nextTotal);
@@ -458,6 +465,7 @@ export function useDesktopTimerState({
           timer_paused: isTimerPaused,
           remaining_seconds: nextRem,
           active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+          guard_defers_used: defersUsedRef.current,
         });
       }
     }
@@ -487,6 +495,7 @@ export function useDesktopTimerState({
           timer_paused: isTimerPaused,
           remaining_seconds: safeSec,
           active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+          guard_defers_used: defersUsedRef.current,
         });
       }
     } else {
@@ -514,6 +523,7 @@ export function useDesktopTimerState({
         timer_paused: false,
         remaining_seconds: 0,
         active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+        guard_defers_used: 0,
       });
     }
     void triggerActionDone();
@@ -545,6 +555,58 @@ export function useDesktopTimerState({
       }
     );
     return true;
+  };
+
+  const triggerRulePreview = (mode: typeof powerMode, ruleName: string) => {
+    const ts = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
+    if (mode === 'alarm') {
+      soundEngine.play(currentSoundTheme, 'timerAlarm');
+      setLogs(prev => [
+        isEn
+          ? `[${ts}] [Schedule Alarm] '${ruleName}' alarm triggered.`
+          : `[${ts}] [예약 알람 실행] '${ruleName}' 알람 규칙이 울렸습니다.`,
+        ...prev.slice(0, 49),
+      ]);
+      showInAppToast(L(`예약 알람 [${ruleName}] 이 울렸습니다.`, `Scheduled alarm [${ruleName}] triggered.`));
+      return;
+    }
+    if (isTimerRunning && remainingSecondsRef.current > 0) {
+      setLogs(prev => [
+        isEn
+          ? `[${ts}] [Schedule Preview] Skipped '${ruleName}' (${mode}) because another timer is already active.`
+          : `[${ts}] [예약 미리보기 건너뜀] 실행 중인 타이머가 있어 '${ruleName}' (${mode}) 실행을 보류했습니다.`,
+        ...prev.slice(0, 49),
+      ]);
+      showInAppToast(
+        L(
+          `실행 중인 타이머가 있어 예약 규칙 [${ruleName}] 미리보기를 건너뛰었습니다.`,
+          `Skipped rule preview [${ruleName}] because another timer is active.`
+        )
+      );
+      return;
+    }
+    resetDeferralSession();
+    setPowerMode(mode);
+    const previewGraceSec = 10;
+    targetEndMsRef.current = Date.now() + previewGraceSec * 1000;
+    prevDesktopSecRef.current = previewGraceSec;
+    setTotalSeconds(previewGraceSec);
+    setRemainingSeconds(previewGraceSec);
+    setIsTimerPaused(false);
+    setIsTimerRunning(true);
+    playSoundEffect('warningTick');
+    setLogs(prev => [
+      isEn
+        ? `[${ts}] [Schedule Preview] '${ruleName}' started 10s countdown (${mode}).`
+        : `[${ts}] [예약 미리보기 실행] '${ruleName}' 10초 사전 경고 카운트다운 시작 (${mode}).`,
+      ...prev.slice(0, 49),
+    ]);
+    showInAppToast(
+      L(
+        `예약 규칙 [${ruleName}] 실행 — 10초 후 ${mode} (취소 가능)`,
+        `Rule [${ruleName}] triggered — ${mode} in 10s (cancellable)`
+      )
+    );
   };
 
   return {
@@ -581,8 +643,13 @@ export function useDesktopTimerState({
     updateGuardConfig,
     guardEvaluation,
     deferNotice,
+    defersUsedRef,
+    syncDeferState,
+    applyHostDeferralNotice,
+    resetDeferralSession,
     dismissDeferralBanner,
     overrideExecuteNow,
     checkAndDeferRule,
+    triggerRulePreview,
   };
 }

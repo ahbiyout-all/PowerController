@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { AppLang } from '../utils/i18n';
 import { invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole } from '../utils/cppWebViewBridge';
+import { getOperatorAuthHeaders } from '../utils/operatorSession';
 import { SoundEffectTrigger } from './DesktopControlTab';
 
 const LabNetworkFleetPanel = React.lazy(() => import('./LabNetworkFleetPanel'));
@@ -309,7 +310,10 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                           } else {
                             const res = await fetch('/api/fleet/poll', {
                               method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: {
+                                'Content-Type': 'application/json',
+                                ...getOperatorAuthHeaders(),
+                              },
                               body: JSON.stringify({ targets: ['127.0.0.1'] }),
                             });
                             const data = await res.json();
@@ -366,7 +370,7 @@ export const DesktopNetworkSchedulerWindow: React.FC<DesktopNetworkSchedulerWind
                           } else {
                             const res = await fetch('/api/fleet/security', {
                               method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: getOperatorAuthHeaders({ 'Content-Type': 'application/json' }),
                               body: JSON.stringify({
                                 siteSecret: nextToken,
                                 masterKey: masterRecoveryKey.trim() || undefined,

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Star, Plus, Trash2, Edit2, ShieldAlert, Clock, Power, Play, RotateCw, Moon, Laptop, LogOut } from 'lucide-react';
 import { FavoritePreset, PowerMode, ThemeType } from '../types';
 import { useBackupRestoreSync } from '../hooks/useBackupRestoreSync';
+import { generateUniqueRuleId } from '../utils/uxHelpers';
 
 interface FavoritesProps {
   onFavSelect: (mode: PowerMode, durationSeconds: number) => void;
@@ -152,7 +153,7 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
       resetFavForm();
     } else {
       const newFav: FavoritePreset = {
-        id: `fav-${Date.now()}`,
+        id: generateUniqueRuleId('fav'),
         label: trimmedLabel,
         mode: newMode,
         durationSeconds: totalSeconds
@@ -279,9 +280,9 @@ export default function FavoritesManager({ onFavSelect, lang = 'ko', theme = 'be
                   type="number"
                   id="input-fav-h"
                   min={0}
-                  max={23}
+                  max={99}
                   value={hours}
-                  onChange={(e) => setHours(Math.min(23, Math.max(0, parseInt(e.target.value, 10) || 0)))}
+                  onChange={(e) => setHours(Math.min(99, Math.max(0, parseInt(e.target.value, 10) || 0)))}
                   className={`w-12 text-center text-xs p-1 rounded-md border focus:outline-none ${currentFavTheme.input}`}
                 />
                 <span className="text-[9px] text-gray-400 mt-0.5">{lang === 'en' ? 'Hours' : '시간'}</span>

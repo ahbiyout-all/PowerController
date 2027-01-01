@@ -6,6 +6,7 @@ import type { CommercialLicenseModal as CommercialLicenseModalType } from './Com
 import type { LicenseTermsModal as LicenseTermsModalType } from './LicenseTermsModal';
 import type { NativeAppRole } from '../utils/cppWebViewBridge';
 import type { AppLang } from '../utils/i18n';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
 import type { ThemeType, SoundTheme, LabDevice } from '../types';
 
 type CommercialProps = React.ComponentProps<typeof CommercialLicenseModalType>;
@@ -47,7 +48,12 @@ interface DesktopShellLayoutProps {
   onAppendRemoteLog: DesktopViewProps['onAppendRemoteLog'];
   onClearRemoteLogs: DesktopViewProps['onClearRemoteLogs'];
   networkReceive: boolean;
-  onNetworkReceiveChange: (enabled: boolean) => void;
+  onNetworkReceiveChange: (enabled: boolean) => boolean | void | Promise<boolean | void>;
+  onForceCloseChange?: (enabled: boolean) => void;
+  onPowerSavingChange?: (enabled: boolean) => void;
+  onIdleLockEnabledChange?: (enabled: boolean) => void;
+  onIdleLockMinutesChange?: (minutes: number) => void;
+  onAlarmClockSettingsChange?: (next: AlarmClockSettings) => void;
   hostAuthToken: string;
   onHostAuthTokenChange: (v: string) => void;
   schedulerAuthToken: string;
@@ -107,6 +113,11 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
   onClearRemoteLogs,
   networkReceive,
   onNetworkReceiveChange,
+  onForceCloseChange,
+  onPowerSavingChange,
+  onIdleLockEnabledChange,
+  onIdleLockMinutesChange,
+  onAlarmClockSettingsChange,
   hostAuthToken,
   onHostAuthTokenChange,
   schedulerAuthToken,
@@ -167,6 +178,11 @@ export const DesktopShellLayout: React.FC<DesktopShellLayoutProps> = ({
         onClearRemoteLogs={onClearRemoteLogs}
         networkReceive={networkReceive}
         onNetworkReceiveChange={onNetworkReceiveChange}
+        onForceCloseChange={onForceCloseChange}
+        onPowerSavingChange={onPowerSavingChange}
+        onIdleLockEnabledChange={onIdleLockEnabledChange}
+        onIdleLockMinutesChange={onIdleLockMinutesChange}
+        onAlarmClockSettingsChange={onAlarmClockSettingsChange}
         hostAuthToken={hostAuthToken}
         onHostAuthTokenChange={onHostAuthTokenChange}
         schedulerAuthToken={schedulerAuthToken}

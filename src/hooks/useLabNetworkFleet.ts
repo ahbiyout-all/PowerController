@@ -9,6 +9,7 @@ import {
 import { AppLang } from '../utils/i18n';
 import { enforceSeatQuota } from '../utils/licenseV3';
 import { invokeCppHostRpc, isCppWebView2Runtime } from '../utils/cppWebViewBridge';
+import { setOperatorBearerToken } from '../utils/operatorSession';
 import {
   LAB_SCHEDULE_PROFILES,
   type BackendHostItem,
@@ -31,6 +32,7 @@ export interface UseLabNetworkFleetParams {
   onAppendConsoleLog?: (line: string) => void;
   onClearConsoleLogs?: () => void;
   authToken?: string;
+  authBearerToken?: string;
   licenseInfo?: LicenseInfo;
   onOpenCommercialLicense?: () => void;
   onToast?: (msg: string, type?: 'success' | 'info' | 'error') => void;
@@ -48,6 +50,7 @@ export function useLabNetworkFleet({
   onAppendConsoleLog,
   onClearConsoleLogs,
   authToken = '',
+  authBearerToken = '',
   licenseInfo,
   onOpenCommercialLicense,
   onToast,
@@ -82,12 +85,19 @@ export function useLabNetworkFleet({
     batchRunningRef.current = batchRunning;
   }, [batchRunning]);
 
+  useEffect(() => {
+    setOperatorBearerToken(authBearerToken);
+  }, [authBearerToken]);
+
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0, ok: 0, fail: 0, label: '' });
   const [lastBatchAction, setLastBatchAction] = useState<{
     label: string;
-    kind: 'power' | 'profile' | 'poll' | 'clear';
+    kind: 'power' | 'profile' | 'poll' | 'clear' | 'announce';
     cmd?: string;
+    message?: string;
+    durationSec?: number;
     rulesAdded?: number;
+    profileRules?: { name: string; cmd: string; time: string; days_csv: string }[];
   } | null>(null);
 
   const [sortBy, setSortBy] = useState<'seatNo' | 'ip' | 'status' | 'rulesCount'>('seatNo');
@@ -218,8 +228,10 @@ export function useLabNetworkFleet({
       label: string,
       targetList: string[],
       opts: {
-        kind: 'power' | 'profile' | 'poll' | 'clear';
+        kind: 'power' | 'profile' | 'poll' | 'clear' | 'announce';
         cmd?: string;
+        message?: string;
+        durationSec?: number;
         rulesAdded?: number;
         profileRules?: { name: string; cmd: string; time: string; days_csv: string }[];
         silent?: boolean;
@@ -258,7 +270,15 @@ export function useLabNetworkFleet({
 
       if (!opts.silent) {
         onPlaySound?.(opts.cmd === 'alarm' ? 'timerAlarm' : 'actionSuccess');
-        setLastBatchAction({ label, kind: opts.kind, cmd: opts.cmd, rulesAdded: opts.rulesAdded });
+        setLastBatchAction({
+          label,
+          kind: opts.kind,
+          cmd: opts.cmd,
+          message: opts.message,
+          durationSec: opts.durationSec,
+          rulesAdded: opts.rulesAdded,
+          profileRules: opts.profileRules ? opts.profileRules.map(r => ({ ...r })) : undefined,
+        });
       }
       setBatchRunning(true);
       batchRunningRef.current = true;
@@ -296,6 +316,12 @@ export function useLabNetworkFleet({
               kind: opts.kind,
               rule_name: label,
               rules_added: opts.profileRules?.length || opts.rulesAdded || 1,
+              ...(opts.kind === 'announce'
+                ? {
+                    message: opts.message || label,
+                    duration_sec: opts.durationSec ?? 30,
+                  }
+                : {}),
               ...(opts.profileRules ? { rules: opts.profileRules } : {}),
             },
             Math.max(5000, targetList.length * 150)
@@ -378,11 +404,17 @@ export function useLabNetworkFleet({
         const endpoint = opts.kind === 'poll' ? '/api/fleet/poll' : '/api/fleet/dispatch';
         const res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({
             targets: targetList,
             kind: opts.kind,
             cmd: opts.cmd || 'alarm',
+            ...(opts.kind === 'announce'
+              ? { message: opts.message || label, durationSec: opts.durationSec ?? 30 }
+              : {}),
             ruleName: label,
             rulesAdded: opts.profileRules?.length || opts.rulesAdded || 1,
             ...(opts.profileRules
@@ -460,7 +492,7 @@ export function useLabNetworkFleet({
         batchRunningRef.current = false;
       }
     },
-    [L, appendLog, authToken, getPortForIp, licenseInfo, onOpenCommercialLicense, onPlaySound, onToast, setDevices]
+    [L, appendLog, authBearerToken, authToken, getPortForIp, licenseInfo, onOpenCommercialLicense, onPlaySound, onToast, setDevices]
   );
 
   useEffect(() => {
@@ -539,7 +571,10 @@ export function useLabNetworkFleet({
       } else {
         const res = await fetch('/api/fleet/wol', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({
             targets: targets.map(t => ({ ip: t.ip, mac: t.mac })),
             stepMs: wolStepMs,
@@ -588,6 +623,7 @@ export function useLabNetworkFleet({
   const roster = useFleetRosterActions({
     L,
     authToken,
+    authBearerToken,
     gridCols,
     devices,
     selectedIps,
@@ -609,6 +645,7 @@ export function useLabNetworkFleet({
 
   const remote = useFleetRemoteActions({
     L,
+    authBearerToken,
     selectedIps,
     getPortForIp,
     setDevices,
@@ -636,6 +673,7 @@ export function useLabNetworkFleet({
   return {
     L,
     devices,
+    setDevices,
     selectedIps,
     setSelectedIps,
     localInterface: realtime.localInterface,

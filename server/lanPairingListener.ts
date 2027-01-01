@@ -48,6 +48,12 @@ export function startPairingTcpListener(
             const sess = ctx.pairingSessions.get(reqId);
             if (!sess) {
               respObj = { ok: false, message: 'Unknown pairing request ID' };
+            } else if (sess.status !== 'awaiting_approval') {
+              respObj = {
+                ok: false,
+                status: sess.status,
+                message: 'Pairing request is no longer awaiting approval',
+              };
             } else if (sess.expiresUtc > 0 && Math.floor(Date.now() / 1000) > sess.expiresUtc) {
               sess.status = 'expired';
               sess.message = 'Pairing request expired';
@@ -63,6 +69,8 @@ export function startPairingTcpListener(
                 expires_utc: sess.expiresUtc,
               });
               respObj = { ok: false, status: 'expired', message: 'Pairing request expired' };
+            } else if (sess.clientHwid && clientHwid !== sess.clientHwid) {
+              respObj = { ok: false, message: 'Client HWID mismatch for pairing request' };
             } else if (!approved) {
               sess.status = 'declined';
               sess.message = 'Client declined pairing';
@@ -78,6 +86,8 @@ export function startPairingTcpListener(
                 expires_utc: sess.expiresUtc,
               });
               respObj = { ok: true, status: 'declined' };
+            } else if (sess.clientPubkeyHex && clientPub.toLowerCase() !== sess.clientPubkeyHex.toLowerCase()) {
+              respObj = { ok: false, message: 'Client public key mismatch for pairing request' };
             } else {
               const sharedX = computeEcdhP256SharedSecretHex(sess.ecdh, clientPub);
               if (!sharedX) {

@@ -10,8 +10,10 @@ import {
 } from '../utils/fleetRosterUtils';
 
 export interface FleetBatchActionOpts {
-  kind: 'power' | 'profile' | 'poll' | 'clear';
+  kind: 'power' | 'profile' | 'poll' | 'clear' | 'announce';
   cmd?: string;
+  message?: string;
+  durationSec?: number;
   rulesAdded?: number;
   profileRules?: { name: string; cmd: string; time: string; days_csv: string }[];
   silent?: boolean;
@@ -37,9 +39,12 @@ export interface FleetHostMatrixProps {
   batchProgress: { done: number; total: number; ok: number; fail: number; label: string };
   lastBatchAction: {
     label: string;
-    kind: 'power' | 'profile' | 'poll' | 'clear';
+    kind: 'power' | 'profile' | 'poll' | 'clear' | 'announce';
     cmd?: string;
+    message?: string;
+    durationSec?: number;
     rulesAdded?: number;
+    profileRules?: { name: string; cmd: string; time: string; days_csv: string }[];
   } | null;
   onToggleSelectIp: (ip: string) => void;
   onToggleSelectAllVisible?: () => void;

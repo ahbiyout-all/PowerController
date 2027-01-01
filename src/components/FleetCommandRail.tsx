@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Copy,
   FileSpreadsheet,
+  Megaphone,
   Monitor,
   Moon,
   Pause,
@@ -15,6 +16,7 @@ import {
   RotateCw,
   Send,
   Square,
+  Stethoscope,
   Terminal,
   Zap,
 } from 'lucide-react';
@@ -50,6 +52,8 @@ export interface FleetCommandRailProps {
   onOpenRemoteRules: (ip: string) => void;
   onSelectedProfileIdChange: (profileId: string) => void;
   onClearConsoleLogs: () => void;
+  onDiagnoseWol?: () => void;
+  onVerifyState?: (expected: 'online' | 'offline') => void;
 }
 
 export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
@@ -78,6 +82,8 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
   onOpenRemoteRules,
   onSelectedProfileIdChange,
   onClearConsoleLogs,
+  onDiagnoseWol,
+  onVerifyState,
 }) => {
   const isEn = lang === 'en';
   const L = (ko: string, en: string) => (isEn ? en : ko);
@@ -86,7 +92,17 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
     label: string;
     cmd: 'shutdown' | 'reboot' | 'sleep';
   } | null>(null);
+  const [announceText, setAnnounceText] = useState('');
   const [copiedLogs, setCopiedLogs] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!armedBatchAction) return;
@@ -117,8 +133,18 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
     try {
       await navigator.clipboard?.writeText(consoleLogs.join('\n'));
       setCopiedLogs(true);
-      setTimeout(() => setCopiedLogs(false), 1600);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedLogs(false);
+      }, 1600);
     } catch {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
       setCopiedLogs(false);
     }
   };
@@ -227,6 +253,41 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
             <span>{L('순차 WOL 기상', 'Staggered WOL')}</span>
           </button>
         </div>
+
+        {(onDiagnoseWol || onVerifyState) && (
+          <div className={`flex flex-wrap items-center gap-1.5 pt-1.5 border-t ${dividerBorder}`}>
+            {onDiagnoseWol && (
+              <button
+                type="button"
+                onClick={onDiagnoseWol}
+                className={`flex-1 px-2 py-1 border rounded font-semibold text-[10.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              >
+                <Stethoscope className="w-3 h-3 text-teal-500" />
+                <span>{L('WOL 사전 진단', 'WOL Check')}</span>
+              </button>
+            )}
+            {onVerifyState && (
+              <button
+                type="button"
+                disabled={batchRunning || noSelection}
+                onClick={() => onVerifyState('online')}
+                className={`px-2 py-1 border rounded font-semibold text-[10.5px] cursor-pointer disabled:opacity-45 whitespace-nowrap ${subtleBtn}`}
+              >
+                {L('온라인 확인', 'Verify ON')}
+              </button>
+            )}
+            {onVerifyState && (
+              <button
+                type="button"
+                disabled={batchRunning || noSelection}
+                onClick={() => onVerifyState('offline')}
+                className={`px-2 py-1 border rounded font-semibold text-[10.5px] cursor-pointer disabled:opacity-45 whitespace-nowrap ${subtleBtn}`}
+              >
+                {L('종료 확인', 'Verify OFF')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Card 2: Immediate Remote Power Actions */}
@@ -363,6 +424,37 @@ export const FleetCommandRail: React.FC<FleetCommandRailProps> = ({
           >
             <Square className="w-3 h-3 text-red-500 shrink-0" />
             <span>{L('타이머 취소', 'Cancel Timer')}</span>
+          </button>
+        </div>
+
+        {/* Broadcast Notice Message Row */}
+        <div className={`flex items-center gap-1.5 pt-1.5 border-t ${dividerBorder}`}>
+          <input
+            type="text"
+            value={announceText}
+            onChange={e => setAnnounceText(e.target.value)}
+            maxLength={160}
+            placeholder={L('안내 공지 (예: 5분 뒤 종료)', 'Notice (e.g. Shutdown in 5m)')}
+            className={`flex-1 min-w-0 border rounded px-2 py-1 text-[10.5px] ${inputSurface}`}
+          />
+          <button
+            type="button"
+            disabled={batchRunning || noSelection || !announceText.trim()}
+            onClick={() => {
+              const msg = announceText.trim();
+              if (!msg) return;
+              onRunBatch(L('공지 전송', 'Notice'), selectedIps, {
+                kind: 'announce',
+                cmd: 'announce',
+                message: msg,
+                durationSec: 30,
+              });
+              setAnnounceText('');
+            }}
+            className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 disabled:opacity-45 disabled:cursor-not-allowed text-white rounded font-bold text-[10.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Megaphone className="w-3 h-3" />
+            <span>{L('공지', 'Send')}</span>
           </button>
         </div>
       </div>

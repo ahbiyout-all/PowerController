@@ -18,12 +18,8 @@ import { useWebLogsAndNotifications, type WebNotificationType } from './hooks/us
 import { useWebAppPreferences } from './hooks/useWebAppPreferences';
 import { useWebSettingsDraft } from './hooks/useWebSettingsDraft';
 import { useWebTimerController } from './hooks/useWebTimerController';
-import {
-  detectNativeAppRole,
-  invokeCppHostRpc,
-  isCppWebView2Runtime,
-  NativeAppRole,
-} from './utils/cppWebViewBridge';
+import { useWebScheduleRunner } from './hooks/useWebScheduleRunner';
+import { detectNativeAppRole, invokeCppHostRpc, isCppWebView2Runtime, NativeAppRole } from './utils/cppWebViewBridge';
 
 const AdvancedScheduler = React.lazy(() => import('./components/AdvancedScheduler'));
 const CompactWidget = React.lazy(() => import('./components/CompactWidget'));
@@ -37,10 +33,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'desktop' | 'web'>('desktop');
   const [isLicenseOpen, setIsLicenseOpen] = useState<boolean>(false);
   const [desktopTimerActive, setDesktopTimerActive] = useState<boolean>(false);
-  const [desktopTabRequest, setDesktopTabRequest] = useState<{
-    tab: 'control' | 'scheduler' | 'history' | 'settings';
-    nonce: number;
-  } | null>(null);
+  const [desktopTabRequest, setDesktopTabRequest] = useState<{ tab: 'control' | 'scheduler' | 'history' | 'settings'; nonce: number } | null>(null);
 
   // Navigation & Explorer layout properties
   const [activeFolder, setActiveFolder] = useState<ExplorerFolder>('timer');
@@ -179,8 +172,10 @@ export default function App() {
     triggerNotification(msg, 'info');
   };
 
+  useWebScheduleRunner({ enabled: !isDesktopShellActive, lang: prefs.lang, onTriggerRule: timer.handleTriggerRule, addLog });
+
   const settingsDraft = useWebSettingsDraft({
-    lang: prefs.lang,
+    lang: prefs.lang, langSource: prefs.langSource, onLangChange: prefs.handleLangChange, onResetLangAuto: prefs.handleResetLangAuto,
     addLog,
     triggerNotification,
     theme: prefs.theme,
@@ -227,10 +222,13 @@ export default function App() {
     handleNetworkReceiveChange: security.handleNetworkReceiveChange,
     hostAuthToken: security.hostAuthToken,
     handleApplySiteSecret: security.handleApplySiteSecret,
+    alarmClockSettings: prefs.alarmClockSettings,
+    onAlarmClockSettingsChange: prefs.handleAlarmClockSettingsChange,
   });
 
   useWebRuntimeSync({
     viewMode,
+    lockedNativeRole,
     timerState: timer.timerState,
     secondsRemaining: timer.secondsRemaining,
     powerMode: timer.powerMode,
@@ -271,6 +269,7 @@ export default function App() {
     onResetToTrial: security.handleResetToTrialLicense,
     onSiteSecretChange: security.handleApplySiteSecret,
     onRecordAuditEvent: security.recordSecurityAuditEvent,
+    masterKeyRequired: security.masterKeyRequired, masterRecoveryKey: security.masterRecoveryKey, onMasterRecoveryKeyChange: security.setMasterRecoveryKey,
     runtimeModeLabel: nativeRuntime
       ? 'C++20 Win32 + Microsoft Edge WebView2 Native Bridge'
       : 'Web Browser / C++20 Hybrid Protocol Engine',
@@ -298,13 +297,8 @@ export default function App() {
         nativeRuntime={nativeRuntime}
         lockedNativeRole={lockedNativeRole}
         resolvedActiveApp={resolvedActiveApp}
-        onSwitchToWeb={() => {
-          if (!nativeRuntime) setViewMode('web');
-        }}
-        onOpenLicense={() => {
-          prefs.setLicenseModalLang(prefs.lang);
-          setIsLicenseOpen(true);
-        }}
+        onSwitchToWeb={() => { if (!nativeRuntime) setViewMode('web'); }}
+        onOpenLicense={() => { prefs.setLicenseModalLang(prefs.lang); setIsLicenseOpen(true); }}
         battery={systemStatus?.battery}
         systemStatus={systemStatus}
         isPowerSavingActive={isPowerSavingActive}
@@ -322,10 +316,7 @@ export default function App() {
         onLangChange={prefs.handleLangChange}
         langSource={prefs.langSource}
         onResetLangAuto={prefs.handleResetLangAuto}
-        onActiveAppChange={(nextApp) => {
-          if (lockedNativeRole) return;
-          setDesktopActiveWindow(nextApp);
-        }}
+        onActiveAppChange={(nextApp) => { if (!lockedNativeRole) setDesktopActiveWindow(nextApp); }}
         labDevices={labDevices}
         onLabDevicesChange={setLabDevices}
         selectedLabIps={selectedLabIps}
@@ -335,6 +326,11 @@ export default function App() {
         onClearRemoteLogs={security.clearRemoteControlLogs}
         networkReceive={security.networkReceiveEnabled}
         onNetworkReceiveChange={security.handleNetworkReceiveChange}
+        onForceCloseChange={prefs.setForceCloseEnabled}
+        onPowerSavingChange={prefs.setPowerSavingMode}
+        onIdleLockEnabledChange={prefs.setIdleLockEnabled}
+        onIdleLockMinutesChange={prefs.setIdleLockMinutes}
+        onAlarmClockSettingsChange={prefs.handleAlarmClockSettingsChange}
         hostAuthToken={security.hostAuthToken}
         onHostAuthTokenChange={security.handleHostAuthTokenChange}
         schedulerAuthToken={security.schedulerAuthToken}
@@ -355,10 +351,7 @@ export default function App() {
         todayTasksModalOpen={safety.todayTasksModalOpen}
         todayTasks={safety.todayTasks}
         onCloseTodayTasks={() => safety.setTodayTasksModalOpen(false)}
-        onNavigateToSchedulerFromTasks={() => {
-          setDesktopTabRequest({ tab: 'scheduler', nonce: Date.now() });
-          safety.setTodayTasksModalOpen(false);
-        }}
+        onNavigateToSchedulerFromTasks={() => { setDesktopTabRequest({ tab: 'scheduler', nonce: Date.now() }); safety.setTodayTasksModalOpen(false); }}
         lowBatteryToast={safety.lowBatteryToast}
         onDismissLowBatteryToast={safety.dismissLowBatteryToast}
       />
@@ -508,6 +501,7 @@ export default function App() {
           }}
           AdvancedSchedulerComponent={AdvancedScheduler}
           onTriggerRule={timer.handleTriggerRule}
+          disableInternalScheduleRunner={!isDesktopShellActive}
           playWarningTick={prefs.playWarningTick}
           LabNetworkFleetPanelComponent={LabNetworkFleetPanel}
           labDevices={labDevices}
@@ -544,10 +538,7 @@ export default function App() {
           todayTasksModalOpen={safety.todayTasksModalOpen}
           todayTasks={safety.todayTasks}
           onCloseTodayTasks={() => safety.setTodayTasksModalOpen(false)}
-          onNavigateToSchedulerFromTasks={() => {
-            setActiveFolder('scheduler');
-            safety.setTodayTasksModalOpen(false);
-          }}
+          onNavigateToSchedulerFromTasks={() => { setActiveFolder('scheduler'); safety.setTodayTasksModalOpen(false); }}
           notification={notification}
           onDismissNotification={dismissNotification}
           lowBatteryToast={safety.lowBatteryToast}

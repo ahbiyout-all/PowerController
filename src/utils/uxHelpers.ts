@@ -162,16 +162,35 @@ export function summarizeScheduleRules(rules: PowerSchedule[], now: Date = new D
   return { total: rules.length, active, nextRule, nextDate };
 }
 
+function areDraftValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+    const objA = a as Record<string, unknown>;
+    const objB = b as Record<string, unknown>;
+    const keysA = Object.keys(objA);
+    const keysB = Object.keys(objB);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((key) => objA[key] === objB[key]);
+  }
+  return false;
+}
+
 /**
- * Shallow-compares draft Web settings against the currently saved baseline settings.
+ * Compares draft Web settings against the currently saved baseline settings.
  */
 export function isWebSettingsDirty(
   draft: DraftSettingsState | null,
   baseline: DraftSettingsState
 ): boolean {
   if (!draft) return false;
-  const keys = Object.keys(baseline) as Array<keyof DraftSettingsState>;
-  return keys.some((k) => draft[k] !== baseline[k]);
+  const keys = new Set([
+    ...Object.keys(baseline),
+    ...Object.keys(draft),
+  ]) as Set<keyof DraftSettingsState>;
+  for (const k of keys) {
+    if (!areDraftValuesEqual(draft[k], baseline[k])) return true;
+  }
+  return false;
 }
 
 let uniqueRuleSeq = 0;

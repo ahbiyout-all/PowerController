@@ -2,6 +2,7 @@
 #include "pc_v3/license_engine.hpp"
 #include "pc_v3/net_v3_transport.hpp"
 #include "pc_v3/self_updater.hpp"
+#include "pc_v3/system_telemetry.hpp"
 #include "pc_v3/win32_webview2_host.hpp"
 
 #include <algorithm>
@@ -102,6 +103,28 @@ struct PairingRecord {
     PendingPairRequest pending;
 };
 
+struct ScheduleException {
+    std::string id;
+    std::string label;
+    std::string start_date; // YYYY-MM-DD
+    std::string end_date;   // YYYY-MM-DD
+    std::string mode = "skip"; // "skip" or "only"
+};
+
+struct PreShutdownGuardConfig {
+    bool enabled = true;
+    bool cpu_guard_enabled = false;
+    int cpu_threshold_pct = 70;
+    bool network_guard_enabled = false;
+    int network_threshold_kbps = 500;
+    bool disk_guard_enabled = false;
+    int disk_threshold_kbps = 1024;
+    bool process_guard_enabled = true;
+    std::vector<std::string> protected_apps;
+    int auto_defer_minutes = 5;
+    int max_auto_defers = 3;
+};
+
 struct ClientAgentState {
     std::mutex mtx;
     AgentPrefs prefs;
@@ -114,6 +137,13 @@ struct ClientAgentState {
     std::string rules_file = "power_scheduler_rules.json";
     std::string prefs_file = "agent_prefs.json";
     std::string pairing_file = "pairing_state_v3.json";
+    std::string exceptions_file = "schedule_exceptions.json";
+    std::string guards_file = "pre_shutdown_guards.json";
+    bool has_exceptions_file = false;
+    bool has_guard_file = false;
+    int guard_defers_used = 0;
+    PreShutdownGuardConfig guard_cfg;
+    std::vector<ScheduleException> exceptions;
     std::vector<ClientRule> rules;
 };
 
@@ -236,6 +266,394 @@ void loadRulesFromFile(ClientAgentState& state) {
     if (auto arr = parseRulesArray(content, ""); arr.has_value()) {
         state.rules = std::move(*arr);
     }
+}
+
+bool isValidIsoDateCpp(const std::string& v) {
+    if (v.size() != 10 || v[4] != '-' || v[7] != '-') return false;
+    for (size_t i = 0; i < 10; ++i) {
+        if (i == 4 || i == 7) continue;
+        if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
+    }
+    int y = std::stoi(v.substr(0, 4));
+    int m = std::stoi(v.substr(5, 2));
+    int d = std::stoi(v.substr(8, 2));
+    if (m < 1 || m > 12 || d < 1) return false;
+    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int maxd = mdays[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) maxd = 29;
+    return d <= maxd;
+}
+
+std::string serializeScheduleExceptionJson(const ScheduleException& e) {
+    std::ostringstream oss;
+    oss << "{\"id\": \"" << pc_v3::jsonEscape(e.id)
+        << "\", \"label\": \"" << pc_v3::jsonEscape(e.label)
+        << "\", \"startDate\": \"" << pc_v3::jsonEscape(e.start_date)
+        << "\", \"endDate\": \"" << pc_v3::jsonEscape(e.end_date)
+        << "\", \"mode\": \"" << pc_v3::jsonEscape(e.mode) << "\"}";
+    return oss.str();
+}
+
+std::string serializeScheduleExceptionsArrayJson(const std::vector<ScheduleException>& list) {
+    std::ostringstream oss;
+    oss << "[";
+    for (size_t i = 0; i < list.size(); ++i) {
+        oss << serializeScheduleExceptionJson(list[i]);
+        if (i + 1 < list.size()) oss << ",";
+    }
+    oss << "]";
+    return oss.str();
+}
+
+std::optional<std::vector<ScheduleException>> parseScheduleExceptionsArray(
+    const std::string& json_str,
+    const std::string& key_name = "exceptions"
+) {
+    size_t scan_start = std::string::npos;
+    if (!key_name.empty()) {
+        std::string needle = "\"" + key_name + "\"";
+        size_t pos = json_str.find(needle);
+        if (pos != std::string::npos) {
+            size_t bracket = json_str.find('[', pos + needle.size());
+            if (bracket != std::string::npos) scan_start = bracket + 1;
+        }
+    } else {
+        size_t first_ws = json_str.find_first_not_of(" \t\r\n");
+        if (first_ws != std::string::npos && json_str[first_ws] == '[') {
+            scan_start = first_ws + 1;
+        }
+    }
+    if (scan_start == std::string::npos) return std::nullopt;
+
+    std::vector<ScheduleException> parsed;
+    bool in_str = false;
+    int obj_depth = 0;
+    size_t obj_start = 0;
+
+    for (size_t i = scan_start; i < json_str.size(); ++i) {
+        char c = json_str[i];
+        if (in_str) {
+            if (c == '\\') ++i;
+            else if (c == '\"') in_str = false;
+            continue;
+        }
+        if (c == '\"') {
+            in_str = true;
+            continue;
+        }
+        if (c == ']' && obj_depth == 0) break;
+        if (c == '{') {
+            if (obj_depth == 0) obj_start = i;
+            ++obj_depth;
+        } else if (c == '}') {
+            if (obj_depth > 0) {
+                --obj_depth;
+                if (obj_depth == 0 && parsed.size() < 64) {
+                    std::string obj = json_str.substr(obj_start, i - obj_start + 1);
+                    std::string sd = pc_v3::jsonExtractString(obj, "startDate")
+                        .value_or(pc_v3::jsonExtractString(obj, "start_date").value_or(""));
+                    if (isValidIsoDateCpp(sd)) {
+                        std::string ed = pc_v3::jsonExtractString(obj, "endDate")
+                            .value_or(pc_v3::jsonExtractString(obj, "end_date").value_or(sd));
+                        if (!isValidIsoDateCpp(ed) || ed < sd) ed = sd;
+                        std::string mode = pc_v3::jsonExtractString(obj, "mode").value_or("skip");
+                        mode = (mode == "only") ? "only" : "skip";
+                        std::string lbl = pc_v3::jsonExtractString(obj, "label").value_or(sd);
+                        if (lbl.size() > 48) lbl.resize(48);
+                        std::string eid = pc_v3::jsonExtractString(obj, "id")
+                            .value_or("exc-" + sd + "-" + ed + "-" + mode);
+                        if (eid.size() > 40) eid.resize(40);
+                        ScheduleException ex;
+                        ex.id = std::move(eid);
+                        ex.label = lbl.empty() ? sd : std::move(lbl);
+                        ex.start_date = std::move(sd);
+                        ex.end_date = std::move(ed);
+                        ex.mode = std::move(mode);
+                        parsed.push_back(std::move(ex));
+                    }
+                }
+            }
+        }
+    }
+    return parsed;
+}
+
+void saveScheduleExceptionsToFile(ClientAgentState& state) {
+    std::ofstream out(utf8RulePath(state.exceptions_file), std::ios::trunc);
+    if (!out) return;
+    out << serializeScheduleExceptionsArrayJson(state.exceptions) << "\n";
+    state.has_exceptions_file = true;
+}
+
+void loadScheduleExceptionsFromFile(ClientAgentState& state) {
+    std::ifstream in(utf8RulePath(state.exceptions_file));
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    if (auto arr = parseScheduleExceptionsArray(ss.str(), ""); arr.has_value()) {
+        state.exceptions = std::move(*arr);
+        state.has_exceptions_file = true;
+    }
+}
+
+bool evaluateScheduleDateException(
+    const std::string& today_iso,
+    const std::vector<ScheduleException>& exceptions,
+    std::string* out_reason = nullptr
+) {
+    if (exceptions.empty() || !isValidIsoDateCpp(today_iso)) return true;
+    for (const auto& ex : exceptions) {
+        if (ex.mode == "skip" && today_iso >= ex.start_date && today_iso <= ex.end_date) {
+            if (out_reason) *out_reason = ex.label;
+            return false;
+        }
+    }
+    bool has_only = false;
+    bool covered = false;
+    for (const auto& ex : exceptions) {
+        if (ex.mode == "only") {
+            has_only = true;
+            if (today_iso >= ex.start_date && today_iso <= ex.end_date) {
+                covered = true;
+                break;
+            }
+        }
+    }
+    if (has_only && !covered) {
+        if (out_reason) *out_reason = "outside_only_window";
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::string> extractJsonSubObject(const std::string& json_str, const std::string& key_name) {
+    std::string needle = "\"" + key_name + "\"";
+    size_t pos = json_str.find(needle);
+    if (pos == std::string::npos) return std::nullopt;
+    size_t colon = json_str.find(':', pos + needle.size());
+    if (colon == std::string::npos) return std::nullopt;
+    size_t brace = json_str.find_first_not_of(" \t\r\n", colon + 1);
+    if (brace == std::string::npos || json_str[brace] != '{') return std::nullopt;
+    bool in_str = false;
+    int depth = 0;
+    for (size_t i = brace; i < json_str.size(); ++i) {
+        char c = json_str[i];
+        if (in_str) {
+            if (c == '\\') ++i;
+            else if (c == '\"') in_str = false;
+            continue;
+        }
+        if (c == '\"') {
+            in_str = true;
+            continue;
+        }
+        if (c == '{') ++depth;
+        else if (c == '}') {
+            --depth;
+            if (depth == 0) return json_str.substr(brace, i - brace + 1);
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> parseJsonStringArray(const std::string& json_str, const std::string& key_name, size_t max_items = 24) {
+    std::vector<std::string> out;
+    std::string needle = "\"" + key_name + "\"";
+    size_t pos = json_str.find(needle);
+    if (pos == std::string::npos) return out;
+    size_t bracket = json_str.find('[', pos + needle.size());
+    if (bracket == std::string::npos) return out;
+    bool in_str = false;
+    std::string cur;
+    for (size_t i = bracket + 1; i < json_str.size(); ++i) {
+        char c = json_str[i];
+        if (!in_str) {
+            if (c == ']') break;
+            if (c == '\"') {
+                in_str = true;
+                cur.clear();
+            }
+            continue;
+        }
+        if (c == '\\' && i + 1 < json_str.size()) {
+            char nxt = json_str[++i];
+            if (nxt == '\"' || nxt == '\\' || nxt == '/') cur.push_back(nxt);
+            else if (nxt == 't') cur.push_back(' ');
+            continue;
+        }
+        if (c == '\"') {
+            in_str = false;
+            size_t s = cur.find_first_not_of(" \t\r\n");
+            if (s != std::string::npos) {
+                size_t e = cur.find_last_not_of(" \t\r\n");
+                std::string tok = cur.substr(s, e - s + 1);
+                if (tok.size() > 64) tok.resize(64);
+                if (!tok.empty() && out.size() < max_items) out.push_back(tok);
+            }
+            continue;
+        }
+        if (static_cast<unsigned char>(c) >= 32 && c != 127) cur.push_back(c);
+    }
+    return out;
+}
+
+bool parsePreShutdownGuardConfig(const std::string& json_str, PreShutdownGuardConfig& out) {
+    std::string obj = extractJsonSubObject(json_str, "guards").value_or(json_str);
+    auto b = [&](const char* k1, const char* k2, bool def) {
+        return pc_v3::jsonExtractBool(obj, k1).value_or(pc_v3::jsonExtractBool(obj, k2).value_or(def));
+    };
+    auto num = [&](const char* k1, const char* k2, int lo, int hi, int def) {
+        int64_t v = pc_v3::jsonExtractInt64(obj, k1).value_or(pc_v3::jsonExtractInt64(obj, k2).value_or(def));
+        return static_cast<int>(std::clamp<int64_t>(v, lo, hi));
+    };
+    out.enabled = b("enabled", "enabled", out.enabled);
+    out.cpu_guard_enabled = b("cpuGuardEnabled", "cpu_guard_enabled", out.cpu_guard_enabled);
+    out.cpu_threshold_pct = num("cpuThresholdPct", "cpu_threshold_pct", 10, 95, out.cpu_threshold_pct);
+    out.network_guard_enabled = b("networkGuardEnabled", "network_guard_enabled", out.network_guard_enabled);
+    out.network_threshold_kbps = num("networkThresholdKBps", "network_threshold_kbps", 50, 100000, out.network_threshold_kbps);
+    out.disk_guard_enabled = b("diskGuardEnabled", "disk_guard_enabled", out.disk_guard_enabled);
+    out.disk_threshold_kbps = num("diskThresholdKBps", "disk_threshold_kbps", 100, 500000, out.disk_threshold_kbps);
+    out.process_guard_enabled = b("processGuardEnabled", "process_guard_enabled", out.process_guard_enabled);
+    out.auto_defer_minutes = num("autoDeferMinutes", "auto_defer_minutes", 1, 60, out.auto_defer_minutes);
+    out.max_auto_defers = num("maxAutoDefers", "max_auto_defers", 0, 10, out.max_auto_defers);
+    if (obj.find("\"protectedApps\"") != std::string::npos) {
+        out.protected_apps = parseJsonStringArray(obj, "protectedApps", 24);
+    } else if (obj.find("\"protected_apps\"") != std::string::npos) {
+        out.protected_apps = parseJsonStringArray(obj, "protected_apps", 24);
+    }
+    return true;
+}
+
+std::string serializePreShutdownGuardJson(const PreShutdownGuardConfig& g) {
+    std::ostringstream oss;
+    oss << "{\"enabled\": " << (g.enabled ? "true" : "false")
+        << ", \"cpuGuardEnabled\": " << (g.cpu_guard_enabled ? "true" : "false")
+        << ", \"cpuThresholdPct\": " << g.cpu_threshold_pct
+        << ", \"networkGuardEnabled\": " << (g.network_guard_enabled ? "true" : "false")
+        << ", \"networkThresholdKBps\": " << g.network_threshold_kbps
+        << ", \"diskGuardEnabled\": " << (g.disk_guard_enabled ? "true" : "false")
+        << ", \"diskThresholdKBps\": " << g.disk_threshold_kbps
+        << ", \"processGuardEnabled\": " << (g.process_guard_enabled ? "true" : "false")
+        << ", \"protectedApps\": [";
+    for (size_t i = 0; i < g.protected_apps.size(); ++i) {
+        oss << "\"" << pc_v3::jsonEscape(g.protected_apps[i]) << "\"";
+        if (i + 1 < g.protected_apps.size()) oss << ", ";
+    }
+    oss << "], \"autoDeferMinutes\": " << g.auto_defer_minutes
+        << ", \"maxAutoDefers\": " << g.max_auto_defers << "}";
+    return oss.str();
+}
+
+void savePreShutdownGuardsToFile(ClientAgentState& state) {
+    std::ofstream out(utf8RulePath(state.guards_file), std::ios::trunc);
+    if (!out) return;
+    out << serializePreShutdownGuardJson(state.guard_cfg) << "\n";
+    state.has_guard_file = true;
+}
+
+void loadPreShutdownGuardsFromFile(ClientAgentState& state) {
+    std::ifstream in(utf8RulePath(state.guards_file));
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string content = ss.str();
+    if (!content.empty()) {
+        parsePreShutdownGuardConfig(content, state.guard_cfg);
+        state.has_guard_file = true;
+    }
+}
+
+bool isGuardApplicableMode(const std::string& mode) {
+    std::string m = mode;
+    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return m == "shutdown" || m == "restart" || m == "reboot" || m == "sleep" || m == "logout";
+}
+
+std::string normalizeExeStemLower(const std::string& s) {
+    size_t st = s.find_first_not_of(" \t\r\n");
+    if (st == std::string::npos) return "";
+    size_t en = s.find_last_not_of(" \t\r\n");
+    std::string low = s.substr(st, en - st + 1);
+    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (low.size() > 4 && low.compare(low.size() - 4, 4, ".exe") == 0) {
+        low.resize(low.size() - 4);
+    }
+    return low;
+}
+
+bool doesProcessMatchRuleCpp(const std::string& active, const std::string& rule) {
+    std::string a = normalizeExeStemLower(active);
+    std::string r = normalizeExeStemLower(rule);
+    if (a.empty() || r.empty()) return false;
+    return a == r || (r.size() >= 3 && a.find(r) != std::string::npos);
+}
+
+struct GuardEvalResultCpp {
+    bool blocked = false;
+    std::string reason_ko;
+    std::string reason_en;
+};
+
+GuardEvalResultCpp evaluateGuardTelemetryCpp(
+    const PreShutdownGuardConfig& g,
+    const pc_v3::SystemTelemetrySnapshot& snap
+) {
+    GuardEvalResultCpp res;
+    if (!g.enabled) return res;
+
+    std::vector<std::string> ko_parts;
+    std::vector<std::string> en_parts;
+
+    if (g.cpu_guard_enabled && snap.cpu_pct >= g.cpu_threshold_pct) {
+        res.blocked = true;
+        std::string s = "CPU " + std::to_string(snap.cpu_pct) + "% >= " + std::to_string(g.cpu_threshold_pct) + "%";
+        ko_parts.push_back(s);
+        en_parts.push_back(s);
+    }
+    if (g.network_guard_enabled && snap.net_io_kbps >= 0.0 && snap.net_io_kbps >= static_cast<double>(g.network_threshold_kbps)) {
+        res.blocked = true;
+        int cur = static_cast<int>(snap.net_io_kbps + 0.5);
+        ko_parts.push_back("네트워크 " + std::to_string(cur) + " KB/s");
+        en_parts.push_back("NET " + std::to_string(cur) + " KB/s");
+    }
+    if (g.disk_guard_enabled && snap.disk_io_kbps >= 0.0 && snap.disk_io_kbps >= static_cast<double>(g.disk_threshold_kbps)) {
+        res.blocked = true;
+        int cur = static_cast<int>(snap.disk_io_kbps + 0.5);
+        ko_parts.push_back("디스크 " + std::to_string(cur) + " KB/s");
+        en_parts.push_back("Disk " + std::to_string(cur) + " KB/s");
+    }
+    if (g.process_guard_enabled && !g.protected_apps.empty()) {
+        std::vector<std::string> matched;
+        for (const auto& proc : snap.active_processes) {
+            for (const auto& rule : g.protected_apps) {
+                if (doesProcessMatchRuleCpp(proc, rule)) {
+                    matched.push_back(proc);
+                    break;
+                }
+            }
+            if (matched.size() >= 3) break;
+        }
+        if (!matched.empty()) {
+            res.blocked = true;
+            std::string apps;
+            for (size_t i = 0; i < matched.size(); ++i) {
+                if (i > 0) apps += ", ";
+                apps += matched[i];
+            }
+            ko_parts.push_back("실행 중 앱: " + apps);
+            en_parts.push_back("Active apps: " + apps);
+        }
+    }
+
+    for (size_t i = 0; i < ko_parts.size(); ++i) {
+        if (i > 0) {
+            res.reason_ko += " / ";
+            res.reason_en += " / ";
+        }
+        res.reason_ko += ko_parts[i];
+        res.reason_en += en_parts[i];
+    }
+    return res;
 }
 
 void savePrefsToFile(const ClientAgentState& state) {
@@ -405,6 +823,7 @@ std::string buildStatusJson(
         << "\"timer_paused\": " << (state.timer_paused ? "true" : "false") << ", "
         << "\"remaining_seconds\": " << state.remaining_seconds << ", "
         << "\"active_mode\": \"" << pc_v3::jsonEscape(state.active_mode) << "\", "
+        << "\"guard_defers_used\": " << state.guard_defers_used << ", "
         << "\"rules_count\": " << state.rules.size() << ", "
         << "\"native_dlls\": " << hardware.loadedDllCount() << ", "
         << "\"blocked_replays\": " << rg.blockedReplayCount() << ", "
@@ -434,7 +853,7 @@ int main(int argc, char** argv) {
 
     if (check_update) {
         auto rel = SelfUpdater::checkLatestRelease(
-            "AhBiYout-all", "PowerController", "3.6.2", "PowerController_Setup_"
+            "AhBiYout-all", "PowerController", "3.6.3", "PowerController_Setup_"
         );
         if (rel.ok && rel.update_available) {
             if (SelfUpdater::promptWin32UserConfirmation(
@@ -445,7 +864,7 @@ int main(int argc, char** argv) {
                 req.installer_filename = rel.installer_filename;
                 req.expected_sha256 = rel.expected_sha256;
                 req.asset_prefix = "PowerController_Setup_";
-                req.current_version = "3.6.2";
+                req.current_version = "3.6.3";
                 req.relaunch_app = "PowerController.exe";
                 req.user_confirmed = true;
                 req.silent_install = true;
@@ -457,7 +876,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.6.2)" : rel.error_message) << std::endl;
+        std::cout << "[SelfUpdate] " << (rel.ok ? "Up to date (v3.6.3)" : rel.error_message) << std::endl;
         return 0;
     }
 
@@ -470,9 +889,13 @@ int main(int argc, char** argv) {
     state.rules_file = Win32WebView2Host::writableDataPath("power_scheduler_rules.json", "PowerController");
     state.prefs_file = Win32WebView2Host::writableDataPath("agent_prefs.json", "PowerController");
     state.pairing_file = Win32WebView2Host::writableDataPath("pairing_state_v3.json", "PowerController");
+    state.exceptions_file = Win32WebView2Host::writableDataPath("schedule_exceptions.json", "PowerController");
+    state.guards_file = Win32WebView2Host::writableDataPath("pre_shutdown_guards.json", "PowerController");
     loadRulesFromFile(state);
     loadPrefsFromFile(state);
     loadPairingFromFile(state);
+    loadScheduleExceptionsFromFile(state);
+    loadPreShutdownGuardsFromFile(state);
 
     // Same-PC auto-linking unless explicitly paired remotely or user clicked disconnect
     bool same_pc_linked_now = false;
@@ -674,7 +1097,18 @@ int main(int argc, char** argv) {
                         r.days_csv = days_csv;
                         r.enabled = jsonExtractBool(plaintext_json, "enabled").value_or(true);
                         r.force_close = force_close;
-                        state.rules.push_back(std::move(r));
+                        bool replaced = false;
+                        for (auto& er : state.rules) {
+                            if ((!target_rule_id.empty() && er.id == r.id) ||
+                                (!r.rule_name.empty() && er.rule_name == r.rule_name && er.schedule_time == r.schedule_time)) {
+                                er = r;
+                                replaced = true;
+                                break;
+                            }
+                        }
+                        if (!replaced) {
+                            state.rules.push_back(std::move(r));
+                        }
                     }
                 }
                 saveRulesToFile(state);
@@ -754,6 +1188,7 @@ int main(int argc, char** argv) {
                     state.timer_paused = false;
                     state.remaining_seconds = 0;
                     state.timer_deadline_utc = 0;
+                    state.guard_defers_used = 0;
                     canceled_power = true;
                 } else if (t_act == "start") {
                     int mins = static_cast<int>(std::clamp<int64_t>(jsonExtractInt64(plaintext_json, "minutes").value_or(10), 1, 1440));
@@ -761,6 +1196,7 @@ int main(int argc, char** argv) {
                     state.timer_paused = false;
                     state.remaining_seconds = mins * 60;
                     state.timer_deadline_utc = now_utc + state.remaining_seconds;
+                    state.guard_defers_used = 0;
                     if (auto cm = jsonExtractString(plaintext_json, "cmd")) state.active_mode = *cm;
                 }
                 std::ostringstream ev;
@@ -790,13 +1226,21 @@ int main(int argc, char** argv) {
                 state.timer_paused = false;
                 state.remaining_seconds = 0;
                 state.timer_deadline_utc = 0;
+                state.guard_defers_used = 0;
             }
             pushWebEvent("{\"event\":\"timer_control\",\"action\":\"cancel\",\"timer_running\":false,\"timer_paused\":false,\"remaining_seconds\":0}");
             syncTrayState();
             return "{\"ok\": true, \"message\": \"Scheduled shutdown cancelled\"}";
         }
 
-        if (cmd_type == "rule_alert" || action == "alarm") {
+        if (cmd_type == "announce" || action == "announce") {
+            std::string notice = jsonExtractString(plaintext_json, "message").value_or(rule_name);
+            if (notice.empty()) notice = "Notice from Network Control Tower";
+            int dur_sec = static_cast<int>(std::clamp<int64_t>(
+                jsonExtractInt64(plaintext_json, "duration_sec").value_or(30), 5, 300
+            ));
+            Win32WebView2Host::showRuleNotificationModal30s(notice, "announce", dur_sec);
+        } else if (cmd_type == "rule_alert" || action == "alarm") {
             Win32WebView2Host::showRuleNotificationModal30s(rule_name, action, 30);
         } else if (cmd_type == "command" || cmd_type == "power") {
             hardware.executePowerAction(action, grace_sec, force_close);
@@ -994,12 +1438,14 @@ int main(int argc, char** argv) {
 #else
             localtime_r(&now_t, &tm_now);
 #endif
+            char date_buf[16]{};
             char hhmm[16]{};
             char minute_key[64]{};
+            std::snprintf(date_buf, sizeof(date_buf), "%04d-%02d-%02d",
+                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday);
             std::snprintf(hhmm, sizeof(hhmm), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-            std::snprintf(minute_key, sizeof(minute_key), "%04d-%02d-%02d %02d:%02d",
-                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
-                          tm_now.tm_hour, tm_now.tm_min);
+            std::snprintf(minute_key, sizeof(minute_key), "%s %s", date_buf, hhmm);
+            std::string cur_date(date_buf);
             std::string cur_hhmm(hhmm);
             std::string cur_min(minute_key);
 
@@ -1022,10 +1468,18 @@ int main(int argc, char** argv) {
             bool headless_force_close = true;
             bool tray_tick_needed = false;
             bool want_sleep_prevent = false;
+            bool need_timer_guard_check = false;
+            std::string pending_timer_mode;
+            bool pending_timer_force_close = true;
+            PreShutdownGuardConfig guard_cfg_snap;
+            std::string lang_pref_snap;
             {
                 std::lock_guard<std::mutex> lk(state.mtx);
+                lang_pref_snap = state.prefs.lang;
+                guard_cfg_snap = state.guard_cfg;
+                const bool date_allowed = evaluateScheduleDateException(cur_date, state.exceptions);
                 std::unordered_map<std::string, int> seen_in_pass;
-                for (size_t idx = 0; idx < state.rules.size(); ++idx) {
+                for (size_t idx = 0; date_allowed && idx < state.rules.size(); ++idx) {
                     const auto& r = state.rules[idx];
                     if (!r.enabled) continue;
                     if (r.schedule_time != cur_hhmm) continue;
@@ -1052,13 +1506,102 @@ int main(int argc, char** argv) {
                         tray_tick_needed = true;
                         want_sleep_prevent = true;
                     } else if (host_owns_countdown) {
-                        state.remaining_seconds = 0;
-                        state.timer_running = false;
-                        state.timer_paused = false;
-                        state.timer_deadline_utc = 0;
-                        headless_timer_action = state.active_mode.empty() ? "alarm" : state.active_mode;
-                        headless_force_close = state.prefs.force_close;
-                        tray_tick_needed = true;
+                        std::string candidate_mode = state.active_mode.empty() ? "alarm" : state.active_mode;
+                        if (state.guard_cfg.enabled &&
+                            isGuardApplicableMode(candidate_mode) &&
+                            state.guard_defers_used < state.guard_cfg.max_auto_defers) {
+                            need_timer_guard_check = true;
+                            pending_timer_mode = candidate_mode;
+                            pending_timer_force_close = state.prefs.force_close;
+                            want_sleep_prevent = true;
+                        } else {
+                            state.remaining_seconds = 0;
+                            state.timer_running = false;
+                            state.timer_paused = false;
+                            state.timer_deadline_utc = 0;
+                            state.guard_defers_used = 0;
+                            headless_timer_action = candidate_mode;
+                            headless_force_close = state.prefs.force_close;
+                            tray_tick_needed = true;
+                        }
+                    }
+                }
+            }
+
+            bool any_rule_needs_guard = false;
+            if (guard_cfg_snap.enabled) {
+                for (const auto& r : to_trigger) {
+                    if (isGuardApplicableMode(r.cmd)) {
+                        any_rule_needs_guard = true;
+                        break;
+                    }
+                }
+            }
+
+            std::optional<GuardEvalResultCpp> guard_eval_opt;
+            if (need_timer_guard_check || any_rule_needs_guard) {
+                auto snap = collectSystemTelemetry();
+                guard_eval_opt = evaluateGuardTelemetryCpp(guard_cfg_snap, snap);
+            }
+
+            if (need_timer_guard_check) {
+                bool timer_deferred = false;
+                int deferred_sec = 0;
+                int defer_num = 0;
+                int defer_max = 0;
+                std::string deferred_mode;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    if (state.timer_running && !state.timer_paused && state.timer_deadline_utc <= now_utc) {
+                        if (guard_eval_opt.has_value() &&
+                            guard_eval_opt->blocked &&
+                            state.guard_defers_used < state.guard_cfg.max_auto_defers) {
+                            state.guard_defers_used += 1;
+                            deferred_sec = std::max(1, state.guard_cfg.auto_defer_minutes) * 60;
+                            state.remaining_seconds = deferred_sec;
+                            state.timer_deadline_utc = now_utc + deferred_sec;
+                            defer_num = state.guard_defers_used;
+                            defer_max = state.guard_cfg.max_auto_defers;
+                            deferred_mode = state.active_mode.empty() ? "shutdown" : state.active_mode;
+                            tray_tick_needed = true;
+                            timer_deferred = true;
+                        } else {
+                            state.remaining_seconds = 0;
+                            state.timer_running = false;
+                            state.timer_paused = false;
+                            state.timer_deadline_utc = 0;
+                            state.guard_defers_used = 0;
+                            headless_timer_action = pending_timer_mode;
+                            headless_force_close = pending_timer_force_close;
+                            tray_tick_needed = true;
+                        }
+                    }
+                }
+                if (timer_deferred && guard_eval_opt.has_value()) {
+                    int mins = deferred_sec / 60;
+                    std::ostringstream ev;
+                    ev << "{\"event\":\"timer_control\",\"action\":\"resume\","
+                       << "\"timer_running\":true,\"timer_paused\":false,"
+                       << "\"remaining_seconds\":" << deferred_sec << ","
+                       << "\"active_mode\":\"" << jsonEscape(deferred_mode) << "\","
+                       << "\"guard_defers_used\":" << defer_num << ","
+                       << "\"max_auto_defers\":" << defer_max << ","
+                       << "\"auto_defer_minutes\":" << mins << ","
+                       << "\"defer_source\":\"timer\","
+                       << "\"reason_ko\":\"" << jsonEscape(guard_eval_opt->reason_ko) << "\","
+                       << "\"reason_en\":\"" << jsonEscape(guard_eval_opt->reason_en) << "\"}";
+                    pushWebEvent(ev.str());
+                    const bool ko = resolveTrayKoreanLang(lang_pref_snap);
+                    std::lock_guard<std::mutex> hlk(host_ptr_mtx);
+                    if (active_host_ptr) {
+                        active_host_ptr->showTrayNotification(
+                            "PowerController Smart Guard",
+                            ko ? ("[안전 가드 " + std::to_string(defer_num) + "/" + std::to_string(defer_max) + "] " +
+                                  guard_eval_opt->reason_ko + " 감지로 +" + std::to_string(mins) + "분 자동 연기됨")
+                               : ("[Smart Guard " + std::to_string(defer_num) + "/" + std::to_string(defer_max) + "] Deferred +" +
+                                  std::to_string(mins) + "m (" + guard_eval_opt->reason_en + ")"),
+                            true
+                        );
                     }
                 }
             }
@@ -1073,6 +1616,61 @@ int main(int argc, char** argv) {
             }
 
             for (const auto& r : to_trigger) {
+                if (isGuardApplicableMode(r.cmd) &&
+                    guard_eval_opt.has_value() &&
+                    guard_eval_opt->blocked) {
+                    bool deferred_rule = false;
+                    int deferred_sec = 0;
+                    int defer_num = 0;
+                    int defer_max = 0;
+                    {
+                        std::lock_guard<std::mutex> lk(state.mtx);
+                        if (state.guard_cfg.enabled &&
+                            state.guard_defers_used < state.guard_cfg.max_auto_defers) {
+                            state.guard_defers_used += 1;
+                            deferred_sec = std::max(1, state.guard_cfg.auto_defer_minutes) * 60;
+                            state.timer_running = true;
+                            state.timer_paused = false;
+                            state.remaining_seconds = deferred_sec;
+                            state.timer_deadline_utc = now_utc + deferred_sec;
+                            state.active_mode = r.cmd;
+                            defer_num = state.guard_defers_used;
+                            defer_max = state.guard_cfg.max_auto_defers;
+                            deferred_rule = true;
+                        }
+                    }
+                    if (deferred_rule) {
+                        int mins = deferred_sec / 60;
+                        std::ostringstream ev;
+                        ev << "{\"event\":\"timer_control\",\"action\":\"start\","
+                           << "\"timer_running\":true,\"timer_paused\":false,"
+                           << "\"remaining_seconds\":" << deferred_sec << ","
+                           << "\"active_mode\":\"" << jsonEscape(r.cmd) << "\","
+                           << "\"guard_defers_used\":" << defer_num << ","
+                           << "\"max_auto_defers\":" << defer_max << ","
+                           << "\"auto_defer_minutes\":" << mins << ","
+                           << "\"defer_source\":\"rule\","
+                           << "\"rule_name\":\"" << jsonEscape(r.rule_name) << "\","
+                           << "\"reason_ko\":\"" << jsonEscape(guard_eval_opt->reason_ko) << "\","
+                           << "\"reason_en\":\"" << jsonEscape(guard_eval_opt->reason_en) << "\"}";
+                        pushWebEvent(ev.str());
+                        syncTrayState();
+                        const bool ko = resolveTrayKoreanLang(lang_pref_snap);
+                        std::lock_guard<std::mutex> hlk(host_ptr_mtx);
+                        if (active_host_ptr) {
+                            active_host_ptr->showTrayNotification(
+                                "PowerController Smart Guard",
+                                ko ? ("[안전 가드 " + std::to_string(defer_num) + "/" + std::to_string(defer_max) + "] 규칙 '" +
+                                      r.rule_name + "' +" + std::to_string(mins) + "분 연기 (" + guard_eval_opt->reason_ko + ")")
+                                   : ("[Smart Guard " + std::to_string(defer_num) + "/" + std::to_string(defer_max) + "] Rule '" +
+                                      r.rule_name + "' deferred +" + std::to_string(mins) + "m (" + guard_eval_opt->reason_en + ")"),
+                                true
+                            );
+                        }
+                        continue;
+                    }
+                }
+
                 pushWebEvent(
                     "{\"event\":\"rule_triggered\",\"id\":\"" + jsonEscape(r.id) +
                     "\",\"rule_name\":\"" + jsonEscape(r.rule_name) +
@@ -1119,7 +1717,7 @@ int main(int argc, char** argv) {
     WebHostConfig host_cfg;
     host_cfg.role = AppRole::ClientAgent;
     host_cfg.app_title = "PowerController v3.0 Commercial Agent";
-    host_cfg.app_version = "3.6.2";
+    host_cfg.app_version = "3.6.3";
     host_cfg.license_file = lic_path;
     host_cfg.site_secret = site_secret;
     host_cfg.data_dir_name = "PowerController";
@@ -1263,6 +1861,10 @@ int main(int argc, char** argv) {
                         state.rules = std::move(*parsed);
                         saveRulesToFile(state);
                     }
+                    if (auto exc = parseScheduleExceptionsArray(rpc_json, "exceptions"); exc.has_value()) {
+                        state.exceptions = std::move(*exc);
+                        saveScheduleExceptionsToFile(state);
+                    }
                 }
                 syncTrayState();
                 pushSessionRulesSnapshot();
@@ -1325,7 +1927,10 @@ int main(int argc, char** argv) {
                 std::string active_mode = "shutdown";
                 {
                     std::lock_guard<std::mutex> lk(state.mtx);
-                    if (auto run = jsonExtractBool(rpc_json, "timer_running")) state.timer_running = *run;
+                    if (auto run = jsonExtractBool(rpc_json, "timer_running")) {
+                        if (*run && !state.timer_running) state.guard_defers_used = 0;
+                        state.timer_running = *run;
+                    }
                     if (auto paused = jsonExtractBool(rpc_json, "timer_paused")) state.timer_paused = *paused;
                     if (auto rem = jsonExtractInt64(rpc_json, "remaining_seconds")) state.remaining_seconds = static_cast<int>(*rem);
                     if (auto md = jsonExtractString(rpc_json, "active_mode")) state.active_mode = *md;
@@ -1334,6 +1939,10 @@ int main(int argc, char** argv) {
                         state.timer_deadline_utc = now_utc + state.remaining_seconds;
                     } else {
                         state.timer_deadline_utc = 0;
+                        if (!state.timer_running) state.guard_defers_used = 0;
+                    }
+                    if (auto du = jsonExtractInt64(rpc_json, "guard_defers_used")) {
+                        state.guard_defers_used = std::max(0, std::min(100, static_cast<int>(*du)));
                     }
                     timer_running = state.timer_running;
                     timer_paused = state.timer_paused;
@@ -1405,6 +2014,40 @@ int main(int argc, char** argv) {
                 return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"receiver_enabled\": " +
                        std::string(state.prefs.receiver_enabled ? "true" : "false") + "}";
             }
+            if (method == "get_schedule_exceptions") {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"has_file\": " +
+                       std::string(state.has_exceptions_file ? "true" : "false") + ", \"exceptions\": " +
+                       serializeScheduleExceptionsArrayJson(state.exceptions) + "}";
+            }
+            if (method == "save_schedule_exceptions") {
+                size_t cnt = 0;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    if (auto exc = parseScheduleExceptionsArray(rpc_json, "exceptions"); exc.has_value()) {
+                        state.exceptions = std::move(*exc);
+                        saveScheduleExceptionsToFile(state);
+                    }
+                    cnt = state.exceptions.size();
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"count\": " + std::to_string(cnt) + "}";
+            }
+            if (method == "get_pre_shutdown_guards") {
+                std::lock_guard<std::mutex> lk(state.mtx);
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"has_file\": " +
+                       std::string(state.has_guard_file ? "true" : "false") + ", \"guards\": " +
+                       serializePreShutdownGuardJson(state.guard_cfg) + "}";
+            }
+            if (method == "save_pre_shutdown_guards") {
+                std::string serialized;
+                {
+                    std::lock_guard<std::mutex> lk(state.mtx);
+                    parsePreShutdownGuardConfig(rpc_json, state.guard_cfg);
+                    savePreShutdownGuardsToFile(state);
+                    serialized = serializePreShutdownGuardJson(state.guard_cfg);
+                }
+                return "{\"id\": \"" + jsonEscape(id) + "\", \"ok\": true, \"guards\": " + serialized + "}";
+            }
             return std::nullopt;
         });
 
@@ -1422,6 +2065,7 @@ int main(int argc, char** argv) {
                     state.remaining_seconds = sec;
                     state.timer_deadline_utc = now_utc + sec;
                     state.active_mode = mode;
+                    state.guard_defers_used = 0;
                     lang_pref = state.prefs.lang;
                     std::ostringstream os;
                     os << "{\"event\":\"timer_control\",\"action\":\"start\","
@@ -1492,6 +2136,7 @@ int main(int argc, char** argv) {
                     state.timer_paused = false;
                     state.remaining_seconds = 0;
                     state.timer_deadline_utc = 0;
+                    state.guard_defers_used = 0;
                     lang_pref = state.prefs.lang;
                 }
                 hardware.cancelScheduledPower();

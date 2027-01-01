@@ -25,6 +25,7 @@ export interface UseDesktopSoundPrefsParams {
   propHourlyChime?: boolean;
   onHourlyChimeChange?: (enabled: boolean) => void;
   propSoundFeedbackEnabled?: boolean;
+  onSoundFeedbackChange?: (enabled: boolean) => void;
   isEn: boolean;
   L: (ko: string, en: string) => string;
   showInAppToast: (msg: string) => void;
@@ -38,6 +39,7 @@ export function useDesktopSoundPrefs({
   propHourlyChime,
   onHourlyChimeChange,
   propSoundFeedbackEnabled,
+  onSoundFeedbackChange,
   isEn,
   L,
   showInAppToast,
@@ -72,6 +74,7 @@ export function useDesktopSoundPrefs({
   });
 
   const [soundFeedbackEnabled, setSoundFeedbackEnabled] = useState<boolean>(() => {
+    if (propSoundFeedbackEnabled !== undefined) return propSoundFeedbackEnabled;
     try {
       const saved = localStorage.getItem('power_sound_feedback');
       return saved !== null ? saved === 'true' : true;
@@ -204,6 +207,14 @@ export function useDesktopSoundPrefs({
     }
   };
 
+  const handleSoundFeedbackToggle = (enabled: boolean) => {
+    setSoundFeedbackEnabled(enabled);
+    onSoundFeedbackChange?.(enabled);
+    try {
+      localStorage.setItem('power_sound_feedback', enabled ? 'true' : 'false');
+    } catch {}
+  };
+
   return {
     currentSoundTheme,
     setCurrentSoundTheme,
@@ -215,6 +226,7 @@ export function useDesktopSoundPrefs({
     setCurrentHourlyChime,
     soundFeedbackEnabled,
     setSoundFeedbackEnabled,
+    handleSoundFeedbackToggle,
     selectedSoundTestTrigger,
     setSelectedSoundTestTrigger,
     playSoundEffect,

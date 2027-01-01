@@ -56,8 +56,17 @@ export function startSessionServer(
           }
         }
         if (rec) {
-          rec.sessionConnected = false;
-          if (rec.lastAck?.startsWith('Session')) rec.lastAck = 'Session Closed';
+          const stillConnected = Array.from(ctx.activeSessions.values()).some(
+            s =>
+              s.socket !== socket &&
+              ((Boolean(peerHwid) && s.peerHwid === peerHwid) ||
+                s.peerIp === rec!.ip ||
+                s.reportedIp === rec!.ip)
+          );
+          if (!stillConnected) {
+            rec.sessionConnected = false;
+            if (rec.lastAck?.startsWith('Session')) rec.lastAck = 'Session Closed';
+          }
         }
         ctx.broadcastWsEvent({ event: 'fleet_update' });
       };
@@ -158,6 +167,8 @@ export function startSessionServer(
                 existing.sessionConnected = true;
                 existing.lastSeenUtc = Math.floor(Date.now() / 1000);
                 ctx.saveRosterToDisk();
+              } else if (removedDups > 0) {
+                ctx.saveRosterToDisk();
               }
               ctx.broadcastWsEvent({ event: 'device_rules', ip: effectiveIp, rules });
               ctx.broadcastWsEvent({ event: 'fleet_update' });
@@ -167,11 +178,14 @@ export function startSessionServer(
             const existing = ctx.fleetRoster.get(effectiveIp);
             const isNew = !existing;
             const countAfter = ctx.fleetRoster.size + (isNew ? 1 : 0);
+            const prevHostname = existing?.hostname;
+            const nextHostname = choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp);
+            const hostnameChanged = Boolean(existing && prevHostname !== nextHostname);
             const rec: ServerFleetHost = {
               ip: effectiveIp,
               port: parsePort(parsed.tcp_port ?? parsed.port, existing?.port || peerTcpPort),
               seatNo: existing?.seatNo || `PC-${String(countAfter).padStart(2, '0')}`,
-              hostname: choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp),
+              hostname: nextHostname,
               mac: normalizeMac(parsed.mac) || existing?.mac || '',
               group: existing?.group || 'LAN',
               tags: existing?.tags || [],
@@ -217,7 +231,7 @@ export function startSessionServer(
               lastSeenUtc: Math.floor(Date.now() / 1000),
             };
             ctx.fleetRoster.set(effectiveIp, rec);
-            if (isNew || removedDups > 0) ctx.saveRosterToDisk();
+            if (isNew || removedDups > 0 || hostnameChanged) ctx.saveRosterToDisk();
             ctx.broadcastWsEvent({ event: 'fleet_update' });
 
             if (ftype === 'session_auth') {

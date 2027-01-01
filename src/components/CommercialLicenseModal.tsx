@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -19,6 +19,7 @@ import {
   ThemeType,
 } from '../types';
 import { AppLang } from '../utils/i18n';
+import { isCppWebView2Runtime } from '../utils/cppWebViewBridge';
 
 interface CommercialLicenseModalProps {
   isOpen: boolean;
@@ -37,6 +38,9 @@ interface CommercialLicenseModalProps {
   ) => Promise<{ ok: boolean; message: string } | void> | { ok: boolean; message: string } | void;
   onRecordAuditEvent: (evt: SecurityAuditEvent) => void;
   runtimeModeLabel: string;
+  masterKeyRequired?: boolean;
+  masterRecoveryKey?: string;
+  onMasterRecoveryKeyChange?: (val: string) => void;
 }
 
 export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
@@ -53,6 +57,9 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   onResetToTrial,
   onSiteSecretChange,
   runtimeModeLabel,
+  masterKeyRequired = false,
+  masterRecoveryKey = '',
+  onMasterRecoveryKeyChange,
 }) => {
   const isEn = lang === 'en';
   const L = (ko: string, en: string) => (isEn ? en : ko);
@@ -61,10 +68,20 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
   const [keyInput, setKeyInput] = useState(licenseInfo.licenseKey || '');
   const [secretInput, setSecretInput] = useState(siteSecret);
   const [showSecret, setShowSecret] = useState(false);
+  const [showAdvancedSecurity, setShowAdvancedSecurity] = useState(false);
   const [confirmResetArmed, setConfirmResetArmed] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedHwid, setCopiedHwid] = useState(false);
   const [copiedAudit, setCopiedAudit] = useState(false);
+  const copiedHwidTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedAuditTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedHwidTimerRef.current) clearTimeout(copiedHwidTimerRef.current);
+      if (copiedAuditTimerRef.current) clearTimeout(copiedAuditTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setKeyInput(licenseInfo.licenseKey || '');
@@ -79,6 +96,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       setFeedback(null);
       setConfirmResetArmed(false);
       setShowSecret(false);
+      setShowAdvancedSecurity(false);
       setCopiedAudit(false);
     }
   }, [isOpen]);
@@ -127,7 +145,11 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       }
       await navigator.clipboard.writeText(deviceHwid);
       setCopiedHwid(true);
-      setTimeout(() => setCopiedHwid(false), 1600);
+      if (copiedHwidTimerRef.current) clearTimeout(copiedHwidTimerRef.current);
+      copiedHwidTimerRef.current = setTimeout(() => {
+        setCopiedHwid(false);
+        copiedHwidTimerRef.current = null;
+      }, 1600);
     } catch {
       setFeedback({
         ok: false,
@@ -173,8 +195,8 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={L('라이선스 & 보안 관제 센터', 'License & Security Center')}
-        className={`w-full max-w-[780px] rounded-xl border shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ${surfaceBg}`}
+        aria-label={L('라이선스 & 보안 설정', 'License & Security Settings')}
+        className={`w-full max-w-[720px] rounded-xl border shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ${surfaceBg}`}
       >
         {/* Modal Header */}
         <div className={`px-5 py-3.5 border-b flex items-center justify-between gap-3 ${cardBg}`}>
@@ -182,11 +204,11 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
             <div className="flex items-center gap-2 font-bold text-sm">
               <KeyRound className="w-4 h-4 text-blue-500 shrink-0" />
               <span className="truncate">
-                {L('PowerController v3.0 Commercial · 라이선스 & 보안 관제 센터', 'PowerController v3.0 Commercial · License & Security Center')}
+                {L('PowerController · 라이선스 & 보안 설정', 'PowerController · License & Security')}
               </span>
             </div>
             <div className={`text-[11px] font-mono tabular-nums mt-0.5 truncate ${mutedText}`}>
-              {runtimeModeLabel} · Protocol v3.0 Encrypted · HMAC-SHA256 Mandatory
+              {runtimeModeLabel} · Ed25519 (PCR4) / Legacy PCR3
             </div>
           </div>
           <button
@@ -201,7 +223,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
           {/* Active License + HWID Row */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className={`border rounded-lg p-3.5 ${cardBg}`}>
               <div className={`text-[11px] font-semibold ${mutedText}`}>
                 {L('활성 에디션 (Tier)', 'Active Edition')}
@@ -239,30 +261,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 </button>
               </div>
               <div className={`mt-1 text-[11px] ${mutedText}`}>
-                {L('단말별 HWID 서명 검증 잠금 적용됨', 'Cryptographically bound to this workstation')}
-              </div>
-            </div>
-
-            <div className={`border rounded-lg p-3.5 ${cardBg}`}>
-              <div className={`text-[11px] font-semibold ${mutedText}`}>
-                {L('리플레이 방어 & HMAC 통계', 'Anti-Replay & HMAC Guard')}
-              </div>
-              <div className="mt-1 flex items-baseline gap-3 font-mono tabular-nums">
-                <div>
-                  <span className="text-lg font-bold text-emerald-500">{replayStats.verifiedCount}</span>
-                  <span className={`ml-1 text-[10px] ${mutedText}`}>{L('검증', 'OK')}</span>
-                </div>
-                <div>
-                  <span className="text-lg font-bold text-rose-500">{replayStats.blockedReplays}</span>
-                  <span className={`ml-1 text-[10px] ${mutedText}`}>{L('재전송 차단', 'Replays')}</span>
-                </div>
-                <div>
-                  <span className="text-lg font-bold text-amber-500">{replayStats.blockedInvalidHmac}</span>
-                  <span className={`ml-1 text-[10px] ${mutedText}`}>{L('위변조 차단', 'BadHMAC')}</span>
-                </div>
-              </div>
-              <div className={`mt-1 text-[11px] font-mono tabular-nums ${mutedText}`}>
-                Nonce Cache: {replayStats.cachedNonces} · Skew Window: ±300s
+                {L('가상 어댑터(WSL/VPN)를 제외한 물리 하드웨어 기준', 'Physical hardware fingerprint (virtual adapters excluded)')}
               </div>
             </div>
           </div>
@@ -294,21 +293,29 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
             </div>
           )}
 
-          {/* License Key Input + Instant Tier Issuer */}
+          {/* License Key Activation */}
           <div className={`border rounded-lg p-4 space-y-3 ${cardBg}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-blue-500" />
-                <span>{L('상용 라이선스 키 인증 (HWID 바인딩)', 'Commercial License Key Activation')}</span>
+                <span>{L('상용 라이선스 키 인증 (PCR4 Ed25519 권장)', 'Commercial License Key Activation (PCR4 Ed25519)')}</span>
               </div>
               <span className={`text-[11px] ${mutedText}`}>
                 {L('발급받은 정식 키를 입력하세요', 'Enter your issued license key')}
               </span>
             </div>
-            <p className={`text-[11px] leading-relaxed rounded border px-2.5 py-2 ${isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-950/30 border-amber-500/30 text-amber-200/90'}`}>
+            <p className={`text-[11px] leading-relaxed rounded border px-2.5 py-2 ${isLight ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-blue-950/30 border-blue-500/30 text-blue-200/90'}`}>
               {L(
-                '안내: 현재 PCR3 라이선스는 배포 환경변수(POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET) 공유 HMAC 서명을 사용합니다. 별도 시크릿이 지정되지 않으면 각 PC가 개별 로컬 키를 생성하므로 외부에서 발급한 키와 호환되지 않습니다.',
-                'Note: PCR3 keys currently use a shared HMAC secret (POWERCONTROLLER_COMMERCIAL_SIGNING_SECRET). Without a shared deployment secret configured, each PC generates its own local key and cannot verify externally issued keys.'
+                'PCR4 키는 공개키(POWERCONTROLLER_LICENSE_PUBLIC_KEY)로만 검증하는 Ed25519 비대칭 서명 방식이라 비밀키 배포 없이 안전합니다. 기존 PCR3 공유키 방식도 하위 호환됩니다.',
+                'PCR4 keys use asymmetric Ed25519 public-key verification (POWERCONTROLLER_LICENSE_PUBLIC_KEY) without distributing signing secrets. Legacy PCR3 keys remain supported.'
+              )}
+              {isCppWebView2Runtime() && (
+                <span className="block mt-1 font-semibold text-amber-500">
+                  {L(
+                    '참고: 현재 독립 실행형 C++20 데스크톱 앱은 PCR3 키만 검증하며, PCR4 (Ed25519) 키는 Express 서버 모드에서 검증됩니다.',
+                    'Note: Standalone C++20 desktop mode verifies PCR3 keys only; PCR4 (Ed25519) keys are verified in Express server mode.'
+                  )}
+                </span>
               )}
             </p>
 
@@ -317,7 +324,7 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
                 type="text"
                 value={keyInput}
                 onChange={e => setKeyInput(e.target.value)}
-                placeholder="PCR3-PRO-50-20271231-PC30...-SIGNATURE24"
+                placeholder="PCR4-PRO-50-20271231-PC30...-ED25519SIG"
                 className={`flex-1 min-w-0 border rounded-md px-3 py-2 font-mono text-[11.5px] ${inputBg}`}
               />
               <div className="flex items-center gap-1.5 shrink-0">
@@ -355,106 +362,144 @@ export const CommercialLicenseModal: React.FC<CommercialLicenseModalProps> = ({
             </form>
           </div>
 
-          {/* Protocol v3.0 Strict Security Controls & Live Attack Diagnostics */}
-          <div className={`border rounded-lg p-4 space-y-3 ${cardBg}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-bold flex items-center gap-1.5">
+          {/* Collapsible Advanced Security & Diagnostics */}
+          <div className={`border rounded-lg ${cardBg}`}>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedSecurity(v => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-2 font-bold cursor-pointer hover:opacity-85"
+            >
+              <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>{L('상용 v3.0 암호화 통신 · 엄격 보안 정책', 'Commercial v3.0 Encrypted Protocol & Security Policy')}</span>
-              </div>
-              <span className={`font-mono text-[11px] ${mutedText}`}>
-                proto_ver: &quot;3.0&quot; · Legacy v2.9.x Blocked
+                <span>{L('고급 보안 설정 · 진단 (수동 시크릿 / ReplayGuard)', 'Advanced Security & Diagnostics')}</span>
               </span>
-            </div>
+              <span className={`text-[11px] font-semibold ${mutedText}`}>
+                {showAdvancedSecurity ? L('접기', 'Hide') : L('펼치기', 'Expand')}
+              </span>
+            </button>
 
-            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-              <label className={`text-[11px] font-semibold shrink-0 ${mutedText}`}>
-                {L('Site Shared Secret:', 'Site Shared Secret:')}
-              </label>
-              <div className="relative flex-1 min-w-0">
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  aria-label={L('Site Shared Secret', 'Site Shared Secret')}
-                  value={secretInput}
-                  onChange={e => setSecretInput(e.target.value)}
-                  className={`w-full border rounded-md pl-3 pr-9 py-1.5 font-mono text-[11.5px] ${inputBg}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSecret((prev) => !prev)}
-                  aria-label={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
-                  title={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer hover:opacity-80 ${mutedText}`}
-                >
-                  {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={handleApplySecret}
-                className={`px-3 py-1.5 border rounded-md font-bold cursor-pointer shrink-0 ${inputBg}`}
-              >
-                {L('비밀키 적용', 'Apply Secret')}
-              </button>
-            </div>
+            {showAdvancedSecurity && (
+              <div className="px-4 pb-4 pt-1 border-t border-gray-500/15 space-y-3">
+                <p className={`text-[11px] ${mutedText}`}>
+                  {L(
+                    '일반 환경에서는 ECDH P-256 + 4자리 SAS 자동 페어링을 권장합니다. 수동 공유 비밀키가 필요한 폐쇄망에서만 아래 값을 변경하세요.',
+                    'ECDH P-256 + 4-digit SAS pairing is recommended for normal deployments. Only change the shared secret below for air-gapped manual setups.'
+                  )}
+                </p>
 
-
-
-            {/* Security Audit Log Table */}
-            <div className={`border rounded-md p-2.5 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1 ${inputBg}`}>
-              <div className={`flex items-center justify-between gap-1.5 pb-1 border-b border-gray-500/15 font-bold ${mutedText}`}>
-                <div className="flex items-center gap-1.5">
-                  <Terminal className="w-3.5 h-3.5" />
-                  <span>{L('보안 감사 이벤트 스트림 (ReplayGuard v3.0)', 'Security Audit Feed (ReplayGuard v3.0)')}</span>
-                </div>
-                {securityEvents.length > 0 && (
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <label className={`text-[11px] font-semibold shrink-0 ${mutedText}`}>
+                    {L('Site Shared Secret:', 'Site Shared Secret:')}
+                  </label>
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type={showSecret ? 'text' : 'password'}
+                      aria-label={L('Site Shared Secret', 'Site Shared Secret')}
+                      value={secretInput}
+                      onChange={e => setSecretInput(e.target.value)}
+                      className={`w-full border rounded-md pl-3 pr-9 py-1.5 font-mono text-[11.5px] ${inputBg}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecret((prev) => !prev)}
+                      aria-label={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
+                      title={showSecret ? L('비밀키 숨기기', 'Hide secret') : L('비밀키 보기', 'Show secret')}
+                      className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer hover:opacity-80 ${mutedText}`}
+                    >
+                      {showSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      const text = securityEvents
-                        .map(ev => `[${ev.timestamp}] [${ev.status}] ${ev.sourceIp} — ${ev.detail}`)
-                        .join('\n');
-                      try {
-                        if (!navigator.clipboard?.writeText) {
-                          throw new Error('Clipboard API unavailable');
-                        }
-                        await navigator.clipboard.writeText(text);
-                        setCopiedAudit(true);
-                        setTimeout(() => setCopiedAudit(false), 1800);
-                      } catch {
-                        setCopiedAudit(false);
-                        setFeedback({
-                          ok: false,
-                          text: L(
-                            '클립보드 자동 복사가 차단되었습니다. 감사 로그를 직접 선택해 복사하세요.',
-                            'Clipboard copy was blocked. Please select and copy the audit feed manually.'
-                          ),
-                        });
-                      }
-                    }}
-                    className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${inputBg}`}
-                    aria-label={L('감사 로그 복사', 'Copy Audit Feed')}
-                    title={L('감사 로그 복사', 'Copy Audit Feed')}
+                    onClick={handleApplySecret}
+                    className={`px-3 py-1.5 border rounded-md font-bold cursor-pointer shrink-0 ${inputBg}`}
                   >
-                    {copiedAudit ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedAudit ? L('복사됨', 'Copied') : L('복사', 'Copy')}</span>
+                    {L('비밀키 적용', 'Apply Secret')}
                   </button>
-                )}
-              </div>
-              {securityEvents.length === 0 ? (
-                <div className={mutedText}>
-                  {L('아직 보안 감사 이벤트가 없습니다. 관제 명령을 실행하면 여기에 기록됩니다.', 'No security audit events yet. Fleet commands will be logged here.')}
                 </div>
-              ) : (
-                securityEvents.map(ev => (
-                  <div key={ev.id} className="flex items-center justify-between gap-2 tabular-nums">
-                    <span className={ev.status === 'OK' ? 'text-emerald-500 truncate' : 'text-rose-500 truncate'}>
-                      [{ev.timestamp}] [{ev.status}] {ev.sourceIp} — {ev.detail}
-                    </span>
+                {!isCppWebView2Runtime() && masterKeyRequired && onMasterRecoveryKeyChange && (
+                  <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                    <label className="text-[11px] font-semibold text-amber-500 shrink-0">
+                      {L('관리자 확인 키 (필수):', 'Operator Key (Required):')}
+                    </label>
+                    <input
+                      type="password"
+                      aria-label={L('관리자 확인 키', 'Operator confirm key')}
+                      value={masterRecoveryKey}
+                      onChange={e => onMasterRecoveryKeyChange(e.target.value)}
+                      placeholder={L('POWERCONTROLLER_MASTER_KEY 입력', 'Enter POWERCONTROLLER_MASTER_KEY')}
+                      className={`flex-1 min-w-0 border rounded-md px-3 py-1.5 font-mono text-[11.5px] ${inputBg}`}
+                    />
                   </div>
-                ))
-              )}
-            </div>
+                )}
+
+                <div className={`border rounded-md p-2.5 flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-[11px] ${inputBg}`}>
+                  <span className="text-emerald-500 font-bold">OK: {replayStats.verifiedCount}</span>
+                  <span className="text-rose-500 font-bold">Replays: {replayStats.blockedReplays}</span>
+                  <span className="text-amber-500 font-bold">BadHMAC: {replayStats.blockedInvalidHmac}</span>
+                  <span className={mutedText}>Nonce Cache: {replayStats.cachedNonces} · Skew: ±300s</span>
+                </div>
+
+                <div className={`border rounded-md p-2.5 font-mono text-[11px] max-h-36 overflow-y-auto space-y-1 ${inputBg}`}>
+                  <div className={`flex items-center justify-between gap-1.5 pb-1 border-b border-gray-500/15 font-bold ${mutedText}`}>
+                    <div className="flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5" />
+                      <span>{L('로컬 보안 이벤트 스트림', 'Local Security Event Feed')}</span>
+                    </div>
+                    {securityEvents.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const text = securityEvents
+                            .map(ev => `[${ev.timestamp}] [${ev.status}] ${ev.sourceIp} — ${ev.detail}`)
+                            .join('\n');
+                          try {
+                            if (!navigator.clipboard?.writeText) {
+                              throw new Error('Clipboard API unavailable');
+                            }
+                            await navigator.clipboard.writeText(text);
+                            setCopiedAudit(true);
+                            if (copiedAuditTimerRef.current) clearTimeout(copiedAuditTimerRef.current);
+                            copiedAuditTimerRef.current = setTimeout(() => {
+                              setCopiedAudit(false);
+                              copiedAuditTimerRef.current = null;
+                            }, 1800);
+                          } catch {
+                            setCopiedAudit(false);
+                            setFeedback({
+                              ok: false,
+                              text: L(
+                                '클립보드 자동 복사가 차단되었습니다. 감사 로그를 직접 선택해 복사하세요.',
+                                'Clipboard copy was blocked. Please select and copy the audit feed manually.'
+                              ),
+                            });
+                          }
+                        }}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${inputBg}`}
+                        aria-label={L('감사 로그 복사', 'Copy Audit Feed')}
+                        title={L('감사 로그 복사', 'Copy Audit Feed')}
+                      >
+                        {copiedAudit ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                        <span>{copiedAudit ? L('복사됨', 'Copied') : L('복사', 'Copy')}</span>
+                      </button>
+                    )}
+                  </div>
+                  {securityEvents.length === 0 ? (
+                    <div className={mutedText}>
+                      {L('아직 보안 이벤트가 없습니다.', 'No security events yet.')}
+                    </div>
+                  ) : (
+                    securityEvents.map(ev => (
+                      <div key={ev.id} className="flex items-center justify-between gap-2 tabular-nums">
+                        <span className={ev.status === 'OK' ? 'text-emerald-500 truncate' : 'text-rose-500 truncate'}>
+                          [{ev.timestamp}] [{ev.status}] {ev.sourceIp} — {ev.detail}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

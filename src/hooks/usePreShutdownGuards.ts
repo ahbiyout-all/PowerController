@@ -2,11 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SystemTelemetrySnapshot } from './useSystemTelemetry';
 import { BACKUP_RESTORED_EVENT } from '../utils/backup/backupSchema';
 import {
+  invokeCppHostRpc,
+  isCppWebView2Runtime,
+  postCppHostRpc,
+} from '../utils/cppWebViewBridge';
+import {
   AutoDeferNoticeState,
   evaluatePreShutdownGuards,
   loadPreShutdownGuards,
   PRE_SHUTDOWN_GUARDS_CHANGED_EVENT,
   PreShutdownGuardConfig,
+  sanitizePreShutdownGuardConfig,
   savePreShutdownGuards,
 } from '../utils/preShutdownGuards';
 import type { PowerMode } from '../types';
@@ -29,14 +35,18 @@ export function usePreShutdownGuards(
 
   useEffect(() => {
     const syncFromStorage = () => {
-      setGuardConfig(loadPreShutdownGuards());
+      const next = loadPreShutdownGuards();
+      setGuardConfig(next);
+      if (isCppWebView2Runtime()) {
+        postCppHostRpc('save_pre_shutdown_guards', { guards: next });
+      }
     };
     const onConfigChanged = (ev: Event) => {
       const detail = (ev as CustomEvent<PreShutdownGuardConfig>).detail;
       if (detail) {
         setGuardConfig(detail);
       } else {
-        syncFromStorage();
+        setGuardConfig(loadPreShutdownGuards());
       }
     };
     window.addEventListener(PRE_SHUTDOWN_GUARDS_CHANGED_EVENT, onConfigChanged);
@@ -44,6 +54,31 @@ export function usePreShutdownGuards(
     return () => {
       window.removeEventListener(PRE_SHUTDOWN_GUARDS_CHANGED_EVENT, onConfigChanged);
       window.removeEventListener(BACKUP_RESTORED_EVENT, syncFromStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isCppWebView2Runtime()) return;
+    let active = true;
+    invokeCppHostRpc<{
+      ok: boolean;
+      has_file?: boolean;
+      guards?: unknown;
+    }>('get_pre_shutdown_guards')
+      .then((resp) => {
+        if (!active || !resp?.ok) return;
+        if (resp.has_file && resp.guards) {
+          const sanitized = sanitizePreShutdownGuardConfig(resp.guards);
+          savePreShutdownGuards(sanitized);
+          guardConfigRef.current = sanitized;
+          setGuardConfig(sanitized);
+        } else {
+          postCppHostRpc('save_pre_shutdown_guards', { guards: guardConfigRef.current });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -57,6 +92,9 @@ export function usePreShutdownGuards(
         const next = typeof updater === 'function' ? updater(prev) : updater;
         const saved = savePreShutdownGuards(next);
         guardConfigRef.current = saved;
+        if (isCppWebView2Runtime()) {
+          postCppHostRpc('save_pre_shutdown_guards', { guards: saved });
+        }
         return saved;
       });
     },
@@ -110,6 +148,52 @@ export function usePreShutdownGuards(
     []
   );
 
+  const syncDeferState = useCallback((count: number) => {
+    const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    defersUsedRef.current = safeCount;
+    setDefersUsed(safeCount);
+    if (safeCount === 0) {
+      setDeferNotice(null);
+    }
+  }, []);
+
+  const applyHostDeferralNotice = useCallback(
+    (params: {
+      mode: PowerMode;
+      source: 'timer' | 'rule';
+      deferCount: number;
+      maxAutoDefers: number;
+      deferMinutes: number;
+      reasonEn: string;
+      reasonKo: string;
+    }) => {
+      const safeCount = Number.isFinite(params.deferCount) ? Math.max(1, Math.floor(params.deferCount)) : 1;
+      defersUsedRef.current = safeCount;
+      setDefersUsed(safeCount);
+      setDeferNotice({
+        id: `host-defer-${Date.now()}`,
+        mode: params.mode,
+        deferCount: safeCount,
+        maxAutoDefers:
+          Number.isFinite(params.maxAutoDefers) && params.maxAutoDefers > 0
+            ? params.maxAutoDefers
+            : guardConfigRef.current.maxAutoDefers,
+        deferMinutes:
+          Number.isFinite(params.deferMinutes) && params.deferMinutes > 0
+            ? params.deferMinutes
+            : guardConfigRef.current.autoDeferMinutes,
+        matchedProcesses: [],
+        cpuBusy: false,
+        cpuPct: 0,
+        reasonSummaryEn: params.reasonEn,
+        reasonSummaryKo: params.reasonKo,
+        source: params.source,
+        triggeredAtMs: Date.now(),
+      });
+    },
+    []
+  );
+
   const resetDeferralSession = useCallback(() => {
     defersUsedRef.current = 0;
     setDefersUsed(0);
@@ -129,6 +213,8 @@ export function usePreShutdownGuards(
     deferNotice,
     liveEvaluation,
     recordAutoDefer,
+    syncDeferState,
+    applyHostDeferralNotice,
     resetDeferralSession,
     dismissDeferralBanner,
   };

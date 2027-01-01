@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Calendar, Clock, Power, RotateCw, Moon, Laptop, LogOut, CheckCircle, ArrowRight, X } from 'lucide-react';
 import { PowerMode, ThemeType } from '../types';
@@ -87,32 +87,38 @@ export default function StartupTodayTasksModal({
 }: StartupTodayTasksModalProps) {
   const currentModalTheme = modalThemeConfigs[theme] || modalThemeConfigs.beige;
   const [countdown, setCountdown] = useState<number>(5);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen || tasks.length === 0) return;
-    setCountdown(5);
+    let remaining = 5;
+    setCountdown(remaining);
     const interval = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          onClose();
-          return 0;
-        }
-        return prev - 1;
-      });
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(interval);
+        setCountdown(0);
+        onCloseRef.current();
+        return;
+      }
+      setCountdown(remaining);
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isOpen, tasks.length, onClose]);
+  }, [isOpen, tasks.length]);
 
   useEffect(() => {
     if (!isOpen || tasks.length === 0) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') onClose();
+      if (ev.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, tasks.length, onClose]);
+  }, [isOpen, tasks.length]);
 
   if (!isOpen || tasks.length === 0) return null;
 

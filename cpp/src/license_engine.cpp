@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -174,7 +175,7 @@ std::string LicenseEngine::computeSystemHwid() {
         fingerprint += buf;
     }
 
-    // 3. First non-loopback physical MAC
+    // 3. First physical non-loopback/non-virtual MAC (fallback to first non-loopback if none match)
     ULONG bufLen = 15000;
     std::vector<uint8_t> adaptBuf(bufLen);
     auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(adaptBuf.data());
@@ -185,21 +186,51 @@ std::string LicenseEngine::computeSystemHwid() {
         gaRc = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST, nullptr, addrs, &bufLen);
     }
     if (gaRc == NO_ERROR) {
-        for (auto* p = addrs; p != nullptr; p = p->Next) {
-            if (p->IfType != IF_TYPE_SOFTWARE_LOOPBACK && p->PhysicalAddressLength == 6) {
-                char mac[24];
-                std::snprintf(
-                    mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
-                    static_cast<unsigned int>(p->PhysicalAddress[0]),
-                    static_cast<unsigned int>(p->PhysicalAddress[1]),
-                    static_cast<unsigned int>(p->PhysicalAddress[2]),
-                    static_cast<unsigned int>(p->PhysicalAddress[3]),
-                    static_cast<unsigned int>(p->PhysicalAddress[4]),
-                    static_cast<unsigned int>(p->PhysicalAddress[5])
-                );
-                fingerprint += mac;
-                break;
+        auto formatMac = [](const BYTE* addr) -> std::string {
+            char mac[24];
+            std::snprintf(
+                mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+                static_cast<unsigned int>(addr[0]),
+                static_cast<unsigned int>(addr[1]),
+                static_cast<unsigned int>(addr[2]),
+                static_cast<unsigned int>(addr[3]),
+                static_cast<unsigned int>(addr[4]),
+                static_cast<unsigned int>(addr[5])
+            );
+            return std::string(mac);
+        };
+        auto isVirtualDesc = [](const wchar_t* ws) -> bool {
+            if (!ws) return false;
+            std::wstring lower;
+            for (const wchar_t* p = ws; *p != L'\0'; ++p) {
+                lower.push_back(static_cast<wchar_t>(std::towlower(*p)));
             }
+            const wchar_t* keywords[] = {
+                L"virtual", L"vethernet", L"hyper-v", L"vmware", L"vbox",
+                L"wsl", L"docker", L"loopback", L"tap-", L"tun",
+                L"vpn", L"wireguard", L"tailscale", L"zerotier", L"hamachi"
+            };
+            for (const wchar_t* kw : keywords) {
+                if (lower.find(kw) != std::wstring::npos) return true;
+            }
+            return false;
+        };
+
+        std::string physical_mac;
+        std::string fallback_mac;
+        for (auto* p = addrs; p != nullptr; p = p->Next) {
+            if (p->IfType == IF_TYPE_SOFTWARE_LOOPBACK || p->IfType == IF_TYPE_TUNNEL) continue;
+            if (p->PhysicalAddressLength != 6) continue;
+            std::string mac = formatMac(p->PhysicalAddress);
+            if (fallback_mac.empty()) fallback_mac = mac;
+            if (isVirtualDesc(p->FriendlyName) || isVirtualDesc(p->Description)) continue;
+            physical_mac = mac;
+            break;
+        }
+        if (!physical_mac.empty()) {
+            fingerprint += physical_mac;
+        } else if (!fallback_mac.empty()) {
+            fingerprint += fallback_mac;
         }
     }
 #else
@@ -277,6 +308,10 @@ std::string LicenseEngine::generateSignedLicenseKey(
 LicenseInfo LicenseEngine::validateLicenseKey(const std::string& key, int64_t override_today_yyyymmdd) const {
     LicenseInfo info;
     std::string clean = toUpperTrimmed(key);
+    if (clean.rfind("PCR4-", 0) == 0) {
+        info.status_message = "PCR4 (Ed25519) keys are verified by the Express server; standalone C++20 supports PCR3 keys only";
+        return info;
+    }
     auto parts = splitByDash(clean);
     if (parts.size() != 6 || parts[0] != "PCR3") {
         info.status_message = "Invalid license key format";

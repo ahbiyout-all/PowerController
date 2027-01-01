@@ -300,7 +300,7 @@ export default function CompactWidget({
               )}
               <span
                 style={{ fontSize: `${timerFontSize}px` }}
-                className={`font-bold tabnum transition-all duration-300 ease-in-out ${
+                className={`font-bold tabular-nums transition-all duration-300 ease-in-out ${
                   isFinalTenSeconds
                     ? 'text-rose-400 animate-countdown-pulse drop-shadow-[0_0_8px_rgba(244,63,94,0.55)]'
                     : 'text-white'

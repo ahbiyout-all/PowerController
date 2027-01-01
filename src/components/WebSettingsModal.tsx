@@ -8,6 +8,7 @@ import { BackupRestoreCard } from './BackupRestoreCard';
 import { WebSettingsGeneralSections } from './settings/WebSettingsGeneralSections';
 import { WebSettingsSystemSections } from './settings/WebSettingsSystemSections';
 import type { AutoUpdateStatusSnapshot } from '../utils/updateHelpers';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
 
 export interface DraftSettingsState {
   theme: ThemeType;
@@ -32,6 +33,9 @@ export interface DraftSettingsState {
   idleLockMinutes: number;
   networkReceiveEnabled: boolean;
   hostAuthToken: string;
+  alarmClockSettings?: AlarmClockSettings;
+  lang?: AppLang;
+  langSource?: 'auto' | 'manual';
 }
 
 export type SoundTestTrigger =
@@ -175,8 +179,6 @@ export const WebSettingsModal: React.FC<WebSettingsModalProps> = ({
                 setDraftSettings={setDraftSettings}
                 lang={lang}
                 langSource={langSource}
-                onLangChange={onLangChange}
-                onResetLangAuto={onResetLangAuto}
                 webSoundTestTrigger={webSoundTestTrigger}
                 setWebSoundTestTrigger={setWebSoundTestTrigger}
               />

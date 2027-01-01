@@ -43,6 +43,8 @@ import {
 } from './server/lanListeners';
 import { createFleetRouter } from './server/fleetRoutes';
 import { attachFleetWsUpgrade } from './server/wsUpgrade';
+import { createOperatorAuthManager } from './server/operatorAuth';
+import { createFleetAuditLogger } from './server/auditLog';
 
 const app = express();
 app.use(express.json({ limit: '256kb' }));
@@ -59,8 +61,14 @@ const DATA_DIR = path.resolve(process.cwd(), '.data');
 const ROSTER_FILE = path.resolve(DATA_DIR, 'fleet_roster_v3.json');
 const SECURITY_FILE = path.resolve(DATA_DIR, 'fleet_security_v3.json');
 const QUEUE_FILE = path.resolve(DATA_DIR, 'fleet_pending_queue_v3.json');
+const OPERATORS_FILE = path.resolve(DATA_DIR, 'fleet_operators_v3.json');
+const AUDIT_FILE = path.resolve(DATA_DIR, 'fleet_audit_v3.jsonl');
 
 const securityManager = createRuntimeSecurityManager(DATA_DIR, SECURITY_FILE);
+const operatorAuth = createOperatorAuthManager(DATA_DIR, OPERATORS_FILE, () =>
+  securityManager.isMasterKeyRequired()
+);
+const auditLogger = createFleetAuditLogger(DATA_DIR, AUDIT_FILE);
 const getRuntimeSiteSecret = () => securityManager.getRuntimeSiteSecret();
 
 function updateRuntimeSiteSecret(nextSecret: string): void {
@@ -427,6 +435,8 @@ app.use(
     cachedRulesByIp,
     activeSessions,
     securityManager,
+    operatorAuth,
+    auditLogger,
     updateRuntimeSiteSecret,
     lanListeners,
     refreshQueuedCounts,

@@ -18,6 +18,7 @@ import {
 import {
   absorbDuplicateHwidEntries,
   deduplicateRosterByHwid,
+  resolveEffectiveIncomingIp,
   type ServerFleetHost,
 } from './lanListeners';
 import type { FleetRoutesContext } from './fleetRoutes';
@@ -53,6 +54,8 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     cachedRulesByIp,
     activeSessions,
     securityManager,
+    operatorAuth,
+    auditLogger,
     refreshQueuedCounts,
     saveRosterToDisk,
     sendTcpCommandV3,
@@ -62,7 +65,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
 
   const getRuntimeSiteSecret = () => securityManager.getRuntimeSiteSecret();
 
-  router.post('/api/fleet/host', async (req, res) => {
+  router.post('/api/fleet/host', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     if (!isAllowedLanIpv4(body.ip)) {
       res.status(400).json({ ok: false, message: '사설 LAN / 루프백 IPv4 주소만 허용됩니다 (외부 IP 및 링크로컬 메타데이터 대역 차단).' });
@@ -157,17 +160,54 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
       lastSeenUtc: status === 'online' ? Math.floor(Date.now() / 1000) : existing?.lastSeenUtc,
     };
 
-    fleetRoster.set(ip, record);
+    const activeSubnets = enumerateSubnetBroadcasts();
+    const effectiveIp = hwid
+      ? resolveEffectiveIncomingIp(fleetRoster, ip, undefined, hwid, activeSubnets)
+      : ip;
+    if (effectiveIp !== ip) {
+      const winner = fleetRoster.get(effectiveIp);
+      const merged: ServerFleetHost = winner
+        ? {
+            ...winner,
+            ip: effectiveIp,
+            seatNo: sanitizeText(body.seatNo, 24, winner.seatNo),
+            hostname: choosePreferredHostname(winner.hostname, hostname, effectiveIp),
+            mac: winner.mac || resolvedMac,
+            group: sanitizeText(body.group, 48, winner.group || 'Default'),
+            tags: body.tags !== undefined ? normalizeTagsServer(body.tags) : winner.tags || [],
+            memo: sanitizeText(body.memo, 120, winner.memo || ''),
+            isSelf: typeof body.isSelf === 'boolean' ? body.isSelf : winner.isSelf || false,
+            hwid: winner.hwid || hwid,
+            tier: status === 'online' ? tier || winner.tier : winner.tier,
+            status: status === 'online' ? 'online' : winner.status,
+            latencyMs: status === 'online' ? latencyMs : winner.latencyMs,
+            rulesCount: status === 'online' ? rulesCount : winner.rulesCount,
+            timerRunning: status === 'online' ? timerRunning : winner.timerRunning,
+            timerPaused: status === 'online' ? timerPaused : winner.timerPaused,
+            remainingSeconds: status === 'online' ? remainingSeconds : winner.remainingSeconds,
+            activeMode: status === 'online' ? activeMode ?? winner.activeMode : winner.activeMode,
+            paired: status === 'online' ? paired : winner.paired,
+            samePcLinked: status === 'online' ? samePcLinked : winner.samePcLinked,
+            sessionConnected: activeSessions.has(effectiveIp) || sessionConnected || winner.sessionConnected,
+            lastAck: status === 'online' ? lastAck : winner.lastAck,
+            lastError: status === 'online' ? undefined : winner.lastError ?? lastError,
+            lastSeenUtc: status === 'online' ? Math.floor(Date.now() / 1000) : winner.lastSeenUtc,
+          }
+        : { ...record, ip: effectiveIp };
+      fleetRoster.set(effectiveIp, merged);
+    } else {
+      fleetRoster.set(ip, record);
+    }
     if (hwid) {
-      absorbDuplicateHwidEntries(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions, ip, hwid);
+      absorbDuplicateHwidEntries(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions, effectiveIp, hwid);
     }
     refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
-    res.json({ ok: true, host: fleetRoster.get(ip) || record, count: fleetRoster.size });
+    res.json({ ok: true, host: fleetRoster.get(effectiveIp) || record, count: fleetRoster.size });
   });
 
-  router.post('/api/fleet/host/meta', (req, res) => {
+  router.post('/api/fleet/host/meta', operatorAuth.requireRole('operator'), (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawIps = Array.isArray(body.ips) ? body.ips : [];
     const targetIps = rawIps.filter(isAllowedLanIpv4).map(ip => ip.trim()).slice(0, 254);
@@ -210,7 +250,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     res.json({ ok: true, updated, hosts: Array.from(fleetRoster.values()) });
   });
 
-  router.post('/api/fleet/import', async (req, res) => {
+  router.post('/api/fleet/import', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawList = Array.isArray(body.hosts) ? body.hosts : [];
     const replace = Boolean(body.replace);
@@ -228,6 +268,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     }
 
     const previousRoster = replace ? new Map(fleetRoster) : fleetRoster;
+    const previousRules = replace ? new Map(cachedRulesByIp) : null;
     if (replace) {
       fleetRoster.clear();
       cachedRulesByIp.clear();
@@ -248,7 +289,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         row: Number.isInteger(rec.row) && Number(rec.row) > 0 ? Number(rec.row) : Math.floor((nextIdx - 1) / 10) + 1,
         col: Number.isInteger(rec.col) && Number(rec.col) > 0 ? Number(rec.col) : ((nextIdx - 1) % 10) + 1,
         memo: sanitizeText(rec.memo, 120, existing?.memo || ''),
-        isSelf: existing?.isSelf || false,
+        isSelf: typeof rec.isSelf === 'boolean' ? rec.isSelf : existing?.isSelf || false,
         hwid: existing?.hwid || '',
         tier: existing?.tier || 'TRIAL',
         paired: existing?.paired ?? false,
@@ -260,6 +301,9 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
         lastAck: existing?.lastAck || 'CSV Registered (Unverified)',
       };
       fleetRoster.set(ip, host);
+      if (previousRules?.has(ip)) {
+        cachedRulesByIp.set(ip, previousRules.get(ip)!);
+      }
       imported.push(host);
     }
     refreshQueuedCounts();
@@ -268,12 +312,22 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     res.json({ ok: true, importedCount: imported.length, hosts: Array.from(fleetRoster.values()) });
   });
 
-  router.delete('/api/fleet/host', (req, res) => {
+  router.delete('/api/fleet/host', operatorAuth.requireRole('operator'), (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
+    const actor = operatorAuth.getActorLabel(req);
     if (body.clearAll === true) {
       fleetRoster.clear();
       cachedRulesByIp.clear();
       saveRosterToDisk();
+      auditLogger.record({
+        actor: actor.actor,
+        role: actor.role,
+        action: 'roster.clear_all',
+        targets: [],
+        outcome: 'ok',
+        detail: 'Cleared entire fleet roster',
+        clientIp: req.ip,
+      });
       broadcastWsEvent({ event: 'fleet_update' });
       res.json({ ok: true, removed: -1, count: 0 });
       return;
@@ -290,11 +344,20 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
       }
     }
     saveRosterToDisk();
+    auditLogger.record({
+      actor: actor.actor,
+      role: actor.role,
+      action: 'roster.remove',
+      targets: ips.filter(isValidIpv4).map(ip => ip.trim()),
+      outcome: 'ok',
+      detail: `Removed ${removed} host(s)`,
+      clientIp: req.ip,
+    });
     broadcastWsEvent({ event: 'fleet_update' });
     res.json({ ok: true, removed, count: fleetRoster.size, hosts: Array.from(fleetRoster.values()) });
   });
 
-  router.post('/api/fleet/scan', async (req, res) => {
+  router.post('/api/fleet/scan', operatorAuth.requireRole('operator'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     if (!isAllowedLanIpv4(body.startIp) || !isAllowedLanIpv4(body.endIp)) {
       res.status(400).json({ ok: false, message: '사설 LAN / 루프백 시작·종료 IPv4 주소만 스캔할 수 있습니다.' });
@@ -376,6 +439,9 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     let online = 0;
     let offline = 0;
     const savedHosts: ServerFleetHost[] = [];
+    const activeSubnets = enumerateSubnetBroadcasts();
+    const touchedIps = new Set<string>();
+    const touchedHwids = new Set<string>();
     for (const h of scanned) {
       if (!h.mac && arp.has(h.ip)) {
         h.mac = arp.get(h.ip)!;
@@ -385,13 +451,20 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
 
       if (registerAll || h.status === 'online' || Boolean(h.mac)) {
         fleetRoster.set(h.ip, h);
-        savedHosts.push(h);
+        touchedIps.add(h.ip);
+        if (h.hwid) touchedHwids.add(h.hwid);
       }
     }
-    deduplicateRosterByHwid(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions);
+    deduplicateRosterByHwid(fleetRoster, cachedRulesByIp, pendingQueue, activeSessions, activeSubnets);
     refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
+
+    for (const [ip, host] of fleetRoster.entries()) {
+      if (touchedIps.has(ip) || (host.hwid && touchedHwids.has(host.hwid))) {
+        savedHosts.push(host);
+      }
+    }
 
     res.json({
       ok: true,
@@ -402,7 +475,7 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     });
   });
 
-  router.post('/api/fleet/poll', async (req, res) => {
+  router.post('/api/fleet/poll', operatorAuth.requireRole('viewer'), async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawList = Array.isArray(body.targets) ? body.targets : Array.from(fleetRoster.keys());
     const rawTargets = rawList.map(t =>
@@ -518,12 +591,35 @@ export function registerFleetRosterRoutes(router: express.Router, ctx: FleetRout
     refreshQueuedCounts();
     saveRosterToDisk();
     broadcastWsEvent({ event: 'fleet_update' });
+
+    const ipByHwid = new Map<string, string>();
+    for (const [ip, rec] of fleetRoster.entries()) {
+      if (rec.hwid) ipByHwid.set(rec.hwid, ip);
+    }
+    const seenResultIps = new Set<string>();
+    const dedupedResults = [];
+    for (const item of formattedResults) {
+      const survivingIp =
+        fleetRoster.has(item.ip)
+          ? item.ip
+          : item.host.hwid
+          ? ipByHwid.get(item.host.hwid) || item.ip
+          : item.ip;
+      if (seenResultIps.has(survivingIp)) continue;
+      seenResultIps.add(survivingIp);
+      dedupedResults.push({
+        ...item,
+        ip: survivingIp,
+        host: fleetRoster.get(survivingIp) || item.host,
+      });
+    }
+
     res.json({
       ok: true,
       total: validTargets.length,
       online,
       offline,
-      results: formattedResults,
+      results: dedupedResults,
       hosts: Array.from(fleetRoster.values()),
     });
   });

@@ -9,6 +9,8 @@ import {
   type AutoUpdateStatusSnapshot,
 } from '../../utils/updateHelpers';
 import { isCppWebView2Runtime } from '../../utils/cppWebViewBridge';
+import { DEFAULT_ALARM_CLOCK_SETTINGS } from '../../utils/alarmClockHelpers';
+import { AlarmClockOptionsCard } from '../AlarmClockOptionsCard';
 import type { DraftSettingsState } from '../WebSettingsModal';
 
 export interface WebSettingsSystemSectionsProps {
@@ -45,6 +47,13 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
   const classifiedCheckError = updateStatus?.checkError
     ? classifyUpdateError(updateStatus.checkError, lang === 'en' ? 'en' : 'ko')
     : null;
+  const isLightAlarmTheme = draftSettings.theme === 'white' || draftSettings.theme === 'beige';
+  const alarmCardBg = isLightAlarmTheme
+    ? 'bg-white/75 border-black/10 text-slate-800'
+    : 'bg-gray-900/50 border-gray-700/60 text-gray-200';
+  const alarmSubtleBtnBg = isLightAlarmTheme
+    ? 'bg-white/80 hover:bg-white border-black/15 text-slate-800'
+    : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-gray-200';
   return (
     <>
       {/* 3. Compact Floating Widget Designs & Size Controls */}
@@ -318,6 +327,25 @@ export const WebSettingsSystemSections: React.FC<WebSettingsSystemSectionsProps>
           </select>
         </div>
       </div>
+
+      {/* 7-1. Screen-Top Alarm Clock Options (Web mode re-enable & layout) */}
+      {!isCppWebView2Runtime() && (
+        <AlarmClockOptionsCard
+          settings={draftSettings.alarmClockSettings ?? DEFAULT_ALARM_CLOCK_SETTINGS}
+          onChange={(next) =>
+            setDraftSettings({ ...draftSettings, alarmClockSettings: next })
+          }
+          L={(ko, en) => (lang === 'en' ? en : ko)}
+          isLight={isLightAlarmTheme}
+          panelBg="bg-black/10 dark:bg-white/5 border-gray-500/10"
+          cardBg={alarmCardBg}
+          primaryText={isLightAlarmTheme ? 'text-slate-800' : 'text-gray-100'}
+          secondaryText={isLightAlarmTheme ? 'text-slate-500' : 'text-gray-400'}
+          subtleDivider={isLightAlarmTheme ? 'border-black/10' : 'border-gray-500/15'}
+          subtleBtnBg={alarmSubtleBtnBg}
+          title={lang === 'en' ? 'Screen-Top Alarm Clock' : '화면 상단 알람 시계 설정'}
+        />
+      )}
 
       {/* 8. Network Remote Security */}
       <div className="flex flex-col gap-2 p-3 bg-black/10 dark:bg-white/5 rounded-xl border border-gray-500/10">

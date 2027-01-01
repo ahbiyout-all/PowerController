@@ -5,6 +5,27 @@
 
 ---
 
+## [v3.6.3] - 2027-01-01 (전수 자아성찰 Deep Audit · 보안/RBAC/페어링 하드닝 · 스테일 클로저 및 상태 동기화 수정)
+
+### 🔐 1. 서버 보안 · RBAC · 감사 로그 · 페어링 검증 강화
+- **TCP `9990` / LAN `pair_confirm` 검증 보강 (`server/lanPairingListener.ts`, `cpp/apps/network_scheduler_main.cpp`)**: 페어링 승인 시 상태(`pending`)·만료 시각·클라이언트 `HWID`/공개키 일치 여부를 엄격히 검증해 재사용/위조 승인 요청 차단.
+- **운영자 RBAC 권한·세션 보호 (`server/operatorAuth.ts`, `server/fleetSecurityRoutes.ts`, `server/fleetRosterRoutes.ts`, `server/fleetRulesRoutes.ts`, `src/components/fleet/FleetOperatorAuthDrawer.tsx`)**:
+  - 마지막 남은 `admin` 계정의 강등 차단 및 계정 수정(`upsertUser`) 시 기존 세션 즉시 무효화(클라이언트 본인 계정 변경 시 자동 로그아웃).
+  - 계정 변경 감사 로그 기록 시 변경 전 호출자(`actor`) 정보를 먼저 확보하여 기록 왜곡 방지.
+  - 조회 전용 엔드포인트(`POST /api/fleet/rules`, `POST /api/fleet/poll`)에 `viewer` 역할 검증 추가 및 프런트엔드 Bearer 헤더 전송 통일(`DesktopNetworkSchedulerWindow.tsx`, `useFleetRemoteActions.ts`).
+- **CSV 수식 인젝션 방어 (`server/auditLog.ts`)**: 감사 로그 CSV 내보내기 시 `=`, `+`, `-`, `@`, `\t`, `\r` 시작 셀을 안전하게 이스케이프하여 스프레드시트 수식 실행 차단.
+
+### 🛠️ 2. 타이머 · 설정 · 호스트 동기화 · UI 안정성 수정
+- **WebView2 호스트 이벤트 & 오버레이 스테일 클로저 제거 (`src/hooks/useDesktopHostSync.ts`, `src/components/WebSimulatorOverlay.tsx`, `src/components/StartupTodayTasksModal.tsx`)**: `useEffect` 내 콜백/상태를 ref로 최신화해 역할 전환 후에도 최신 상태와 핸들러가 실행되도록 수정.
+- **사운드 미리듣기 볼륨 오염 방지 (`src/components/DesktopSettingsModal.tsx`)**: `playDraftSoundEffect`에서 전역 `soundEngine.setVolume()` 임시 변경 대신 `soundEngine.previewPlay()`를 사용하도록 일원화하고, 비동기 설정 항목(`networkReceive`/`autoStart`) 저장 성공 직후 `baselineRef`를 갱신해 부분 실패 후 재저장 시 중복 호출 방지.
+- **불필요한 리렌더 & 일시정지/타이머/ID 충돌 수정 (`src/hooks/useDesktopController.ts`, `src/components/WebTimerControlTab.tsx`, `server/fleetRosterRoutes.ts`, `src/components/FavoritesManager.tsx`, `src/components/scheduler/ScheduleExceptionsCard.tsx`, `src/components/DesktopSchedulerHistoryTabs.tsx`)**:
+  - `useDesktopController`의 `isSelf` 상태 동기화 시 실제 변경이 없을 때 기존 배열 참조를 반환해 매초 불필요한 전체 관제 목록 리렌더 제거.
+  - `POST /api/fleet/host`에서 동일 `HWID`가 기존 실사용 IP 행에 병합될 때 최신 온라인 프로브 텔레메트리(`latencyMs`, `rulesCount`, 타이머 상태, `lastAck`)를 보존하도록 수정.
+  - 웹 타이머 일시정지 시 남은 시간 표시 수정, `nowDate.getTime()` 일관 사용, 고유 규칙 ID 생성(`generateUniqueRuleId`), `localStorage.setItem` `try/catch` 보호(`DesktopSettingsTab.tsx`, `DesktopOverlays.tsx`), 복사 피드백 타이머 언마운트 정리(`WebLogsTab.tsx`, `CommercialLicenseModal.tsx`, `FleetCommandRail.tsx`, `DesktopSchedulerHistoryTabs.tsx`) 반영.
+- **검증 결과**: `npm test` **122/122** (`tests/unit.test.ts` **110/110** + `tests/backupHelpers.test.ts` **12/12**), `npm run test:api` **8/8**, C++20 `-Wall -Wextra -Werror` **13/13** 통과.
+
+---
+
 ## [v3.6.2] - 2026-12-29 (한글 호스트명 UTF-8 깨짐 복구 · 가상 어댑터 필터링 및 실사용 LAN 대역 단일화)
 
 ### 🔤 1. Windows 한글 호스트명 깨짐(`◆x◆-123`) 근본 수정 (`TS-48-01`, `testUtf8AndActiveLanFiltering`)

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Bell, Info, RotateCcw, X } from 'lucide-react';
 import type { PowerMode } from '../types';
 import type { AppLang } from '../utils/i18n';
@@ -58,10 +58,13 @@ export const WebSimulatorOverlay: React.FC<WebSimulatorOverlayProps> = ({
     );
   };
 
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
   useEffect(() => {
     if (!show) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') handleClose();
+      if (ev.key === 'Escape') handleCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

@@ -4,12 +4,15 @@ import {
   Download,
   Globe,
   Grid,
+  History,
   KeyRound,
+  Leaf,
   List,
   Monitor,
   Plus,
   Radio,
   Search,
+  Shield,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -49,6 +52,10 @@ export interface FleetTopToolbarProps {
   selectedCount: number;
   onRemoveSelectedHosts: () => void;
   onOpenMainController?: () => void;
+  onToggleAuditDrawer?: () => void;
+  onToggleEnergyDrawer?: () => void;
+  onToggleOperatorAuth?: () => void;
+  operatorLabel?: string;
   searchQuery: string;
   onSearchQueryChange: (val: string) => void;
   groupFilter: string;
@@ -91,6 +98,10 @@ export const FleetTopToolbar: React.FC<FleetTopToolbarProps> = ({
   selectedCount,
   onRemoveSelectedHosts,
   onOpenMainController,
+  onToggleAuditDrawer,
+  onToggleEnergyDrawer,
+  onToggleOperatorAuth,
+  operatorLabel,
   searchQuery,
   onSearchQueryChange,
   groupFilter,
@@ -208,6 +219,39 @@ export const FleetTopToolbar: React.FC<FleetTopToolbarProps> = ({
             >
               <Trash2 className="w-3.5 h-3.5 text-red-500" />
               <span>{L(`선택 삭제 (${selectedCount})`, `Remove (${selectedCount})`)}</span>
+            </button>
+          )}
+          {onToggleEnergyDrawer && (
+            <button
+              type="button"
+              onClick={onToggleEnergyDrawer}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              title={L('예상 절전량 및 요금 절감 리포트', 'Energy & Cost Savings Report')}
+            >
+              <Leaf className="w-3.5 h-3.5 text-emerald-500" />
+              <span>{L('절전 리포트', 'Energy')}</span>
+            </button>
+          )}
+          {onToggleAuditDrawer && (
+            <button
+              type="button"
+              onClick={onToggleAuditDrawer}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              title={L('영구 운영 감사 로그', 'Persistent Audit Log')}
+            >
+              <History className="w-3.5 h-3.5 text-blue-500" />
+              <span>{L('감사 로그', 'Audit')}</span>
+            </button>
+          )}
+          {onToggleOperatorAuth && (
+            <button
+              type="button"
+              onClick={onToggleOperatorAuth}
+              className={`px-2.5 py-1 rounded border font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${subtleBtn}`}
+              title={L('운영자 계정 · 권한 관리', 'Operator Accounts & RBAC')}
+            >
+              <Shield className="w-3.5 h-3.5 text-indigo-500" />
+              <span>{operatorLabel || L('운영자', 'Auth')}</span>
             </button>
           )}
           {onOpenMainController && (

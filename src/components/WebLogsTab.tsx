@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Search, X } from 'lucide-react';
 import { AppLang } from '../utils/i18n';
 import { WebThemeConfig } from '../utils/themeConfigs';
@@ -23,6 +23,13 @@ export const WebLogsTab: React.FC<WebLogsTabProps> = ({
 }) => {
   const [logQuery, setLogQuery] = useState('');
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   const visibleLogs = useMemo(() => filterActivityLogs(logs, logQuery), [logs, logQuery]);
 
@@ -31,7 +38,11 @@ export const WebLogsTab: React.FC<WebLogsTabProps> = ({
     try {
       await navigator.clipboard?.writeText(visibleLogs.join('\n'));
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 1600);
       onNotify?.(
         lang === 'en'
           ? `Copied ${visibleLogs.length} log entries to clipboard.`

@@ -16,6 +16,7 @@ import {
 export interface UseFleetRosterActionsParams {
   L: (ko: string, en: string) => string;
   authToken: string;
+  authBearerToken?: string;
   gridCols: 5 | 8 | 10;
   devices: LabDevice[];
   selectedIps: string[];
@@ -32,8 +33,10 @@ export interface UseFleetRosterActionsParams {
     label: string,
     targetList: string[],
     opts: {
-      kind: 'power' | 'profile' | 'poll' | 'clear';
+      kind: 'power' | 'profile' | 'poll' | 'clear' | 'announce';
       cmd?: string;
+      message?: string;
+      durationSec?: number;
       rulesAdded?: number;
       profileRules?: { name: string; cmd: string; time: string; days_csv: string }[];
       silent?: boolean;
@@ -47,6 +50,7 @@ export interface UseFleetRosterActionsParams {
 export function useFleetRosterActions({
   L,
   authToken,
+  authBearerToken = '',
   gridCols,
   devices,
   selectedIps,
@@ -166,7 +170,10 @@ export function useFleetRosterActions({
 
       const res = await fetch('/api/fleet/scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+        },
         body: JSON.stringify({
           startIp: rangeStartIp.trim(),
           endIp: rangeEndIp.trim(),
@@ -254,17 +261,82 @@ export function useFleetRosterActions({
           mac: cleanMac,
           group: payload.group || 'LAN',
           ...(payload.tags !== undefined ? { tags: normalizeHostTags(payload.tags).join(',') } : {}),
-          is_self: Boolean(payload.isSelf),
+          ...(typeof payload.isSelf === 'boolean' ? { is_self: payload.isSelf } : {}),
         });
         if (!resp?.ok) {
           throw new Error(resp?.message || L('호스트 등록 실패', 'Failed to add host'));
         }
         await hydrateRosterRef.current(false);
-        await runBatchOnTargets('Poll Host', [payload.ip.trim()], { kind: 'poll', silent: true });
+        const trimmedIp = payload.ip.trim();
+        const targetPort = payload.port || 9988;
+        if (!batchRunningRef.current) {
+          await runBatchOnTargets('Poll Host', [trimmedIp], { kind: 'poll', silent: true });
+        } else {
+          const pollResp = await invokeCppHostRpc<{
+            ok: boolean;
+            results?: {
+              ip: string;
+              ok: boolean;
+              latency_ms?: number;
+              message?: string;
+              rules_count?: number;
+              timer_running?: boolean;
+              timer_paused?: boolean;
+              remaining_seconds?: number;
+              active_mode?: string;
+              hostname?: string;
+              mac?: string;
+            }[];
+          }>(
+            'dispatch_fleet_batch',
+            {
+              targets_csv: `${trimmedIp}:${targetPort}`,
+              cmd: 'alarm',
+              kind: 'poll',
+              rule_name: 'Poll Host',
+              rules_added: 1,
+            },
+            5000
+          );
+          const r = pollResp?.results?.find(item => item.ip === trimmedIp);
+          if (r) {
+            setDevices(prev =>
+              prev.map(d => {
+                if (d.ip !== trimmedIp) return d;
+                if (r.ok) {
+                  return {
+                    ...d,
+                    hostname: r.hostname || d.hostname,
+                    mac: (r.mac || d.mac).toUpperCase(),
+                    status: 'online',
+                    latencyMs: Math.max(1, r.latency_ms ?? 1),
+                    rulesCount: typeof r.rules_count === 'number' ? r.rules_count : d.rulesCount,
+                    timerRunning: r.timer_running ?? d.timerRunning,
+                    timerPaused: r.timer_paused ?? d.timerPaused,
+                    remainingSeconds: r.remaining_seconds ?? d.remainingSeconds,
+                    activeMode: r.active_mode || d.activeMode,
+                    lastError: undefined,
+                    lastAck: r.message || 'v3.0 ACK',
+                  };
+                }
+                return {
+                  ...d,
+                  status: 'offline',
+                  latencyMs: undefined,
+                  lastError: r.message || 'TCP Unreachable',
+                  lastAck: 'Offline',
+                };
+              })
+            );
+          }
+        }
       } else {
         const res = await fetch('/api/fleet/host', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({
             ip: payload.ip.trim(),
             port: payload.port || 9988,
@@ -272,8 +344,8 @@ export function useFleetRosterActions({
             hostname: payload.hostname || undefined,
             mac: cleanMac || undefined,
             group: payload.group || 'LAN',
-            tags: payload.tags && payload.tags.length > 0 ? normalizeHostTags(payload.tags) : undefined,
-            isSelf: Boolean(payload.isSelf),
+            tags: payload.tags !== undefined ? normalizeHostTags(payload.tags) : undefined,
+            ...(typeof payload.isSelf === 'boolean' ? { isSelf: payload.isSelf } : {}),
             authToken: authToken || undefined,
           }),
         });
@@ -314,7 +386,10 @@ export function useFleetRosterActions({
       } else {
         const res = await fetch('/api/fleet/host', {
           method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ ips: removedIps }),
         });
         const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
@@ -343,7 +418,10 @@ export function useFleetRosterActions({
       } else {
         const res = await fetch('/api/fleet/host', {
           method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+          },
           body: JSON.stringify({ clearAll: true }),
         });
         const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
@@ -385,7 +463,20 @@ export function useFleetRosterActions({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
-      const text = String(reader.result || '');
+      let text = '';
+      if (reader.result instanceof ArrayBuffer) {
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(reader.result);
+        } catch {
+          try {
+            text = new TextDecoder('euc-kr').decode(reader.result);
+          } catch {
+            text = new TextDecoder('utf-8').decode(reader.result);
+          }
+        }
+      } else {
+        text = String(reader.result || '');
+      }
       const parsed = parseCsvRoster(text);
       if (parsed.length === 0) {
         onToast?.(L('CSV에서 유효한 IP 행을 찾지 못했습니다.', 'No valid IP rows found in CSV.'), 'error');
@@ -444,7 +535,10 @@ export function useFleetRosterActions({
         } else {
           const res = await fetch('/api/fleet/import', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+            },
             body: JSON.stringify({ hosts: parsed, replace: true }),
           });
           const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
@@ -464,7 +558,7 @@ export function useFleetRosterActions({
         onToast?.(String(err instanceof Error ? err.message : err), 'error');
       }
     };
-    reader.readAsText(file, 'utf-8');
+    reader.readAsArrayBuffer(file);
     e.target.value = '';
   };
 
@@ -499,7 +593,10 @@ export function useFleetRosterActions({
         if (!isCppWebView2Runtime()) {
           const res = await fetch('/api/fleet/host/meta', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(authBearerToken ? { Authorization: `Bearer ${authBearerToken}` } : {}),
+            },
             body: JSON.stringify({
               ips,
               group: nextGroup || undefined,
@@ -548,7 +645,7 @@ export function useFleetRosterActions({
         onToast?.(String(err instanceof Error ? err.message : err), 'error');
       }
     },
-    [L, appendLog, devices, hydrateRosterRef, onPlaySound, onToast, setDevices]
+    [L, appendLog, authBearerToken, devices, hydrateRosterRef, onPlaySound, onToast, setDevices]
   );
 
   return {

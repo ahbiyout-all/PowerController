@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SoundTheme } from '../types';
 import { soundEngine } from '../utils/soundEngine';
 import { invokeCppHostRpc, isCppWebView2Runtime, postCppHostRpc } from '../utils/cppWebViewBridge';
@@ -9,6 +9,9 @@ export interface UseDesktopIdleLockParams {
   isEn: boolean;
   L: (ko: string, en: string) => string;
   showInAppToast: (msg: string) => void;
+  onPowerSavingChange?: (enabled: boolean) => void;
+  onIdleLockEnabledChange?: (enabled: boolean) => void;
+  onIdleLockMinutesChange?: (minutes: number) => void;
 }
 
 export function useDesktopIdleLock({
@@ -17,8 +20,11 @@ export function useDesktopIdleLock({
   isEn,
   L,
   showInAppToast,
+  onPowerSavingChange,
+  onIdleLockEnabledChange,
+  onIdleLockMinutesChange,
 }: UseDesktopIdleLockParams) {
-  const [powerSavingToggle, setPowerSavingToggle] = useState<boolean>(() => {
+  const [powerSavingToggle, setPowerSavingToggleState] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('power_saving_mode');
       return saved !== null ? saved === 'true' : true;
@@ -26,8 +32,10 @@ export function useDesktopIdleLock({
       return true;
     }
   });
+  const powerSavingRef = useRef(powerSavingToggle);
+  powerSavingRef.current = powerSavingToggle;
 
-  const [idleLockEnabled, setIdleLockEnabled] = useState<boolean>(() => {
+  const [idleLockEnabled, setIdleLockEnabledState] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('power_idle_lock_enabled');
       return saved !== null ? saved === 'true' : false;
@@ -35,8 +43,10 @@ export function useDesktopIdleLock({
       return false;
     }
   });
+  const idleLockEnabledRef = useRef(idleLockEnabled);
+  idleLockEnabledRef.current = idleLockEnabled;
 
-  const [idleLockMinutes, setIdleLockMinutes] = useState<number>(() => {
+  const [idleLockMinutes, setIdleLockMinutesState] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('power_idle_lock_minutes');
       const parsed = saved ? parseInt(saved, 10) : NaN;
@@ -45,6 +55,29 @@ export function useDesktopIdleLock({
       return 5;
     }
   });
+  const idleLockMinutesRef = useRef(idleLockMinutes);
+  idleLockMinutesRef.current = idleLockMinutes;
+
+  const setPowerSavingToggle: React.Dispatch<React.SetStateAction<boolean>> = (value) => {
+    const next = typeof value === 'function' ? (value as (p: boolean) => boolean)(powerSavingRef.current) : value;
+    powerSavingRef.current = next;
+    setPowerSavingToggleState(next);
+    onPowerSavingChange?.(next);
+  };
+
+  const setIdleLockEnabled: React.Dispatch<React.SetStateAction<boolean>> = (value) => {
+    const next = typeof value === 'function' ? (value as (p: boolean) => boolean)(idleLockEnabledRef.current) : value;
+    idleLockEnabledRef.current = next;
+    setIdleLockEnabledState(next);
+    onIdleLockEnabledChange?.(next);
+  };
+
+  const setIdleLockMinutes: React.Dispatch<React.SetStateAction<number>> = (value) => {
+    const next = typeof value === 'function' ? (value as (p: number) => number)(idleLockMinutesRef.current) : value;
+    idleLockMinutesRef.current = next;
+    setIdleLockMinutesState(next);
+    onIdleLockMinutesChange?.(next);
+  };
 
   const [isDesktopLocked, setIsDesktopLocked] = useState<boolean>(false);
   const lastUserActivityRef = useRef<number>(Date.now());

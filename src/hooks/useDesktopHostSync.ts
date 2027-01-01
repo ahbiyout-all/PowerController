@@ -23,6 +23,12 @@ import {
   saveAlarmClockSettings,
   type AlarmClockSettings,
 } from '../utils/alarmClockHelpers';
+import {
+  loadScheduleExceptions,
+  normalizeScheduleExceptions,
+  saveScheduleExceptions,
+  type ScheduleExceptionEntry,
+} from '../utils/schedulerHolidays';
 
 export interface DesktopSecretStatus {
   configured: boolean;
@@ -49,6 +55,7 @@ export interface UseDesktopHostSyncParams {
   setForceClose: (val: boolean) => void;
   setNetworkReceive: (val: boolean) => void;
   setRules: React.Dispatch<React.SetStateAction<ScheduleRuleItem[]>>;
+  setScheduleExceptions?: React.Dispatch<React.SetStateAction<ScheduleExceptionEntry[]>>;
   setLogs: React.Dispatch<React.SetStateAction<string[]>>;
   setIsTimerRunning: (val: boolean) => void;
   setIsTimerPaused: (val: boolean) => void;
@@ -63,6 +70,18 @@ export interface UseDesktopHostSyncParams {
   rules: ScheduleRuleItem[];
   currentLang: AppLang;
   isLight: boolean;
+  defersUsedRef?: React.MutableRefObject<number>;
+  onSyncGuardDefersUsed?: (count: number) => void;
+  onApplyHostDeferralNotice?: (params: {
+    mode: 'shutdown' | 'restart' | 'sleep' | 'screenoff' | 'logout' | 'alarm';
+    source: 'timer' | 'rule';
+    deferCount: number;
+    maxAutoDefers: number;
+    deferMinutes: number;
+    reasonEn: string;
+    reasonKo: string;
+  }) => void;
+  onClearDeferNotice?: () => void;
 }
 
 export function useDesktopHostSync({
@@ -83,6 +102,7 @@ export function useDesktopHostSync({
   setForceClose,
   setNetworkReceive,
   setRules,
+  setScheduleExceptions,
   setLogs,
   setIsTimerRunning,
   setIsTimerPaused,
@@ -97,11 +117,25 @@ export function useDesktopHostSync({
   rules,
   currentLang,
   isLight,
+  defersUsedRef,
+  onSyncGuardDefersUsed,
+  onApplyHostDeferralNotice,
+  onClearDeferNotice,
 }: UseDesktopHostSyncParams) {
   const [pairingState, setPairingState] = useState<PairingState | null>(null);
   const [secretStatus, setSecretStatus] = useState<DesktopSecretStatus | null>(null);
   const isTimerRunningRef = React.useRef<boolean>(isTimerRunning);
   isTimerRunningRef.current = isTimerRunning;
+  const powerModeRef = React.useRef(powerMode);
+  powerModeRef.current = powerMode;
+  const showInAppToastRef = React.useRef(showInAppToast);
+  showInAppToastRef.current = showInAppToast;
+  const onApplyHostDeferralNoticeRef = React.useRef(onApplyHostDeferralNotice);
+  onApplyHostDeferralNoticeRef.current = onApplyHostDeferralNotice;
+  const onSyncGuardDefersUsedRef = React.useRef(onSyncGuardDefersUsed);
+  onSyncGuardDefersUsedRef.current = onSyncGuardDefersUsed;
+  const onClearDeferNoticeRef = React.useRef(onClearDeferNotice);
+  onClearDeferNoticeRef.current = onClearDeferNotice;
 
   const refreshClientPairingState = async () => {
     if (lockedRole === 'scheduler') return;
@@ -201,6 +235,25 @@ export function useDesktopHostSync({
         ]);
       }
 
+      const excResp = await invokeCppHostRpc<{
+        id: string;
+        ok: boolean;
+        has_file?: boolean;
+        exceptions?: unknown[];
+      }>('get_schedule_exceptions');
+      if (active && excResp?.ok) {
+        if (excResp.has_file && Array.isArray(excResp.exceptions)) {
+          const normalized = normalizeScheduleExceptions(excResp.exceptions);
+          saveScheduleExceptions(normalized);
+          setScheduleExceptions?.(normalized);
+        } else {
+          const localExc = loadScheduleExceptions();
+          if (localExc.length > 0) {
+            postCppHostRpc('save_schedule_exceptions', { exceptions: localExc });
+          }
+        }
+      }
+
       const pResp = await invokeCppHostRpc('get_pairing_state');
       if (active && pResp?.ok) {
         setPairingState(normalizePairingPayload(pResp));
@@ -266,17 +319,61 @@ export function useDesktopHostSync({
               ? payload.remaining_seconds
               : remainingSecondsRef.current;
           targetEndMsRef.current = nextRem > 0 ? Date.now() + nextRem * 1000 : 0;
+          if (typeof payload.active_mode === 'string' && payload.active_mode) {
+            setPowerMode(mapCmdToRuleMode(payload.active_mode));
+          }
           setIsTimerRunning(true);
           setIsTimerPaused(false);
           if (typeof payload.remaining_seconds === 'number' && payload.remaining_seconds > 0) {
             setRemainingSeconds(payload.remaining_seconds);
           }
-          soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
-          setLogs(prev => [
-            isEnNow ? `[${ts}] [Sync] Timer resumed.` : `[${ts}] [동기화] 타이머가 재개되었습니다.`,
-            ...prev.slice(0, 49),
-          ]);
+          if (typeof payload.reason_en === 'string' || typeof payload.reason_ko === 'string') {
+            const deferCount = typeof payload.guard_defers_used === 'number' ? payload.guard_defers_used : 1;
+            const maxDefers = typeof payload.max_auto_defers === 'number' ? payload.max_auto_defers : 3;
+            const mins =
+              typeof payload.auto_defer_minutes === 'number'
+                ? payload.auto_defer_minutes
+                : Math.max(1, Math.round(nextRem / 60));
+            const reasonKo = String(payload.reason_ko || payload.reason_en || '');
+            const reasonEn = String(payload.reason_en || payload.reason_ko || '');
+            const resolvedMode =
+              typeof payload.active_mode === 'string' && payload.active_mode
+                ? mapCmdToRuleMode(payload.active_mode)
+                : powerModeRef.current;
+            onApplyHostDeferralNoticeRef.current?.({
+              mode: resolvedMode,
+              source: payload.defer_source === 'rule' ? 'rule' : 'timer',
+              deferCount,
+              maxAutoDefers: maxDefers,
+              deferMinutes: mins,
+              reasonEn,
+              reasonKo,
+            });
+            soundEngine.play(currentSoundThemeRef.current, 'warningTick');
+            setLogs(prev => [
+              isEnNow
+                ? `[${ts}] [Smart Guard ${deferCount}/${maxDefers}] Action auto-deferred +${mins}m (${reasonEn})`
+                : `[${ts}] [안전 가드 ${deferCount}/${maxDefers}] 전원 동작 +${mins}분 자동 연기 (${reasonKo})`,
+              ...prev.slice(0, 49),
+            ]);
+            showInAppToastRef.current(
+              isEnNow
+                ? `[Smart Guard] Auto-deferred +${mins}m (${reasonEn})`
+                : `[안전 가드] +${mins}분 자동 연기 (${reasonKo})`
+            );
+          } else {
+            if (typeof payload.guard_defers_used === 'number') {
+              onSyncGuardDefersUsedRef.current?.(payload.guard_defers_used);
+            }
+            soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
+            setLogs(prev => [
+              isEnNow ? `[${ts}] [Sync] Timer resumed.` : `[${ts}] [동기화] 타이머가 재개되었습니다.`,
+              ...prev.slice(0, 49),
+            ]);
+          }
         } else if (action === 'cancel') {
+          onClearDeferNoticeRef.current?.();
+          onSyncGuardDefersUsedRef.current?.(0);
           targetEndMsRef.current = 0;
           setIsTimerRunning(false);
           setIsTimerPaused(false);
@@ -302,11 +399,51 @@ export function useDesktopHostSync({
           }
           setIsTimerRunning(true);
           setIsTimerPaused(false);
-          soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
-          setLogs(prev => [
-            isEnNow ? `[${ts}] [Sync] Timer started.` : `[${ts}] [동기화] 타이머가 시작되었습니다.`,
-            ...prev.slice(0, 49),
-          ]);
+          if (typeof payload.reason_en === 'string' || typeof payload.reason_ko === 'string') {
+            const deferCount = typeof payload.guard_defers_used === 'number' ? payload.guard_defers_used : 1;
+            const maxDefers = typeof payload.max_auto_defers === 'number' ? payload.max_auto_defers : 3;
+            const mins =
+              typeof payload.auto_defer_minutes === 'number'
+                ? payload.auto_defer_minutes
+                : Math.max(1, Math.round(nextRem / 60));
+            const reasonKo = String(payload.reason_ko || payload.reason_en || '');
+            const reasonEn = String(payload.reason_en || payload.reason_ko || '');
+            const ruleName = String(payload.rule_name || '');
+            const resolvedMode =
+              typeof payload.active_mode === 'string' && payload.active_mode
+                ? mapCmdToRuleMode(payload.active_mode)
+                : powerModeRef.current;
+            onApplyHostDeferralNoticeRef.current?.({
+              mode: resolvedMode,
+              source: payload.defer_source === 'rule' ? 'rule' : 'timer',
+              deferCount,
+              maxAutoDefers: maxDefers,
+              deferMinutes: mins,
+              reasonEn,
+              reasonKo,
+            });
+            soundEngine.play(currentSoundThemeRef.current, 'warningTick');
+            setLogs(prev => [
+              isEnNow
+                ? `[${ts}] [Smart Guard ${deferCount}/${maxDefers}] ${ruleName ? `Rule '${ruleName}' ` : 'Action '}auto-deferred +${mins}m (${reasonEn})`
+                : `[${ts}] [안전 가드 ${deferCount}/${maxDefers}] ${ruleName ? `규칙 '${ruleName}' ` : '전원 동작 '}+${mins}분 자동 연기 (${reasonKo})`,
+              ...prev.slice(0, 49),
+            ]);
+            showInAppToastRef.current(
+              isEnNow
+                ? `[Smart Guard] Auto-deferred +${mins}m (${reasonEn})`
+                : `[안전 가드] +${mins}분 자동 연기 (${reasonKo})`
+            );
+          } else {
+            if (typeof payload.guard_defers_used === 'number') {
+              onSyncGuardDefersUsedRef.current?.(payload.guard_defers_used);
+            }
+            soundEngine.play(currentSoundThemeRef.current, 'actionSuccess');
+            setLogs(prev => [
+              isEnNow ? `[${ts}] [Sync] Timer started.` : `[${ts}] [동기화] 타이머가 시작되었습니다.`,
+              ...prev.slice(0, 49),
+            ]);
+          }
         }
       } else if (ev === 'rules_synced' && Array.isArray(payload.rules)) {
         const mapped: ScheduleRuleItem[] = (payload.rules as Array<Record<string, unknown>>).map((r, idx) => ({
@@ -344,7 +481,7 @@ export function useDesktopHostSync({
             : `[${ts}] [원격 제어 수신] ${peerIp || '관제 타워'}에서 "${desc}" 명령을 수신·실행했습니다.`,
           ...prev.slice(0, 49),
         ]);
-        showInAppToast(isEnNow ? `[Remote] Executed ${desc}` : `[원격 수신] "${desc}" 실행됨`);
+        showInAppToastRef.current(isEnNow ? `[Remote] Executed ${desc}` : `[원격 수신] "${desc}" 실행됨`);
       } else if (ev === 'rule_triggered') {
         const ruleName = String(payload.rule_name || 'Scheduled Rule');
         const ruleCmd = String(payload.cmd || 'alarm');
@@ -357,7 +494,7 @@ export function useDesktopHostSync({
             : `[${ts}] [예약 자동 실행] "${ruleName}" (${ruleCmd}${ruleTime ? ` @ ${ruleTime}` : ''}) 규칙이 실행되었습니다.`,
           ...prev.slice(0, 49),
         ]);
-        showInAppToast(isEnNow ? `[Schedule] ${ruleName} (${ruleCmd})` : `[예약 실행] ${ruleName} (${ruleCmd})`);
+        showInAppToastRef.current(isEnNow ? `[Schedule] ${ruleName} (${ruleCmd})` : `[예약 실행] ${ruleName} (${ruleCmd})`);
       } else if (ev === 'desktop_clock_action') {
         setAlarmClockSettings((prev) => {
           const updated = normalizeAlarmClockSettings({
@@ -457,6 +594,7 @@ export function useDesktopHostSync({
         remaining_seconds?: number;
         total_seconds?: number;
         active_mode?: string;
+        guard_defers_used?: number;
       }>('query_host_status', {})
         .then(resp => {
           if (cancelled) return;
@@ -464,6 +602,11 @@ export function useDesktopHostSync({
             const running = Boolean(resp.timer_running);
             const paused = Boolean(resp.timer_paused);
             const wasRunningLocally = isTimerRunningRef.current;
+            if (typeof resp.guard_defers_used === 'number') {
+              onSyncGuardDefersUsed?.(running ? resp.guard_defers_used : 0);
+            } else if (!running) {
+              onSyncGuardDefersUsed?.(0);
+            }
             setIsTimerRunning(running);
             setIsTimerPaused(paused);
             if (typeof resp.remaining_seconds === 'number') {
@@ -519,6 +662,9 @@ export function useDesktopHostSync({
       timer_paused: isTimerPaused,
       remaining_seconds: remainingSecondsRef.current,
       active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+      ...(typeof defersUsedRef?.current === 'number'
+        ? { guard_defers_used: defersUsedRef.current }
+        : {}),
     });
   }, [isTimerRunning, isTimerPaused, powerMode, lockedRole]);
 
@@ -531,6 +677,9 @@ export function useDesktopHostSync({
         timer_paused: isTimerPaused,
         remaining_seconds: remainingSecondsRef.current,
         active_mode: powerMode === 'restart' ? 'reboot' : powerMode,
+        ...(typeof defersUsedRef?.current === 'number'
+          ? { guard_defers_used: defersUsedRef.current }
+          : {}),
       });
     }, 5000);
     return () => clearInterval(syncId);

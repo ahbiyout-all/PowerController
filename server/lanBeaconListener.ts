@@ -74,11 +74,14 @@ export function startUdpBeaconReceiver(
           Array.from(ctx.activeSessions.values()).some(
             s => s.reportedIp === effectiveIp || (Boolean(hwid) && s.peerHwid === hwid)
           );
+        const prevHostname = existing?.hostname;
+        const nextHostname = choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp);
+        const hostnameChanged = Boolean(existing && prevHostname !== nextHostname);
         const rec: ServerFleetHost = {
           ip: effectiveIp,
           port: parsePort(parsed.port ?? parsed.tcp_port, existing?.port || ctx.defaultTcpPort),
           seatNo: existing?.seatNo || `PC-${String(countAfter).padStart(2, '0')}`,
-          hostname: choosePreferredHostname(existing?.hostname, parsed.hostname, effectiveIp),
+          hostname: nextHostname,
           mac,
           group: existing?.group || 'LAN',
           tags: existing?.tags || [],
@@ -122,7 +125,7 @@ export function startUdpBeaconReceiver(
           lastSeenUtc: Math.floor(Date.now() / 1000),
         };
         ctx.fleetRoster.set(effectiveIp, rec);
-        if (isNew || removedDups > 0) ctx.saveRosterToDisk();
+        if (isNew || removedDups > 0 || hostnameChanged) ctx.saveRosterToDisk();
         ctx.broadcastWsEvent({ event: 'fleet_update' });
         if (
           ctx.pendingQueue.some(

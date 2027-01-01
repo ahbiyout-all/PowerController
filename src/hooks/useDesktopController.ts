@@ -22,6 +22,9 @@ import { useDesktopHostSync } from './useDesktopHostSync';
 import { useDesktopTimerState } from './useDesktopTimerState';
 import { useDesktopRulesAndEco } from './useDesktopRulesAndEco';
 import { loadAutoUpdatePrefs } from '../utils/updateHelpers';
+import { loadScheduleExceptions } from '../utils/schedulerHolidays';
+import { loadPreShutdownGuards } from '../utils/preShutdownGuards';
+import type { AlarmClockSettings } from '../utils/alarmClockHelpers';
 import type { SystemTelemetrySnapshot } from './useSystemTelemetry';
 import {
   ScheduleRuleItem,
@@ -65,7 +68,12 @@ export interface UseDesktopControllerParams {
   onAppendRemoteLog?: (line: string) => void;
   onClearRemoteLogs?: () => void;
   propNetworkReceive?: boolean;
-  onNetworkReceiveChange?: (enabled: boolean) => void;
+  onNetworkReceiveChange?: (enabled: boolean) => boolean | void | Promise<boolean | void>;
+  onForceCloseChange?: (enabled: boolean) => void;
+  onPowerSavingChange?: (enabled: boolean) => void;
+  onIdleLockEnabledChange?: (enabled: boolean) => void;
+  onIdleLockMinutesChange?: (minutes: number) => void;
+  onAlarmClockSettingsChange?: (next: AlarmClockSettings) => void;
   propHostAuthToken?: string;
   onHostAuthTokenChange?: (token: string) => void;
   propSchedulerAuthToken?: string;
@@ -98,6 +106,7 @@ export function useDesktopController({
   propHourlyChime,
   onHourlyChimeChange,
   propSoundFeedbackEnabled,
+  onSoundFeedbackChange,
   propTheme,
   propActiveApp,
   onActiveAppChange,
@@ -110,6 +119,11 @@ export function useDesktopController({
   onClearRemoteLogs,
   propNetworkReceive,
   onNetworkReceiveChange,
+  onForceCloseChange,
+  onPowerSavingChange,
+  onIdleLockEnabledChange,
+  onIdleLockMinutesChange,
+  onAlarmClockSettingsChange,
   propHostAuthToken,
   onHostAuthTokenChange,
   propSchedulerAuthToken,
@@ -236,6 +250,8 @@ export function useDesktopController({
   const hostPrefs = useDesktopHostPrefs({
     propNetworkReceive,
     onNetworkReceiveChange,
+    onForceCloseChange,
+    onAlarmClockSettingsChange,
     propHostAuthToken,
     onHostAuthTokenChange,
     propSchedulerAuthToken,
@@ -287,6 +303,7 @@ export function useDesktopController({
     propHourlyChime,
     onHourlyChimeChange,
     propSoundFeedbackEnabled,
+    onSoundFeedbackChange,
     isEn,
     L,
     showInAppToast,
@@ -313,6 +330,9 @@ export function useDesktopController({
     isEn,
     L,
     showInAppToast,
+    onPowerSavingChange,
+    onIdleLockEnabledChange,
+    onIdleLockMinutesChange,
   });
 
   useEffect(() => {
@@ -354,6 +374,7 @@ export function useDesktopController({
     battery,
     showInAppToast,
     onRuleBeforeTrigger: (rule) => timerState.checkAndDeferRule(rule.mode, rule.name),
+    onRuleTriggerPreview: (rule) => timerState.triggerRulePreview(rule.mode, rule.name),
   });
   rulesAndEcoRef.current = rulesAndEco.setLogs;
 
@@ -389,8 +410,12 @@ export function useDesktopController({
 
     const nextRules = snapshot.desktopSchedules as unknown as ScheduleRuleItem[];
     rulesAndEco.setRules(nextRules);
+    const restoredExceptions = loadScheduleExceptions();
+    rulesAndEco.setScheduleExceptions(restoredExceptions);
     if (isCppWebView2Runtime() && lockedRole !== 'scheduler') {
       postCppHostRpc('save_rules', { rules: serializeRulesForCpp(nextRules) });
+      postCppHostRpc('save_schedule_exceptions', { exceptions: restoredExceptions });
+      postCppHostRpc('save_pre_shutdown_guards', { guards: loadPreShutdownGuards() });
     }
 
     const ts = new Date().toLocaleTimeString(currentLangRef.current === 'en' ? 'en-US' : 'ko-KR');
@@ -431,19 +456,33 @@ export function useDesktopController({
   };
 
   useEffect(() => {
-    setLabDevices(prev =>
-      prev.map(d =>
-        d.isSelf
-          ? {
-              ...d,
-              timerRunning: timerState.isTimerRunning,
-              timerPaused: timerState.isTimerRunning && timerState.isTimerPaused,
-              remainingSeconds: timerState.isTimerRunning ? timerState.remainingSeconds : 0,
-              activeMode: timerState.isTimerRunning ? timerState.powerMode : undefined,
-            }
-          : d
-      )
-    );
+    setLabDevices(prev => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const nextPaused = timerState.isTimerRunning && timerState.isTimerPaused;
+      const nextRemaining = timerState.isTimerRunning ? timerState.remainingSeconds : 0;
+      const nextMode = timerState.isTimerRunning ? timerState.powerMode : undefined;
+      const next = prev.map(d => {
+        if (!d.isSelf) return d;
+        if (
+          d.timerRunning === timerState.isTimerRunning &&
+          d.timerPaused === nextPaused &&
+          d.remainingSeconds === nextRemaining &&
+          d.activeMode === nextMode
+        ) {
+          return d;
+        }
+        changed = true;
+        return {
+          ...d,
+          timerRunning: timerState.isTimerRunning,
+          timerPaused: nextPaused,
+          remainingSeconds: nextRemaining,
+          activeMode: nextMode,
+        };
+      });
+      return changed ? next : prev;
+    });
   }, [timerState.isTimerRunning, timerState.isTimerPaused, timerState.remainingSeconds, timerState.powerMode]);
 
   const hostSync = useDesktopHostSync({
@@ -464,6 +503,7 @@ export function useDesktopController({
     setForceClose: hostPrefs.setForceClose,
     setNetworkReceive: hostPrefs.setNetworkReceive,
     setRules: rulesAndEco.setRules,
+    setScheduleExceptions: rulesAndEco.setScheduleExceptions,
     setLogs: rulesAndEco.setLogs,
     setIsTimerRunning: timerState.setIsTimerRunning,
     setIsTimerPaused: timerState.setIsTimerPaused,
@@ -478,6 +518,10 @@ export function useDesktopController({
     rules: rulesAndEco.rules,
     currentLang,
     isLight: themeClasses.isLight,
+    defersUsedRef: timerState.defersUsedRef,
+    onSyncGuardDefersUsed: timerState.syncDeferState,
+    onApplyHostDeferralNotice: timerState.applyHostDeferralNotice,
+    onClearDeferNotice: timerState.dismissDeferralBanner,
   });
 
   useEffect(() => {
@@ -603,6 +647,8 @@ export function useDesktopController({
     rules: rulesAndEco.rules,
     setRules: rulesAndEco.setRules,
     persistScheduleRules: rulesAndEco.persistScheduleRules,
+    scheduleExceptions: rulesAndEco.scheduleExceptions,
+    updateScheduleExceptions: rulesAndEco.updateScheduleExceptions,
     logs: rulesAndEco.logs,
     setLogs: rulesAndEco.setLogs,
     effectiveEcoActive: rulesAndEco.effectiveEcoActive,

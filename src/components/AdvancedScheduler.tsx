@@ -9,10 +9,15 @@ import {
   generateUniqueRuleId,
   getTodayIsoLocal,
   isDestructivePowerAction,
-  sortTriggeredRulesNonDestructiveFirst,
   summarizeScheduleRules,
   type ScheduleRuleFilterMode,
 } from '../utils/uxHelpers';
+import {
+  WEB_RULES_CHANGED_EVENT,
+  evaluateAndAdvanceWebSchedules,
+  loadWebScheduleRules,
+  saveWebScheduleRules,
+} from '../utils/webScheduleRunner';
 import {
   duplicateScheduleRule,
   getBulkRuleToggleState,
@@ -24,6 +29,14 @@ import {
 import { SchedulerRuleForm } from './scheduler/SchedulerRuleForm';
 import { SchedulerRuleCard } from './scheduler/SchedulerRuleCard';
 import { WeeklyScheduleTimeline } from './scheduler/WeeklyScheduleTimeline';
+import { ScheduleExceptionsCard } from './scheduler/ScheduleExceptionsCard';
+import {
+  SCHEDULE_EXCEPTIONS_EVENT,
+  loadScheduleExceptions,
+  normalizeScheduleExceptions,
+  saveScheduleExceptions,
+  type ScheduleExceptionEntry,
+} from '../utils/schedulerHolidays';
 
 export { POPULAR_SCHEDULE_TITLES };
 
@@ -34,6 +47,7 @@ interface AdvancedSchedulerProps {
   playWarningTick: () => void;
   lang?: 'ko' | 'en';
   theme?: ThemeType;
+  disableInternalRunner?: boolean;
 }
 
 export default function AdvancedScheduler({
@@ -41,6 +55,7 @@ export default function AdvancedScheduler({
   addLog,
   lang = 'ko',
   theme = 'beige',
+  disableInternalRunner = false,
 }: AdvancedSchedulerProps) {
   const currentSchedTheme = SCHEDULER_THEME_CONFIGS[theme] || SCHEDULER_THEME_CONFIGS.beige;
   const [rules, setRules] = useState<PowerSchedule[]>([]);
@@ -52,6 +67,9 @@ export default function AdvancedScheduler({
   const [ruleQuery, setRuleQuery] = useState('');
   const [ruleFilter, setRuleFilter] = useState<ScheduleRuleFilterMode>('all');
   const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
+  const [exceptions, setExceptions] = useState<ScheduleExceptionEntry[]>(() =>
+    loadScheduleExceptions()
+  );
 
   const [label, setLabel] = useState('');
   const [type, setType] = useState<ScheduleType>('daily');
@@ -68,6 +86,12 @@ export default function AdvancedScheduler({
   const schedulerTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastFiredRuleMinuteRef = useRef<Record<string, string>>({});
   const formContainerRef = useRef<HTMLFormElement | null>(null);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const addLogRef = useRef(addLog);
+  addLogRef.current = addLog;
+  const onTriggerRuleRef = useRef(onTriggerRule);
+  onTriggerRuleRef.current = onTriggerRule;
 
   useEffect(() => {
     if (!deletingRuleId) return;
@@ -93,40 +117,37 @@ export default function AdvancedScheduler({
   }, [showAddForm]);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('system_power_scheduler_rules_v2');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        setRules(Array.isArray(parsed) ? parsed : []);
-      } else {
-        setRules([]);
-      }
-    } catch {
-      setRules([]);
-    }
+    setRules(loadWebScheduleRules());
+    const onRulesChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ source?: string }> | undefined)?.detail;
+      if (detail?.source === 'editor') return;
+      setRules(loadWebScheduleRules());
+    };
+    window.addEventListener(WEB_RULES_CHANGED_EVENT, onRulesChanged);
+    return () => window.removeEventListener(WEB_RULES_CHANGED_EVENT, onRulesChanged);
   }, []);
 
   useBackupRestoreSync((snapshot) => {
     setRules(snapshot.schedules as unknown as PowerSchedule[]);
+    if (Array.isArray(snapshot.preferences?.scheduleExceptions)) {
+      setExceptions(normalizeScheduleExceptions(snapshot.preferences.scheduleExceptions));
+    } else {
+      setExceptions(loadScheduleExceptions());
+    }
   });
 
   const saveRules = (updatedRules: PowerSchedule[]) => {
     setRules(updatedRules);
-    try {
-      localStorage.setItem('system_power_scheduler_rules_v2', JSON.stringify(updatedRules));
-    } catch {
-      // Ignore storage quota errors
-    }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('power:web-rules-changed'));
-    }
+    saveWebScheduleRules(updatedRules, 'editor');
   };
 
   useEffect(() => {
     schedulerTimerRef.current = setInterval(() => {
       const currentNow = new Date();
       setNowTime(currentNow);
-      checkAndExecuteRules(currentNow);
+      if (!disableInternalRunner) {
+        checkAndExecuteRules(currentNow);
+      }
     }, 1000);
 
     return () => {
@@ -134,73 +155,28 @@ export default function AdvancedScheduler({
         clearInterval(schedulerTimerRef.current);
       }
     };
-  }, [rules]);
+  }, [rules, exceptions, disableInternalRunner]);
 
   const checkAndExecuteRules = (currentDate: Date) => {
-    const curH = currentDate.getHours();
-    const curM = currentDate.getMinutes();
-    const curDay = currentDate.getDay();
-    const todayIso = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
-    const minuteStamp = `${todayIso} ${String(curH).padStart(2, '0')}:${String(curM).padStart(2, '0')}`;
+    const activeLang = langRef.current;
+    const result = evaluateAndAdvanceWebSchedules(
+      rules,
+      exceptions,
+      currentDate,
+      lastFiredRuleMinuteRef.current,
+      activeLang
+    );
 
-    let listChanged = false;
-    const matchedRules: PowerSchedule[] = [];
-
-    const updatedList = rules.map((rule) => {
-      if (!rule.isActive) return rule;
-      if (lastFiredRuleMinuteRef.current[rule.id] === minuteStamp) return rule;
-
-      let shouldTrigger = false;
-      const targetTimeStr = rule.time || '';
-      const [tgtH, tgtM] = targetTimeStr.split(':').map(Number);
-
-      if (rule.type === 'once') {
-        const matchesDate = !rule.date || rule.date === todayIso;
-        if (matchesDate && curH === tgtH && curM === tgtM) {
-          shouldTrigger = true;
-        }
-      } else if (rule.type === 'daily') {
-        if (curH === tgtH && curM === tgtM) {
-          shouldTrigger = true;
-        }
-      } else if (rule.type === 'weekly') {
-        const matchesDay = rule.days?.includes(curDay);
-        if (matchesDay && curH === tgtH && curM === tgtM) {
-          shouldTrigger = true;
-        }
-      } else if (rule.type === 'interval') {
-        const createdDate = new Date(rule.createdAt);
-        const diffMs = currentDate.getTime() - createdDate.getTime();
-        const diffMins = Math.floor(diffMs / 60000);
-        const interval = rule.intervalMinutes || 30;
-        if (diffMins > 0 && diffMins % interval === 0) {
-          shouldTrigger = true;
-        }
-      }
-
-      if (shouldTrigger) {
-        lastFiredRuleMinuteRef.current[rule.id] = minuteStamp;
-        listChanged = true;
-        matchedRules.push(rule);
-        return {
-          ...rule,
-          isActive: rule.type === 'once' ? false : rule.isActive,
-          lastExecuted: currentDate.toLocaleString(lang === 'en' ? 'en-US' : 'ko-KR'),
-        };
-      }
-      return rule;
-    });
-
-    if (listChanged) {
-      saveRules(updatedList);
-      for (const rule of sortTriggeredRulesNonDestructiveFirst(matchedRules)) {
-        const modeLabel = getSchedulerPowerModeLabel(rule.mode, lang);
-        if (lang === 'en') {
-          addLog(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${modeLabel}] action.`);
+    if (result.listChanged) {
+      saveRules(result.updatedRules);
+      for (const rule of result.triggeredRules) {
+        const modeLabel = getSchedulerPowerModeLabel(rule.mode, activeLang);
+        if (activeLang === 'en') {
+          addLogRef.current(`[Scheduler triggered] Rule "${rule.label}" matched. Initiating [${modeLabel}] action.`);
         } else {
-          addLog(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${modeLabel}] 동작을 실행합니다.`);
+          addLogRef.current(`[스케줄러 작동 트리거] "${rule.label}" 규칙 조건이 부합하여 [${modeLabel}] 동작을 실행합니다.`);
         }
-        onTriggerRule(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
+        onTriggerRuleRef.current(rule.mode, rule.label, rule.forceCloseApps, rule.warningNotification);
       }
     }
   };
@@ -232,9 +208,11 @@ export default function AdvancedScheduler({
     setMode(rule.mode);
     setOnceDate(rule.date || getTodayIsoLocal());
     if (rule.time) {
-      const [h, m] = rule.time.split(':');
-      setTimeH(h);
-      setTimeM(m);
+      const [rawH = '22', rawM = '00'] = rule.time.split(':');
+      const parsedH = Math.min(23, Math.max(0, Number.parseInt(rawH, 10) || 0));
+      const parsedM = Math.min(59, Math.max(0, Number.parseInt(rawM, 10) || 0));
+      setTimeH(String(parsedH).padStart(2, '0'));
+      setTimeM(String(parsedM).padStart(2, '0'));
     }
     if (rule.days) {
       setSelectedDays(rule.days);
@@ -536,6 +514,26 @@ export default function AdvancedScheduler({
           ? 'Coordinate multiple automated computer power down operations. Multiple scheduler criteria run securely inside localized background checks.'
           : '시간/요일/단위 간격을 조율해 컴퓨터 전원 자동 오프 동작을 세대 수준으로 조율하세요. 다중 배치 제어가 로컬 캐시를 기반으로 상시 감시 전개됩니다.'}
       </p>
+
+      <ScheduleExceptionsCard
+        lang={lang}
+        exceptions={exceptions}
+        onChange={(next) => {
+          setExceptions(next);
+          saveScheduleExceptions(next);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(SCHEDULE_EXCEPTIONS_EVENT, { detail: next }));
+          }
+          addLog(
+            lang === 'en'
+              ? `Updated schedule date exceptions (${next.length} total).`
+              : `스케줄 예외 날짜를 업데이트했습니다 (총 ${next.length}건).`
+          );
+        }}
+        cardClassName={currentSchedTheme.card}
+        inputClassName={currentSchedTheme.input}
+        subtextClassName={currentSchedTheme.cardSubtext}
+      />
 
       {showAddForm && (
         <SchedulerRuleForm

@@ -181,6 +181,7 @@ export function useWebTimerController({
         const msg = lang === 'en' ? 'Timer completed: Alarm triggered.' : '타이머 만료: 예약 사운드 알람이 울렸습니다.';
         addLog(msg);
         triggerNotification(msg, 'success');
+        setTimerState('idle');
       } else {
         const nativeAction = powerMode === 'restart' ? 'reboot' : powerMode;
         void invokeCppHostRpc<{ id?: string; ok: boolean; message?: string }>('native_power_action', {
@@ -205,9 +206,10 @@ export function useWebTimerController({
               playWarningTick();
             }
           }
+        }).finally(() => {
+          setTimerState('idle');
         });
       }
-      setTimerState('idle');
       return;
     }
     if (lang === 'en') {
@@ -583,7 +585,7 @@ export function useWebTimerController({
     setInputH(Math.floor(nextSec / 3600));
     setInputM(Math.floor((nextSec % 3600) / 60));
     setInputS(nextSec % 60);
-    setTotalSeconds(Math.max(totalSeconds, nextSec));
+    setTotalSeconds((prev) => Math.max(prev, nextSec));
     setSecondsRemaining(nextSec);
     if (timerState === 'running') {
       targetEndMsRef.current = Date.now() + nextSec * 1000;

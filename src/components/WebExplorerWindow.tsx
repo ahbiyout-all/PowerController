@@ -56,6 +56,7 @@ interface WebExplorerWindowProps {
   >;
   AdvancedSchedulerComponent: React.LazyExoticComponent<typeof AdvancedSchedulerType>;
   onTriggerRule: React.ComponentProps<typeof AdvancedSchedulerType>['onTriggerRule'];
+  disableInternalScheduleRunner?: boolean;
   playWarningTick: () => void;
   LabNetworkFleetPanelComponent: React.LazyExoticComponent<typeof LabNetworkFleetPanelType>;
   labDevices: LabDevice[];
@@ -105,6 +106,7 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
   timerTabProps,
   AdvancedSchedulerComponent,
   onTriggerRule,
+  disableInternalScheduleRunner = false,
   playWarningTick,
   LabNetworkFleetPanelComponent,
   labDevices,
@@ -282,6 +284,7 @@ export const WebExplorerWindow: React.FC<WebExplorerWindowProps> = ({
                 playWarningTick={playWarningTick}
                 lang={lang}
                 theme={theme}
+                disableInternalRunner={disableInternalScheduleRunner}
               />
             </Suspense>
           </div>

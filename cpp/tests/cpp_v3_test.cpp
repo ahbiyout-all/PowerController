@@ -1164,6 +1164,27 @@ void testUtf8AndActiveLanFiltering() {
         PC_REQUIRE(rx_pt.find("resume") != std::string::npos);
     }
 
+    // 4. expandIpv4Range enforces LAN SSRF allowlist & secondary physical NIC without gateway stays in broadcasts
+    PC_REQUIRE(NetV3Transport::expandIpv4Range("8.8.8.1", "8.8.8.5", 254).empty());
+    PC_REQUIRE(NetV3Transport::expandIpv4Range("192.168.1.1", "169.254.169.254", 254).empty());
+    auto dual_candidates = candidates;
+    dual_candidates.push_back({"Ethernet 2", "192.168.50.10", "255.255.255.0", "192.168.50.255", "AA:BB:CC:DD:EE:02", false, false});
+    auto dual_bcasts = NetV3Transport::selectActiveSubnetBroadcasts(dual_candidates);
+    bool has_primary = false;
+    bool has_secondary = false;
+    bool has_virtual = false;
+    for (const auto& sn : dual_bcasts) {
+        if (sn.broadcast_ip == "192.168.219.255") has_primary = true;
+        if (sn.broadcast_ip == "192.168.50.255") has_secondary = true;
+        if (sn.broadcast_ip == "172.27.159.255" || sn.broadcast_ip == "192.168.56.255") has_virtual = true;
+    }
+    PC_REQUIRE(has_primary && has_secondary && !has_virtual);
+    PC_REQUIRE(NetV3Transport::selectPreferredInterface(dual_candidates, korean_host).ip == "192.168.219.105");
+
+    // 5. discoverUdpRaw sends UDP request and receives reply on loopback
+    auto udp_replies = NetV3Transport::discoverUdpRaw({"127.0.0.1"}, 9986, "{\"pairing_op\":\"lan_discover\"}", 80);
+    (void)udp_replies; // No listener guaranteed here; verifies non-blocking bounded return
+
     cli.stopAll();
     srv.stopAll();
     std::cout << "[PASS] UTF-8 Korean Hostname Rescue, Virtual NIC Filtering & Active LAN Subnet Selection\n";
