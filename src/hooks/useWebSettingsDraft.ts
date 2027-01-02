@@ -133,14 +133,22 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     ) {
       opts.onLangChange?.(draftSettings.lang);
     }
+    const safeSetStorage = (key: string, value: string) => {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        // Ignore storage quota or security restriction errors
+      }
+    };
+
     if (draftSettings.theme !== opts.theme) {
       opts.setTheme(draftSettings.theme);
-      localStorage.setItem('power_theme', draftSettings.theme);
+      safeSetStorage('power_theme', draftSettings.theme);
       applyWebThemeStyles(draftSettings.theme);
     }
     if (draftSettings.soundTheme !== opts.soundTheme) {
       opts.setSoundTheme(draftSettings.soundTheme);
-      localStorage.setItem('power_sound_theme', draftSettings.soundTheme);
+      safeSetStorage('power_sound_theme', draftSettings.soundTheme);
     }
     if (draftSettings.soundVolume !== opts.soundVolume) {
       opts.setSoundVolume(draftSettings.soundVolume);
@@ -148,74 +156,74 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
     }
     if (draftSettings.soundFeedbackEnabled !== opts.soundFeedbackEnabled) {
       opts.setSoundFeedbackEnabled(draftSettings.soundFeedbackEnabled);
-      localStorage.setItem('power_sound_feedback', draftSettings.soundFeedbackEnabled ? 'true' : 'false');
+      safeSetStorage('power_sound_feedback', draftSettings.soundFeedbackEnabled ? 'true' : 'false');
     }
     if (draftSettings.showCurrentTimeCompact !== opts.showCurrentTimeCompact) {
       opts.setShowCurrentTimeCompact(draftSettings.showCurrentTimeCompact);
-      localStorage.setItem(
+      safeSetStorage(
         'power_show_current_time_compact',
         draftSettings.showCurrentTimeCompact ? 'true' : 'false'
       );
     }
     if (draftSettings.widgetOpacity !== opts.widgetOpacity) {
       opts.setWidgetOpacity(draftSettings.widgetOpacity);
-      localStorage.setItem('power_widget_opacity', draftSettings.widgetOpacity.toString());
+      safeSetStorage('power_widget_opacity', draftSettings.widgetOpacity.toString());
     }
     if (draftSettings.mainOpacity !== opts.mainOpacity) {
       opts.setMainOpacity(draftSettings.mainOpacity);
-      localStorage.setItem('power_main_opacity', draftSettings.mainOpacity.toString());
+      safeSetStorage('power_main_opacity', draftSettings.mainOpacity.toString());
     }
     if (draftSettings.selectedFont !== opts.selectedFont) {
       opts.setSelectedFont(draftSettings.selectedFont);
-      localStorage.setItem('power_selected_font', draftSettings.selectedFont);
+      safeSetStorage('power_selected_font', draftSettings.selectedFont);
     }
     if (draftSettings.graceSeconds !== opts.graceSeconds) {
       opts.setGraceSeconds(draftSettings.graceSeconds);
-      localStorage.setItem('power_grace_seconds', draftSettings.graceSeconds.toString());
+      safeSetStorage('power_grace_seconds', draftSettings.graceSeconds.toString());
     }
     if (draftSettings.hourlyChime !== opts.hourlyChime) {
       opts.setHourlyChime(draftSettings.hourlyChime);
-      localStorage.setItem('power_hourly_chime', draftSettings.hourlyChime ? 'true' : 'false');
+      safeSetStorage('power_hourly_chime', draftSettings.hourlyChime ? 'true' : 'false');
     }
     if (draftSettings.startupTasksAlert !== opts.startupTasksAlert) {
       opts.setStartupTasksAlert(draftSettings.startupTasksAlert);
-      localStorage.setItem('power_startup_tasks_alert', draftSettings.startupTasksAlert ? 'true' : 'false');
+      safeSetStorage('power_startup_tasks_alert', draftSettings.startupTasksAlert ? 'true' : 'false');
     }
     if (draftSettings.lowBatteryAlert !== opts.lowBatteryAlert) {
       opts.setLowBatteryAlert(draftSettings.lowBatteryAlert);
-      localStorage.setItem('power_low_battery_alert', draftSettings.lowBatteryAlert ? 'true' : 'false');
+      safeSetStorage('power_low_battery_alert', draftSettings.lowBatteryAlert ? 'true' : 'false');
     }
     if (draftSettings.powerSavingMode !== opts.powerSavingMode) {
       opts.setPowerSavingMode(draftSettings.powerSavingMode);
-      localStorage.setItem('power_saving_mode', draftSettings.powerSavingMode ? 'true' : 'false');
+      safeSetStorage('power_saving_mode', draftSettings.powerSavingMode ? 'true' : 'false');
     }
     if (draftSettings.widgetDesign !== opts.widgetDesign) {
       opts.setWidgetDesign(draftSettings.widgetDesign);
-      localStorage.setItem('power_widget_design', draftSettings.widgetDesign);
+      safeSetStorage('power_widget_design', draftSettings.widgetDesign);
     }
     if (draftSettings.widgetWidth !== opts.widgetWidth) {
       opts.setWidgetWidth(draftSettings.widgetWidth);
-      localStorage.setItem('power_widget_width', draftSettings.widgetWidth.toString());
+      safeSetStorage('power_widget_width', draftSettings.widgetWidth.toString());
     }
     if (draftSettings.clockFontSize !== opts.clockFontSize) {
       opts.setClockFontSize(draftSettings.clockFontSize);
-      localStorage.setItem('power_clock_font_size', draftSettings.clockFontSize.toString());
+      safeSetStorage('power_clock_font_size', draftSettings.clockFontSize.toString());
     }
     if (draftSettings.timerFontSize !== opts.timerFontSize) {
       opts.setTimerFontSize(draftSettings.timerFontSize);
-      localStorage.setItem('power_timer_font_size', draftSettings.timerFontSize.toString());
+      safeSetStorage('power_timer_font_size', draftSettings.timerFontSize.toString());
     }
     if (draftSettings.forceCloseEnabled !== opts.forceCloseEnabled) {
       opts.setForceCloseEnabled(draftSettings.forceCloseEnabled);
-      localStorage.setItem('power_force_close_enabled', draftSettings.forceCloseEnabled ? 'true' : 'false');
+      safeSetStorage('power_force_close_enabled', draftSettings.forceCloseEnabled ? 'true' : 'false');
     }
     if (draftSettings.idleLockEnabled !== opts.idleLockEnabled) {
       opts.setIdleLockEnabled(draftSettings.idleLockEnabled);
-      localStorage.setItem('power_idle_lock_enabled', draftSettings.idleLockEnabled ? 'true' : 'false');
+      safeSetStorage('power_idle_lock_enabled', draftSettings.idleLockEnabled ? 'true' : 'false');
     }
     if (draftSettings.idleLockMinutes !== opts.idleLockMinutes) {
       opts.setIdleLockMinutes(draftSettings.idleLockMinutes);
-      localStorage.setItem('power_idle_lock_minutes', draftSettings.idleLockMinutes.toString());
+      safeSetStorage('power_idle_lock_minutes', draftSettings.idleLockMinutes.toString());
     }
     if (
       draftSettings.alarmClockSettings &&
@@ -262,6 +270,8 @@ export function useWebSettingsDraft(opts: UseWebSettingsDraftOptions) {
             forceCloseEnabled:
               typeof p.forceCloseEnabled === 'boolean' ? p.forceCloseEnabled : prev.forceCloseEnabled,
             alarmClockSettings: p.alarmClock ?? prev.alarmClockSettings,
+            lang: p.lang ?? prev.lang,
+            langSource: p.lang ? 'manual' : prev.langSource,
           }
         : prev
     );

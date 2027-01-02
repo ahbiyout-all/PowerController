@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { LabDevice, PowerMode, TimerState } from '../types';
 import type { BackupPreferences } from '../utils/backupHelpers';
 import type { CompactWidgetDesign } from '../components/compact/CompactWidgetShared';
@@ -71,23 +71,42 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
     addLog,
   } = params;
 
+  const alarmClockSettingsRef = useRef(alarmClockSettings);
+  alarmClockSettingsRef.current = alarmClockSettings;
+  const onAlarmClockSettingsChangeRef = useRef(onAlarmClockSettingsChange);
+  onAlarmClockSettingsChangeRef.current = onAlarmClockSettingsChange;
+
   // Live Seat #01 (Host PC) Telemetry Sync from Web Main Controller
   useEffect(() => {
     if (viewMode !== 'web') return;
     const isRunningOrPaused = timerState === 'running' || timerState === 'paused';
-    setLabDevices((prev) =>
-      prev.map((d) =>
-        d.isSelf
-          ? {
-              ...d,
-              timerRunning: isRunningOrPaused,
-              timerPaused: timerState === 'paused',
-              remainingSeconds: isRunningOrPaused ? secondsRemaining : 0,
-              activeMode: isRunningOrPaused ? powerMode : undefined,
-            }
-          : d
-      )
-    );
+    const nextPaused = timerState === 'paused';
+    const nextRemaining = isRunningOrPaused ? secondsRemaining : 0;
+    const nextMode = isRunningOrPaused ? powerMode : undefined;
+    setLabDevices((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((d) => {
+        if (!d.isSelf) return d;
+        if (
+          d.timerRunning === isRunningOrPaused &&
+          d.timerPaused === nextPaused &&
+          d.remainingSeconds === nextRemaining &&
+          d.activeMode === nextMode
+        ) {
+          return d;
+        }
+        changed = true;
+        return {
+          ...d,
+          timerRunning: isRunningOrPaused,
+          timerPaused: nextPaused,
+          remainingSeconds: nextRemaining,
+          activeMode: nextMode,
+        };
+      });
+      return changed ? next : prev;
+    });
   }, [viewMode, timerState, secondsRemaining, powerMode, setLabDevices]);
 
   // Keep native desktop-top overlay synchronized if Web view is active inside WebView2
@@ -120,7 +139,7 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
     return subscribeCppHostEvents((payload) => {
       if (payload.event === 'desktop_clock_action') {
         const updated = normalizeAlarmClockSettings({
-          ...alarmClockSettings,
+          ...alarmClockSettingsRef.current,
           ...(typeof payload.enabled === 'boolean' ? { enabled: payload.enabled } : {}),
           ...(typeof payload.position === 'string' ? { position: payload.position } : {}),
           ...(typeof payload.display_mode === 'string' ? { displayMode: payload.display_mode } : {}),
@@ -128,10 +147,10 @@ export function useWebRuntimeSync(params: UseWebRuntimeSyncParams): void {
           ...(typeof payload.show_seconds === 'boolean' ? { showSeconds: payload.show_seconds } : {}),
         });
         saveAlarmClockSettings(updated);
-        onAlarmClockSettingsChange(updated);
+        onAlarmClockSettingsChangeRef.current(updated);
       }
     });
-  }, [viewMode, alarmClockSettings, onAlarmClockSettingsChange]);
+  }, [viewMode]);
 
   useBackupRestoreSync((snapshot) => {
     const p = snapshot.preferences;

@@ -373,7 +373,7 @@ export function useDesktopTimerState({
         : isEn
         ? `[${timestamp}] [Timer Started] Mode: ${powerMode}, Remaining: ${formatDigitalTime(targetTotal)}, Force: ${forceClose ? '/f' : 'off'}`
         : `[${timestamp}] [타이머 시작] 모드: ${powerMode}, 남은시간: ${formatDigitalTime(targetTotal)}, 강제종료: ${forceClose ? '/f' : '미적용'}`,
-      ...prev,
+      ...prev.slice(0, 49),
     ]);
     showInAppToast(
       runType === 'schedule'
@@ -390,7 +390,7 @@ export function useDesktopTimerState({
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
     setLogs(prev => [
       isEn ? `[${timestamp}] [Timer Paused] Timer paused` : `[${timestamp}] [일시 정지] 타이머가 일시 정지되었습니다.`,
-      ...prev,
+      ...prev.slice(0, 49),
     ]);
     showInAppToast(L('타이머가 일시 정지되었습니다.', 'Timer paused.'));
   };
@@ -403,7 +403,7 @@ export function useDesktopTimerState({
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
     setLogs(prev => [
       isEn ? `[${timestamp}] [Timer Resumed] Timer resumed` : `[${timestamp}] [타이머 재개] 타이머 카운트다운이 재개되었습니다.`,
-      ...prev,
+      ...prev.slice(0, 49),
     ]);
     showInAppToast(L('타이머가 재개되었습니다.', 'Timer resumed.'));
   };
@@ -417,7 +417,7 @@ export function useDesktopTimerState({
     const timestamp = new Date().toLocaleTimeString(isEn ? 'en-US' : 'ko-KR');
     setLogs(prev => [
       isEn ? `[${timestamp}] [Timer Stopped] Timer stopped` : `[${timestamp}] [타이머 중지] 타이머가 중지되었습니다.`,
-      ...prev,
+      ...prev.slice(0, 49),
     ]);
     showInAppToast(L('타이머가 중지되었습니다.', 'Timer stopped.'));
   };

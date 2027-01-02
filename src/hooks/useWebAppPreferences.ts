@@ -310,7 +310,9 @@ export function useWebAppPreferences({
   const handleThemeChange = useCallback(
     (newTheme: ThemeType) => {
       setTheme(newTheme);
-      localStorage.setItem('power_theme', newTheme);
+      try {
+        localStorage.setItem('power_theme', newTheme);
+      } catch {}
       applyWebThemeStyles(newTheme);
       const themeName =
         lang === 'en'

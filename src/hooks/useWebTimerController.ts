@@ -70,6 +70,10 @@ export function useWebTimerController({
   const pendingRuleForceCloseRef = useRef<boolean | null>(null);
   const totalSecondsRef = useRef<number>(totalSeconds);
   totalSecondsRef.current = totalSeconds;
+  const timerStateRef = useRef<TimerState>(timerState);
+  timerStateRef.current = timerState;
+  const secondsRemainingRef = useRef<number>(secondsRemaining);
+  secondsRemainingRef.current = secondsRemaining;
   const systemStatusRef = useRef<SystemTelemetrySnapshot | null>(systemStatus);
   systemStatusRef.current = systemStatus;
 
@@ -274,7 +278,47 @@ export function useWebTimerController({
     forceCloseApps: boolean,
     warningNotification: boolean
   ) => {
-    setPowerMode(mode);
+    const hasActiveTimer =
+      (timerStateRef.current === 'running' || timerStateRef.current === 'paused') &&
+      secondsRemainingRef.current > 0;
+
+    if (mode === 'alarm') {
+      if (soundEnabled) {
+        if (warningNotification) {
+          playWarningTick();
+        }
+        playChime();
+        playTimerAlarmSound();
+      } else if (isCppWebView2Runtime()) {
+        playTimerAlarmSound();
+      }
+      if (isCppWebView2Runtime() || hasActiveTimer) {
+        const alarmMsg =
+          lang === 'en' ? `Alarm rule "${label}" triggered.` : `알람 예약 "${label}" 이 울렸습니다.`;
+        addLog(`[Scheduler] ${alarmMsg}`);
+        triggerNotification(alarmMsg, 'info');
+        return;
+      }
+      setPowerMode('alarm');
+      if (lang === 'en') {
+        addLog(`[Scheduler Browser Preview] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
+      } else {
+        addLog(`[스케줄 브라우저 미리보기] "${label}" 자동화 예약이 격발되었습니다. (모드: ${getPowerModeKorean(mode)})`);
+      }
+      setShowSimulator(true);
+      return;
+    }
+
+    if (hasActiveTimer) {
+      const skipMsg =
+        lang === 'en'
+          ? `[Scheduler Skipped] Held "${label}" (${getPowerModeKorean(mode)}) because another timer is already running.`
+          : `[예약 실행 보류] 진행 중인 타이머가 있어 "${label}" (${getPowerModeKorean(mode)}) 실행을 건너뛰었습니다.`;
+      addLog(skipMsg);
+      triggerNotification(skipMsg, 'info');
+      return;
+    }
+
     const evalRes = evaluatePreShutdownGuards(
       guardConfigRef.current,
       systemStatusRef.current,
@@ -282,6 +326,7 @@ export function useWebTimerController({
       defersUsedRef.current
     );
     if (evalRes.shouldDefer) {
+      setPowerMode(mode);
       pendingRuleForceCloseRef.current = forceCloseApps;
       applyAutoDeferToCountdown(
         mode,
@@ -311,39 +356,33 @@ export function useWebTimerController({
       playChime();
     }
     if (isCppWebView2Runtime()) {
-      if (mode === 'alarm') {
-        playTimerAlarmSound();
-        const alarmMsg = lang === 'en' ? `Alarm rule "${label}" triggered.` : `알람 예약 "${label}" 이 울렸습니다.`;
-        addLog(`[Scheduler] ${alarmMsg}`);
-        triggerNotification(alarmMsg, 'info');
-      } else {
-        const nativeAction = mode === 'restart' ? 'reboot' : mode;
-        void invokeCppHostRpc<{ id?: string; ok: boolean; message?: string }>('native_power_action', {
-          action: nativeAction,
-          grace_sec: graceSeconds,
-          force_close: forceCloseApps,
-        }).then((resp) => {
-          if (resp?.ok) {
-            addLog(
-              lang === 'en'
-                ? `[Native Execution] "${label}" invoked OS power action (${nativeAction}).`
-                : `[네이티브 실행] "${label}" 예약으로 OS 전원 동작(${getPowerModeKorean(mode)})을 실행했습니다.`
-            );
-          } else {
-            const errMsg =
-              lang === 'en'
-                ? `[Native Power Error] "${label}" failed to execute (${nativeAction}): ${resp?.message || 'Privilege or OS error'}`
-                : `[네이티브 실행 실패] "${label}" 예약 전원 동작(${getPowerModeKorean(mode)}) 실패: ${resp?.message || '권한 또는 OS 오류'}`;
-            addLog(errMsg);
-            triggerNotification(errMsg, 'error');
-            if (soundEnabled) {
-              playWarningTick();
-            }
+      const nativeAction = mode === 'restart' ? 'reboot' : mode;
+      void invokeCppHostRpc<{ id?: string; ok: boolean; message?: string }>('native_power_action', {
+        action: nativeAction,
+        grace_sec: graceSeconds,
+        force_close: forceCloseApps,
+      }).then((resp) => {
+        if (resp?.ok) {
+          addLog(
+            lang === 'en'
+              ? `[Native Execution] "${label}" invoked OS power action (${nativeAction}).`
+              : `[네이티브 실행] "${label}" 예약으로 OS 전원 동작(${getPowerModeKorean(mode)})을 실행했습니다.`
+          );
+        } else {
+          const errMsg =
+            lang === 'en'
+              ? `[Native Power Error] "${label}" failed to execute (${nativeAction}): ${resp?.message || 'Privilege or OS error'}`
+              : `[네이티브 실행 실패] "${label}" 예약 전원 동작(${getPowerModeKorean(mode)}) 실패: ${resp?.message || '권한 또는 OS 오류'}`;
+          addLog(errMsg);
+          triggerNotification(errMsg, 'error');
+          if (soundEnabled) {
+            playWarningTick();
           }
-        });
-      }
+        }
+      });
       return;
     }
+    setPowerMode(mode);
     if (lang === 'en') {
       addLog(`[Scheduler Browser Preview] "${label}" automation rule invoked. (Mode: ${getPowerModeKorean(mode)})`);
     } else {
